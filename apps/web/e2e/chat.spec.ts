@@ -2025,7 +2025,9 @@ test.describe("real browser chat", () => {
       await page.getByTestId("logout-skip").click();
       await expectStackedButtons(page, [
         page.getByTestId("confirm-logout"),
-        page.getByRole("button", { name: "Back", exact: true }),
+        page
+          .getByRole("alertdialog")
+          .getByRole("button", { name: "Back", exact: true }),
       ]);
       expect(await buttonColors(page.getByTestId("confirm-logout"))).toEqual(
         skipColors,
