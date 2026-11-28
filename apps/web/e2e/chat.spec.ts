@@ -3073,16 +3073,44 @@ test.describe("real browser chat", () => {
       const bobAccount = await createAccount(bob.page);
       await alice.page.setViewportSize({ width: 360, height: 800 });
       const url = alice.page.url();
+      await alice.page.evaluate(() => {
+        const originalPushState = window.history.pushState.bind(window.history);
+        const trackedWindow = window as Window & {
+          __contactsPushCount: number;
+        };
+        trackedWindow.__contactsPushCount = 0;
+        window.history.pushState = (...args) => {
+          trackedWindow.__contactsPushCount += 1;
+          originalPushState(...args);
+        };
+      });
 
       await openContacts(alice.page);
+      const pushCountAfterOpen = await alice.page.evaluate(
+        () =>
+          (window as Window & { __contactsPushCount: number })
+            .__contactsPushCount,
+      );
       await addContact(alice.page, bobAccount.id, "Bob", "");
       await alice.page
         .locator(`[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`)
         .click();
       await alice.page.goBack();
-      await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
+      await alice.page.waitForFunction(() => history.state?.contacts === true);
+      await expect(alice.page.getByTestId("contacts-screen")).toBeVisible();
       await expect(alice.page.getByTestId("contact-card-id")).toHaveCount(0);
-      await expect(alice.page.getByTestId("contact-row")).toHaveCount(0);
+      await expect(alice.page.getByTestId("contact-row")).toBeVisible();
+      expect(alice.page.url()).toBe(url);
+      expect(
+        await alice.page.evaluate(
+          () =>
+            (window as Window & { __contactsPushCount: number })
+              .__contactsPushCount,
+        ),
+      ).toBe(pushCountAfterOpen);
+      await alice.page.goBack();
+      await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
+      await expect(alice.page.getByTestId("chat-list")).toBeVisible();
       await expect(alice.page.getByTestId("profile")).toBeVisible();
       await expect(alice.page.locator(".messenger")).not.toHaveClass(
         /show-chat/u,
@@ -3112,6 +3140,93 @@ test.describe("real browser chat", () => {
       await expect(alice.page.locator(".conversation-head")).toContainText(
         "Bob",
       );
+    });
+
+    test("phone Back from contact add form returns to list, then closes window", async ({
+      browser,
+    }) => {
+      const alice = await openUser(browser);
+      await createAccount(alice.page);
+      await alice.page.setViewportSize({ width: 360, height: 800 });
+      await openContacts(alice.page);
+      await alice.page.getByTestId("contact-add-open").click();
+
+      await alice.page.goBack();
+      await alice.page.waitForFunction(() => history.state?.contacts === true);
+      await expect(alice.page.getByTestId("contact-add-open")).toBeVisible();
+      await alice.page.goBack();
+      await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
+    });
+
+    test("phone Back closes contact editor before returning to list", async ({
+      browser,
+    }) => {
+      const alice = await openUser(browser);
+      const bob = await openUser(browser);
+      await createAccount(alice.page);
+      const bobAccount = await createAccount(bob.page);
+      await alice.page.setViewportSize({ width: 360, height: 800 });
+      await openContacts(alice.page);
+      await addContact(alice.page, bobAccount.id, "Bob", "");
+      await alice.page
+        .locator(`[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`)
+        .click();
+      await alice.page.getByRole("button", { name: "Edit name" }).click();
+
+      await alice.page.goBack();
+      await alice.page.waitForFunction(() => history.state?.contacts === true);
+      await expect(alice.page.getByTestId("contact-card-name")).toBeVisible();
+      await expect(alice.page.getByTestId("contact-name-input")).toHaveCount(0);
+      await alice.page.goBack();
+      await expect(alice.page.getByTestId("contact-row")).toBeVisible();
+    });
+
+    test("phone Back dismisses contact removal confirmation", async ({
+      browser,
+    }) => {
+      const alice = await openUser(browser);
+      const bob = await openUser(browser);
+      await createAccount(alice.page);
+      const bobAccount = await createAccount(bob.page);
+      await alice.page.setViewportSize({ width: 360, height: 800 });
+      await openContacts(alice.page);
+      await addContact(alice.page, bobAccount.id, "Bob", "");
+      await alice.page
+        .locator(`[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`)
+        .click();
+      await alice.page.getByTestId("contact-remove").click();
+      await expect(
+        alice.page.getByTestId("contact-remove-confirm"),
+      ).toBeVisible();
+
+      await alice.page.goBack();
+      await alice.page.waitForFunction(() => history.state?.contacts === true);
+      await expect(
+        alice.page.getByTestId("contact-remove-confirm"),
+      ).toHaveCount(0);
+      await expect(alice.page.getByTestId("contact-card-id")).toBeVisible();
+    });
+
+    test("phone Back returns from peer add to chat and keeps the chat open", async ({
+      browser,
+    }) => {
+      const alice = await openUser(browser);
+      const bob = await openUser(browser);
+      await createAccount(alice.page);
+      const bobAccount = await createAccount(bob.page);
+      await alice.page.setViewportSize({ width: 360, height: 800 });
+      await openChat(alice.page, bobAccount.id);
+      await alice.page.getByTestId("chat-menu").click();
+      await alice.page.getByTestId("chat-menu-contact").click();
+      await expect(alice.page.getByTestId("contact-peer-title")).toBeVisible();
+      await alice.page.getByTestId("contact-peer-add").click();
+
+      await alice.page.goBack();
+      await alice.page.waitForFunction(() => history.state?.contacts === true);
+      await expect(alice.page.getByTestId("contact-peer-add")).toBeVisible();
+      await alice.page.goBack();
+      await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
+      await expect(alice.page.locator(".conversation-head")).toBeVisible();
     });
 
     test("chat header opens contact card, menu item and Back keep the chat", async ({

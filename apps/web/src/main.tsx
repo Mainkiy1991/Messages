@@ -30,6 +30,7 @@ import {
 } from "./session.js";
 import { indexedDbOutbox } from "./lib/outbox.js";
 import { nextFabState } from "./lib/fab-visibility.js";
+import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
 import {
@@ -203,15 +204,29 @@ function App() {
   const previousPeerRef = useRef("");
   const preserveScrollRef = useRef(false);
   const chatHistoryRef = useRef(false);
-  const contactsOpenRef = useRef(false);
-  const contactsHistoryRef = useRef(false);
-  const newChatOpenRef = useRef(false);
   const newChatViewRef = useRef<NewChatView | null>(null);
-  const newChatHistoryRef = useRef(false);
-  const newChatClosingRef = useRef(false);
-  const newChatRestoringRef = useRef(false);
+  const contactsStepBackRef = useRef<(() => boolean) | null>(null);
   const longPressHandlersRef = useRef(new Map<string, LongPressHandlers>());
   const chatPointerTypesRef = useRef(new Map<string, string>());
+
+  const contactsWindow = useHistoryWindow({
+    key: "contacts",
+    stepBack: () => contactsStepBackRef.current?.() ?? false,
+    onClosed: () => setContactsOpen(false),
+  });
+  const newChatWindow = useHistoryWindow({
+    key: "newChat",
+    stepBack: () => {
+      if (newChatViewRef.current === "menu") return false;
+      newChatViewRef.current = "menu";
+      setNewChatView("menu");
+      return true;
+    },
+    onClosed: () => {
+      newChatViewRef.current = null;
+      setNewChatView(null);
+    },
+  });
 
   useEffect(() => {
     newChatViewRef.current = newChatView;
@@ -226,15 +241,9 @@ function App() {
     initialView?: ContactsInitialView;
     chatPeerId?: string;
   }) {
-    if (contactsOpenRef.current) return;
+    if (contactsWindow.isOpen() || newChatWindow.isOpen()) return;
     setContactsOptions(options ?? {});
-    window.history.pushState(
-      { ...(window.history.state ?? {}), contacts: true },
-      "",
-      window.location.href,
-    );
-    contactsHistoryRef.current = true;
-    contactsOpenRef.current = true;
+    contactsWindow.open();
     setContactsOpen(true);
   }
 
@@ -249,53 +258,19 @@ function App() {
   }
 
   function closeContacts() {
-    if (
-      contactsHistoryRef.current &&
-      (window.history.state as { contacts?: unknown } | null)?.contacts
-    ) {
-      window.history.back();
-      return;
-    }
-    contactsOpenRef.current = false;
-    contactsHistoryRef.current = false;
-    setContactsOpen(false);
-    newChatOpenRef.current = false;
-    newChatHistoryRef.current = false;
-    newChatClosingRef.current = false;
-    newChatRestoringRef.current = false;
-    newChatViewRef.current = null;
-    setNewChatView(null);
+    contactsWindow.close();
   }
 
   function openNewChat() {
-    if (contactsOpenRef.current || newChatOpenRef.current) return;
-    window.history.pushState(
-      { ...(window.history.state ?? {}), newChat: true },
-      "",
-      window.location.href,
-    );
-    newChatHistoryRef.current = true;
-    newChatOpenRef.current = true;
+    if (contactsWindow.isOpen() || newChatWindow.isOpen()) return;
+    newChatWindow.open();
     newChatViewRef.current = "menu";
     setNewChatView("menu");
     setChatError("");
   }
 
   function closeNewChat() {
-    if (
-      newChatHistoryRef.current &&
-      (window.history.state as { newChat?: unknown } | null)?.newChat
-    ) {
-      newChatClosingRef.current = true;
-      window.history.back();
-      return;
-    }
-    newChatOpenRef.current = false;
-    newChatHistoryRef.current = false;
-    newChatClosingRef.current = false;
-    newChatRestoringRef.current = false;
-    newChatViewRef.current = null;
-    setNewChatView(null);
+    newChatWindow.close();
   }
 
   function onBackNewChat() {
@@ -479,13 +454,9 @@ function App() {
       waking: false,
       presence: {},
     });
-    contactsOpenRef.current = false;
-    contactsHistoryRef.current = false;
+    contactsWindow.reset();
     setContactsOpen(false);
-    newChatOpenRef.current = false;
-    newChatHistoryRef.current = false;
-    newChatClosingRef.current = false;
-    newChatRestoringRef.current = false;
+    newChatWindow.reset();
     newChatViewRef.current = null;
     setNewChatView(null);
     setPhrase("");
@@ -752,13 +723,9 @@ function App() {
       waking: false,
       presence: {},
     });
-    contactsOpenRef.current = false;
-    contactsHistoryRef.current = false;
+    contactsWindow.reset();
     setContactsOpen(false);
-    newChatOpenRef.current = false;
-    newChatHistoryRef.current = false;
-    newChatClosingRef.current = false;
-    newChatRestoringRef.current = false;
+    newChatWindow.reset();
     newChatViewRef.current = null;
     setNewChatView(null);
     setPhrase("");
@@ -867,32 +834,8 @@ function App() {
   useEffect(() => {
     if (screen !== "home") return;
     const onPopState = (event: PopStateEvent) => {
-      if (newChatOpenRef.current) {
-        if (newChatRestoringRef.current) {
-          newChatRestoringRef.current = false;
-          if ((event.state as { newChat?: unknown } | null)?.newChat) return;
-        }
-        if (!newChatClosingRef.current && newChatViewRef.current !== "menu") {
-          newChatRestoringRef.current = true;
-          newChatViewRef.current = "menu";
-          setNewChatView("menu");
-          window.history.forward();
-          return;
-        }
-        newChatOpenRef.current = false;
-        newChatHistoryRef.current = false;
-        newChatClosingRef.current = false;
-        newChatRestoringRef.current = false;
-        newChatViewRef.current = null;
-        setNewChatView(null);
-        return;
-      }
-      if (contactsOpenRef.current) {
-        contactsOpenRef.current = false;
-        contactsHistoryRef.current = false;
-        setContactsOpen(false);
-        return;
-      }
+      if (newChatWindow.handlePopState(event)) return;
+      if (contactsWindow.handlePopState(event)) return;
       const peerId = (event.state as { chat?: unknown } | null)?.chat;
       chatHistoryRef.current = false;
       if (typeof peerId === "string" && /^[0-9a-f]{64}$/u.test(peerId))
@@ -910,16 +853,16 @@ function App() {
     } | null;
     if (
       activePeer &&
-      ((contactsOpenRef.current && state?.contacts) ||
-        (newChatOpenRef.current && state?.newChat))
+      ((contactsWindow.isOpen() && state?.contacts) ||
+        (newChatWindow.isOpen() && state?.newChat))
     ) {
       window.history.replaceState(
         { chat: activePeer },
         "",
         window.location.href,
       );
-      contactsHistoryRef.current = false;
-      if (newChatOpenRef.current) newChatHistoryRef.current = false;
+      if (contactsWindow.isOpen()) contactsWindow.entryReplacedByChat();
+      if (newChatWindow.isOpen()) newChatWindow.entryReplacedByChat();
       chatHistoryRef.current = true;
       return;
     }
@@ -1098,13 +1041,9 @@ function App() {
               waking: false,
               presence: {},
             });
-            contactsOpenRef.current = false;
-            contactsHistoryRef.current = false;
+            contactsWindow.reset();
             setContactsOpen(false);
-            newChatOpenRef.current = false;
-            newChatHistoryRef.current = false;
-            newChatClosingRef.current = false;
-            newChatRestoringRef.current = false;
+            newChatWindow.reset();
             newChatViewRef.current = null;
             setNewChatView(null);
             showAuthScreen("welcome");
@@ -1880,6 +1819,7 @@ function App() {
                 strings={t}
                 chatErrorText={errorText}
                 onClose={closeContacts}
+                stepBackRef={contactsStepBackRef}
                 initialView={contactsOptions.initialView}
                 chatPeerId={contactsOptions.chatPeerId}
                 onChatOpened={() => {
