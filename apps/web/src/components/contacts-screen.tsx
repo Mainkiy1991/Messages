@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import type {
   ChatController,
   ChatError,
@@ -179,6 +186,7 @@ export type ContactsScreenProps = {
   chatErrorText: (error: ChatError) => string;
   onClose: () => void;
   onChatOpened: (peerId: string) => void;
+  stepBackRef?: MutableRefObject<(() => boolean) | null>;
   initialView?: ContactsInitialView;
   chatPeerId?: string;
 };
@@ -193,6 +201,7 @@ export function ContactsScreen({
   chatErrorText,
   onClose,
   onChatOpened,
+  stepBackRef,
   initialView,
   chatPeerId,
 }: ContactsScreenProps) {
@@ -260,23 +269,43 @@ export function ContactsScreen({
       setView({ view: "list" });
     }
   }, [contacts, view]);
-  function back() {
-    if (busy) return;
-    setError(null);
-    const action = contactsBackAction({
+  function backAction() {
+    return contactsBackAction({
       busy,
       editing: Boolean(editing),
       confirmRemove,
       view,
       fromChat,
     });
+  }
+  function applyBackAction(
+    action: ReturnType<typeof contactsBackAction>,
+  ): boolean {
+    if (action === "close") return false;
+    if (action === "stay") return true;
+    setError(null);
     if (action === "edit") setEditing(null);
     else if (action === "remove") setConfirmRemove(false);
     else if (action === "peer" && view.view === "peerAdd")
       setView({ view: "peer", peerId: view.peerId });
     else if (action === "list") setView({ view: "list" });
-    else if (action === "close") onClose();
+    return true;
   }
+  function back() {
+    const action = backAction();
+    if (!applyBackAction(action)) {
+      setError(null);
+      onClose();
+    }
+  }
+  useLayoutEffect(() => {
+    if (!stepBackRef) return;
+    const stepBack = () => applyBackAction(backAction());
+    stepBackRef.current = stepBack;
+    return () => {
+      if (stepBackRef.current === stepBack) stepBackRef.current = null;
+    };
+  });
   async function add() {
     if (busy) return;
     setBusy(true);
