@@ -188,7 +188,6 @@ function App() {
     chatPeerId?: string;
   }>({});
   const [presenceClock, setPresenceClock] = useState(Date.now());
-  const profileRef = useRef<HTMLDivElement | null>(null);
   const pinErrorTimerRef = useRef<number | null>(null);
   const profileCopyTimerRef = useRef<number | null>(null);
   const idCopyTimerRef = useRef<number | null>(null);
@@ -227,6 +226,15 @@ function App() {
       setNewChatView(null);
     },
   });
+  const profileWindow = useHistoryWindow({
+    key: "profile",
+    stepBack: () => false,
+    onClosed: () => {
+      setProfileOpen(false);
+      setProfileSection(null);
+      setPinForm(null);
+    },
+  });
 
   useEffect(() => {
     newChatViewRef.current = newChatView;
@@ -241,7 +249,12 @@ function App() {
     initialView?: ContactsInitialView;
     chatPeerId?: string;
   }) {
-    if (contactsWindow.isOpen() || newChatWindow.isOpen()) return;
+    if (
+      contactsWindow.isOpen() ||
+      newChatWindow.isOpen() ||
+      profileWindow.isOpen()
+    )
+      return;
     setContactsOptions(options ?? {});
     contactsWindow.open();
     setContactsOpen(true);
@@ -261,8 +274,39 @@ function App() {
     contactsWindow.close();
   }
 
+  function openProfile() {
+    if (
+      contactsWindow.isOpen() ||
+      newChatWindow.isOpen() ||
+      profileWindow.isOpen()
+    )
+      return;
+    profileWindow.open();
+    setProfileOpen(true);
+  }
+
+  function openContactsFromProfile() {
+    const state = (window.history.state ?? {}) as Record<string, unknown>;
+    const nextState = { ...state };
+    delete nextState.profile;
+    nextState.contacts = true;
+    window.history.replaceState(nextState, "", window.location.href);
+    profileWindow.releaseEntry();
+    setProfileOpen(false);
+    setProfileSection(null);
+    setPinForm(null);
+    setContactsOptions({});
+    contactsWindow.adoptEntry();
+    setContactsOpen(true);
+  }
+
   function openNewChat() {
-    if (contactsWindow.isOpen() || newChatWindow.isOpen()) return;
+    if (
+      contactsWindow.isOpen() ||
+      newChatWindow.isOpen() ||
+      profileWindow.isOpen()
+    )
+      return;
     newChatWindow.open();
     newChatViewRef.current = "menu";
     setNewChatView("menu");
@@ -355,27 +399,17 @@ function App() {
 
   useEffect(() => {
     if (!profileOpen) return;
-    const outside = (event: PointerEvent) => {
-      if (!profileRef.current?.contains(event.target as Node)) {
-        setProfileSection(null);
-        setPinForm(null);
-        setProfileOpen(false);
-      }
-    };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setProfileSection(null);
-        setPinForm(null);
-        setProfileOpen(false);
-      }
+      if (
+        event.key === "Escape" &&
+        !showLogoutConfirmation &&
+        !showForgotPinConfirmation
+      )
+        profileWindow.close();
     };
-    document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [profileOpen]);
+    return () => document.removeEventListener("keydown", escape);
+  }, [profileOpen, showLogoutConfirmation, showForgotPinConfirmation]);
 
   useEffect(() => {
     const updateVisibility = () => controllerRef.current?.visibilityChanged();
@@ -457,6 +491,10 @@ function App() {
     contactsWindow.reset();
     setContactsOpen(false);
     newChatWindow.reset();
+    profileWindow.reset();
+    setProfileOpen(false);
+    setProfileSection(null);
+    setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
     setPhrase("");
@@ -726,6 +764,10 @@ function App() {
     contactsWindow.reset();
     setContactsOpen(false);
     newChatWindow.reset();
+    profileWindow.reset();
+    setProfileOpen(false);
+    setProfileSection(null);
+    setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
     setPhrase("");
@@ -836,6 +878,7 @@ function App() {
     const onPopState = (event: PopStateEvent) => {
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
+      if (profileWindow.handlePopState(event)) return;
       const peerId = (event.state as { chat?: unknown } | null)?.chat;
       chatHistoryRef.current = false;
       if (typeof peerId === "string" && /^[0-9a-f]{64}$/u.test(peerId))
@@ -1044,6 +1087,10 @@ function App() {
             contactsWindow.reset();
             setContactsOpen(false);
             newChatWindow.reset();
+            profileWindow.reset();
+            setProfileOpen(false);
+            setProfileSection(null);
+            setPinForm(null);
             newChatViewRef.current = null;
             setNewChatView(null);
             showAuthScreen("welcome");
@@ -1274,7 +1321,7 @@ function App() {
         )}
         <div className="header-actions">
           {screen === "home" && (
-            <div className="profile-wrap" ref={profileRef}>
+            <div className="profile-wrap">
               <button
                 data-testid="profile"
                 className="profile-button"
@@ -1282,11 +1329,8 @@ function App() {
                 title={t.profile}
                 aria-expanded={profileOpen}
                 onClick={() => {
-                  if (profileOpen) {
-                    setProfileSection(null);
-                    setPinForm(null);
-                  }
-                  setProfileOpen(!profileOpen);
+                  if (profileOpen) profileWindow.close();
+                  else openProfile();
                 }}
               >
                 <svg
@@ -1305,269 +1349,6 @@ function App() {
                   <path d="M5 21v-2a7 7 0 0 1 14 0v2" />
                 </svg>
               </button>
-              {profileOpen && (
-                <div className="profile-panel">
-                  <button
-                    className="secondary profile-item"
-                    aria-expanded={profileSection === "language"}
-                    onClick={() => toggleProfileSection("language")}
-                  >
-                    {t.language}
-                  </button>
-                  {profileSection === "language" && (
-                    <div className="profile-section">
-                      <label className="profile-language">
-                        {t.language}
-                        <select
-                          aria-label={t.language}
-                          value={language}
-                          onChange={(event) =>
-                            changeLanguage(event.target.value as Language)
-                          }
-                        >
-                          {supportedLanguages.map((entry) => (
-                            <option key={entry.code} value={entry.code}>
-                              {entry.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                  )}
-                  <button
-                    className="secondary profile-item"
-                    aria-expanded={profileSection === "pin"}
-                    onClick={() => toggleProfileSection("pin")}
-                  >
-                    {t.pinTitle}
-                  </button>
-                  {profileSection === "pin" && (
-                    <div className="profile-section local-pin">
-                      {!pinEnabled ? (
-                        <>
-                          <button
-                            className="secondary profile-item"
-                            aria-expanded={pinForm === "enable"}
-                            disabled={Boolean(pinOperation)}
-                            onClick={() => togglePinForm("enable")}
-                          >
-                            {t.pinEnable}
-                          </button>
-                          {pinForm === "enable" && (
-                            <>
-                              <SingleLineField
-                                aria-label={t.pinNew}
-                                className="pin-input"
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={pin}
-                                onChange={(e) => setPin(e.target.value)}
-                                placeholder={t.pinNew}
-                              />
-                              <SingleLineField
-                                aria-label={t.pinConfirm}
-                                className="pin-input"
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={pinConfirm}
-                                onChange={(e) => setPinConfirm(e.target.value)}
-                                placeholder={t.pinConfirm}
-                              />
-                              <small>{t.pinHint}</small>
-                              <button
-                                className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
-                                aria-live="polite"
-                                disabled={pinActionDisabled("enable")}
-                                onClick={() => void managePin("enable")}
-                              >
-                                {pinActionText(t.pinInstallSubmit, "enable")}
-                              </button>
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            className="secondary profile-item"
-                            aria-expanded={pinForm === "change"}
-                            disabled={Boolean(pinOperation)}
-                            onClick={() => togglePinForm("change")}
-                          >
-                            {t.pinChange}
-                          </button>
-                          {pinForm === "change" && (
-                            <>
-                              <SingleLineField
-                                aria-label={t.pinCurrent}
-                                ref={pinInputRef}
-                                className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={oldPin}
-                                onChange={(e) => setOldPin(e.target.value)}
-                                placeholder={t.pinCurrent}
-                              />
-                              <SingleLineField
-                                aria-label={t.pinNew}
-                                className="pin-input"
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={pin}
-                                onChange={(e) => setPin(e.target.value)}
-                                placeholder={t.pinNew}
-                              />
-                              <SingleLineField
-                                aria-label={t.pinConfirm}
-                                className="pin-input"
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={pinConfirm}
-                                onChange={(e) => setPinConfirm(e.target.value)}
-                                placeholder={t.pinConfirm}
-                              />
-                              <small>{t.pinHint}</small>
-                              <button
-                                className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
-                                aria-live="polite"
-                                disabled={pinActionDisabled("change")}
-                                onClick={() => void managePin("change")}
-                              >
-                                {pinActionText(t.pinChangeSubmit, "change")}
-                              </button>
-                            </>
-                          )}
-                          <button
-                            className="secondary profile-item"
-                            aria-expanded={pinForm === "disable"}
-                            disabled={Boolean(pinOperation)}
-                            onClick={() => togglePinForm("disable")}
-                          >
-                            {t.pinDisable}
-                          </button>
-                          {pinForm === "disable" && (
-                            <>
-                              <SingleLineField
-                                aria-label={t.pinCurrent}
-                                ref={pinInputRef}
-                                className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
-                                inputMode="text"
-                                autoComplete="off"
-                                data-lpignore="true"
-                                data-1p-ignore="true"
-                                value={oldPin}
-                                onChange={(e) => setOldPin(e.target.value)}
-                                placeholder={t.pinCurrent}
-                              />
-                              <button
-                                className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
-                                aria-live="polite"
-                                disabled={pinActionDisabled("disable")}
-                                onClick={() => void managePin("disable")}
-                              >
-                                {pinActionText(t.pinDisableSubmit, "disable")}
-                              </button>
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    className="secondary profile-item"
-                    data-testid="profile-devices"
-                    aria-expanded={profileSection === "devices"}
-                    onClick={() => toggleProfileSection("devices")}
-                  >
-                    {t.devicesTitle}
-                  </button>
-                  {profileSection === "devices" && (
-                    <div className="profile-section">
-                      {controllerRef.current && (
-                        <DevicesPanel
-                          controller={controllerRef.current}
-                          language={language}
-                          strings={t}
-                        />
-                      )}
-                    </div>
-                  )}
-                  <button
-                    className="secondary profile-item"
-                    data-testid="profile-contacts"
-                    onClick={() => {
-                      setProfileSection(null);
-                      setPinForm(null);
-                      setProfileOpen(false);
-                      openContacts();
-                    }}
-                  >
-                    {t.contactsTitle}
-                  </button>
-                  <button
-                    className="secondary profile-item"
-                    aria-expanded={profileSection === "id"}
-                    onClick={() => toggleProfileSection("id")}
-                  >
-                    {t.userId}
-                  </button>
-                  {profileSection === "id" && (
-                    <div className="profile-id">
-                      <code data-testid="user-id">{userId}</code>
-                      <button
-                        className="secondary copy-button"
-                        onClick={async () => {
-                          if (profileCopyTimerRef.current !== null) {
-                            window.clearTimeout(profileCopyTimerRef.current);
-                            profileCopyTimerRef.current = null;
-                          }
-                          setCopied(false);
-                          setProfileCopyFailed(false);
-                          if (await copyText(userId)) {
-                            setCopied(true);
-                            profileCopyTimerRef.current = window.setTimeout(
-                              () => {
-                                setCopied(false);
-                                profileCopyTimerRef.current = null;
-                              },
-                              1600,
-                            );
-                          } else {
-                            setProfileCopyFailed(true);
-                          }
-                        }}
-                      >
-                        {copied ? t.copied : t.copy}
-                      </button>
-                      {profileCopyFailed && (
-                        <p
-                          className="error profile-copy-error"
-                          role="alert"
-                          data-testid="profile-id-copy-failed"
-                        >
-                          {t.idCopyFailed}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    data-testid="logout"
-                    className="danger profile-item profile-logout"
-                    onClick={openLogoutCheck}
-                  >
-                    {t.logout}
-                  </button>
-                </div>
-              )}
             </div>
           )}
         </div>
@@ -1808,6 +1589,303 @@ function App() {
         )}
         {screen === "home" && (
           <>
+            {profileOpen && (
+              <div
+                className="contacts-overlay profile-window"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.profile}
+                data-testid="profile-window"
+              >
+                <header className="contacts-header">
+                  <button
+                    className="text-button"
+                    data-testid="profile-back"
+                    onClick={() => profileWindow.close()}
+                    aria-label={t.back}
+                    title={t.back}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      focusable="false"
+                      viewBox="0 0 24 24"
+                      width="24"
+                      height="24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M19 12H5M12 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <h2>{t.profile}</h2>
+                </header>
+                <div className="profile-window-body">
+                  <div className="profile-panel">
+                    <button
+                      className="secondary profile-item"
+                      aria-expanded={profileSection === "language"}
+                      onClick={() => toggleProfileSection("language")}
+                    >
+                      {t.language}
+                    </button>
+                    {profileSection === "language" && (
+                      <div className="profile-section">
+                        <label className="profile-language">
+                          {t.language}
+                          <select
+                            aria-label={t.language}
+                            value={language}
+                            onChange={(event) =>
+                              changeLanguage(event.target.value as Language)
+                            }
+                          >
+                            {supportedLanguages.map((entry) => (
+                              <option key={entry.code} value={entry.code}>
+                                {entry.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
+                    <button
+                      className="secondary profile-item"
+                      aria-expanded={profileSection === "pin"}
+                      onClick={() => toggleProfileSection("pin")}
+                    >
+                      {t.pinTitle}
+                    </button>
+                    {profileSection === "pin" && (
+                      <div className="profile-section local-pin">
+                        {!pinEnabled ? (
+                          <>
+                            <button
+                              className="secondary profile-item"
+                              aria-expanded={pinForm === "enable"}
+                              disabled={Boolean(pinOperation)}
+                              onClick={() => togglePinForm("enable")}
+                            >
+                              {t.pinEnable}
+                            </button>
+                            {pinForm === "enable" && (
+                              <>
+                                <SingleLineField
+                                  aria-label={t.pinNew}
+                                  className="pin-input"
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={pin}
+                                  onChange={(e) => setPin(e.target.value)}
+                                  placeholder={t.pinNew}
+                                />
+                                <SingleLineField
+                                  aria-label={t.pinConfirm}
+                                  className="pin-input"
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={pinConfirm}
+                                  onChange={(e) =>
+                                    setPinConfirm(e.target.value)
+                                  }
+                                  placeholder={t.pinConfirm}
+                                />
+                                <small>{t.pinHint}</small>
+                                <button
+                                  className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
+                                  aria-live="polite"
+                                  disabled={pinActionDisabled("enable")}
+                                  onClick={() => void managePin("enable")}
+                                >
+                                  {pinActionText(t.pinInstallSubmit, "enable")}
+                                </button>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              className="secondary profile-item"
+                              aria-expanded={pinForm === "change"}
+                              disabled={Boolean(pinOperation)}
+                              onClick={() => togglePinForm("change")}
+                            >
+                              {t.pinChange}
+                            </button>
+                            {pinForm === "change" && (
+                              <>
+                                <SingleLineField
+                                  aria-label={t.pinCurrent}
+                                  ref={pinInputRef}
+                                  className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={oldPin}
+                                  onChange={(e) => setOldPin(e.target.value)}
+                                  placeholder={t.pinCurrent}
+                                />
+                                <SingleLineField
+                                  aria-label={t.pinNew}
+                                  className="pin-input"
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={pin}
+                                  onChange={(e) => setPin(e.target.value)}
+                                  placeholder={t.pinNew}
+                                />
+                                <SingleLineField
+                                  aria-label={t.pinConfirm}
+                                  className="pin-input"
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={pinConfirm}
+                                  onChange={(e) =>
+                                    setPinConfirm(e.target.value)
+                                  }
+                                  placeholder={t.pinConfirm}
+                                />
+                                <small>{t.pinHint}</small>
+                                <button
+                                  className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
+                                  aria-live="polite"
+                                  disabled={pinActionDisabled("change")}
+                                  onClick={() => void managePin("change")}
+                                >
+                                  {pinActionText(t.pinChangeSubmit, "change")}
+                                </button>
+                              </>
+                            )}
+                            <button
+                              className="secondary profile-item"
+                              aria-expanded={pinForm === "disable"}
+                              disabled={Boolean(pinOperation)}
+                              onClick={() => togglePinForm("disable")}
+                            >
+                              {t.pinDisable}
+                            </button>
+                            {pinForm === "disable" && (
+                              <>
+                                <SingleLineField
+                                  aria-label={t.pinCurrent}
+                                  ref={pinInputRef}
+                                  className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
+                                  inputMode="text"
+                                  autoComplete="off"
+                                  data-lpignore="true"
+                                  data-1p-ignore="true"
+                                  value={oldPin}
+                                  onChange={(e) => setOldPin(e.target.value)}
+                                  placeholder={t.pinCurrent}
+                                />
+                                <button
+                                  className={`secondary pin-action${pinButtonError ? " pin-action-error" : ""}`}
+                                  aria-live="polite"
+                                  disabled={pinActionDisabled("disable")}
+                                  onClick={() => void managePin("disable")}
+                                >
+                                  {pinActionText(t.pinDisableSubmit, "disable")}
+                                </button>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      className="secondary profile-item"
+                      data-testid="profile-devices"
+                      aria-expanded={profileSection === "devices"}
+                      onClick={() => toggleProfileSection("devices")}
+                    >
+                      {t.devicesTitle}
+                    </button>
+                    {profileSection === "devices" && (
+                      <div className="profile-section">
+                        {controllerRef.current && (
+                          <DevicesPanel
+                            controller={controllerRef.current}
+                            language={language}
+                            strings={t}
+                          />
+                        )}
+                      </div>
+                    )}
+                    <button
+                      className="secondary profile-item"
+                      data-testid="profile-contacts"
+                      onClick={openContactsFromProfile}
+                    >
+                      {t.contactsTitle}
+                    </button>
+                    <button
+                      className="secondary profile-item"
+                      aria-expanded={profileSection === "id"}
+                      onClick={() => toggleProfileSection("id")}
+                    >
+                      {t.userId}
+                    </button>
+                    {profileSection === "id" && (
+                      <div className="profile-id">
+                        <code data-testid="user-id">{userId}</code>
+                        <button
+                          className="secondary copy-button"
+                          onClick={async () => {
+                            if (profileCopyTimerRef.current !== null) {
+                              window.clearTimeout(profileCopyTimerRef.current);
+                              profileCopyTimerRef.current = null;
+                            }
+                            setCopied(false);
+                            setProfileCopyFailed(false);
+                            if (await copyText(userId)) {
+                              setCopied(true);
+                              profileCopyTimerRef.current = window.setTimeout(
+                                () => {
+                                  setCopied(false);
+                                  profileCopyTimerRef.current = null;
+                                },
+                                1600,
+                              );
+                            } else {
+                              setProfileCopyFailed(true);
+                            }
+                          }}
+                        >
+                          {copied ? t.copied : t.copy}
+                        </button>
+                        {profileCopyFailed && (
+                          <p
+                            className="error profile-copy-error"
+                            role="alert"
+                            data-testid="profile-id-copy-failed"
+                          >
+                            {t.idCopyFailed}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      data-testid="logout"
+                      className="danger profile-item profile-logout"
+                      onClick={openLogoutCheck}
+                    >
+                      {t.logout}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {contactsOpen && controllerRef.current && (
               <ContactsScreen
                 controller={controllerRef.current}

@@ -281,7 +281,8 @@ test("profile PIN forms are mutually exclusive and can be collapsed", async ({
     .toBeLessThanOrEqual(360);
   await expect(languageButton).toHaveAttribute("aria-expanded", "false");
   await idButton.click();
-  await page.getByTestId("profile").click();
+  await page.getByTestId("profile-back").click();
+  await expect(page.getByTestId("profile-window")).toHaveCount(0);
   await enablePin(page);
   await page.getByRole("button", { name: "Change PIN" }).click();
   await expect(page.getByLabel("Current PIN")).toBeVisible();
@@ -391,7 +392,8 @@ test("enabling PIN confirms and clears queued unsent messages", async ({
     });
     db.close();
   }, userId);
-  await page.getByTestId("profile").click();
+  await page.getByTestId("profile-back").click();
+  await expect(page.getByTestId("profile-window")).toHaveCount(0);
   await page.getByTestId("profile").click();
   await page.getByRole("button", { name: "PIN", exact: true }).click();
   await page.getByRole("button", { name: "Enable PIN" }).click();
