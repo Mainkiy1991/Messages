@@ -2988,6 +2988,7 @@ test.describe("real browser chat", () => {
       await b.page.getByTestId("profile-about-input").fill("x".repeat(200));
       await b.page.getByTestId("profile-save").click();
       await a.page.setViewportSize({ width: 360, height: 740 });
+      await a.page.getByTestId("mobile-back").click();
       const markBox = await aChat.getByTestId("chat-title-mark").boundingBox();
       expect(markBox).not.toBeNull();
       expect(markBox!.x + markBox!.width).toBeLessThanOrEqual(360);
