@@ -25,6 +25,7 @@ type User = {
   errors: string[];
   expectedDisconnect: boolean;
   expectedContactsFailure: boolean;
+  expectedProfileFailure: boolean;
   expectedDeleteFailure: boolean;
   expectedEditFailure: boolean;
   expectedUserNotFoundFailure: boolean;
@@ -63,6 +64,7 @@ async function openUser(
     errors: [],
     expectedDisconnect: false,
     expectedContactsFailure: false,
+    expectedProfileFailure: false,
     expectedDeleteFailure: false,
     expectedEditFailure: false,
     expectedUserNotFoundFailure: false,
@@ -95,6 +97,9 @@ async function openUser(
     const expectedEditFailure =
       user.expectedEditFailure &&
       message.text() === "Failed to load resource: net::ERR_FAILED";
+    const expectedProfileFailure =
+      user.expectedProfileFailure &&
+      message.text() === "Failed to load resource: net::ERR_FAILED";
     const expectedUserNotFoundFailure =
       user.expectedUserNotFoundFailure &&
       /Failed to load resource: the server responded with a status of 404/u.test(
@@ -107,6 +112,7 @@ async function openUser(
       !expectedContactsFailure &&
       !expectedDeleteFailure &&
       !expectedEditFailure &&
+      !expectedProfileFailure &&
       !expectedUserNotFoundFailure
     )
       user.errors.push(`console.error: ${message.text()}`);
@@ -2954,6 +2960,7 @@ test.describe("real browser chat", () => {
         if (route.request().method() === "GET") await route.abort();
         else await route.continue();
       };
+      user.expectedProfileFailure = true;
       await user.page.route(pattern, failProfileRead);
       await createAccount(user.page);
       await user.page.getByTestId("profile").click();
@@ -2968,6 +2975,7 @@ test.describe("real browser chat", () => {
         "Couldn’t load your profile. Check your connection and try again.",
       );
       await user.page.unroute(pattern, failProfileRead);
+      user.expectedProfileFailure = false;
       await user.page.getByTestId("profile-retry").click();
       await expect(user.page.getByTestId("profile-name-input")).toBeVisible();
       await expect(user.page.getByTestId("profile-not-loaded")).toHaveCount(0);
