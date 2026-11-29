@@ -2964,7 +2964,6 @@ test.describe("real browser chat", () => {
         .getByTestId("chat-title")
         .evaluate((element) => getComputedStyle(element).color);
       expect(profileNameColor).toBe(contactNameColor);
-      await a.page.locator(".contact-name-trigger").click();
       await expect(a.page.getByTestId("peer-profile-name")).toContainText(
         "Bob <b>Self</b>",
       );
@@ -2977,6 +2976,7 @@ test.describe("real browser chat", () => {
         "Bob <b>Self</b>",
       );
       await expect(aChat.getByTestId("chat-title-mark")).toBeVisible();
+      await a.page.getByTestId("contacts-back").click();
 
       await b.page.getByTestId("profile").click();
       await b.page.getByTestId("profile-me").click();
