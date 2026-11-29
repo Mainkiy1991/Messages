@@ -25,6 +25,7 @@ type User = {
   errors: string[];
   expectedDisconnect: boolean;
   expectedContactsFailure: boolean;
+  expectedProfileFailure: boolean;
   expectedDeleteFailure: boolean;
   expectedEditFailure: boolean;
   expectedUserNotFoundFailure: boolean;
@@ -63,6 +64,7 @@ async function openUser(
     errors: [],
     expectedDisconnect: false,
     expectedContactsFailure: false,
+    expectedProfileFailure: false,
     expectedDeleteFailure: false,
     expectedEditFailure: false,
     expectedUserNotFoundFailure: false,
@@ -95,6 +97,9 @@ async function openUser(
     const expectedEditFailure =
       user.expectedEditFailure &&
       message.text() === "Failed to load resource: net::ERR_FAILED";
+    const expectedProfileFailure =
+      user.expectedProfileFailure &&
+      message.text() === "Failed to load resource: net::ERR_FAILED";
     const expectedUserNotFoundFailure =
       user.expectedUserNotFoundFailure &&
       /Failed to load resource: the server responded with a status of 404/u.test(
@@ -107,6 +112,7 @@ async function openUser(
       !expectedContactsFailure &&
       !expectedDeleteFailure &&
       !expectedEditFailure &&
+      !expectedProfileFailure &&
       !expectedUserNotFoundFailure
     )
       user.errors.push(`console.error: ${message.text()}`);
@@ -2777,6 +2783,7 @@ test.describe("real browser chat", () => {
       await createAccount(user.page);
       await user.page.getByTestId("profile").click();
       const ids = [
+        "profile-me",
         "profile-id",
         "profile-contacts",
         "profile-devices",
@@ -2816,6 +2823,191 @@ test.describe("real browser chat", () => {
       expect(bounds!.height).toBe(
         await user.page.evaluate(() => window.innerHeight),
       );
+    });
+
+    test("my profile screen opens, steps back and does not autofocus", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      const { page } = user;
+      await page.setViewportSize({ width: 360, height: 800 });
+      await createAccount(page);
+      await page.evaluate(() => {
+        const original = history.pushState.bind(history);
+        const tracked = window as Window & { __myProfilePushCount: number };
+        tracked.__myProfilePushCount = 0;
+        history.pushState = (...args) => {
+          tracked.__myProfilePushCount++;
+          original(...args);
+        };
+      });
+      const pushesBefore = await page.evaluate(
+        () =>
+          (window as Window & { __myProfilePushCount: number })
+            .__myProfilePushCount,
+      );
+      await page.getByTestId("profile").click();
+      await page.getByTestId("profile-me").click();
+      await expect(page.getByTestId("profile-name-input")).toBeVisible();
+      await expect(page.getByTestId("profile-name-input")).not.toBeFocused();
+      await expect(page.getByTestId("profile-about-input")).not.toBeFocused();
+      await expect(
+        page.getByTestId("profile-window").getByRole("heading"),
+      ).toHaveText("My profile");
+      expect(
+        await page.evaluate(
+          () =>
+            (window as Window & { __myProfilePushCount: number })
+              .__myProfilePushCount,
+        ),
+      ).toBe(pushesBefore + 1);
+      await page.goBack();
+      await expect(page.getByTestId("profile-id")).toBeVisible();
+      await expect(page.getByTestId("profile-window")).toBeVisible();
+      await page.goBack();
+      await expect(page.getByTestId("profile-window")).toHaveCount(0);
+    });
+
+    test("my profile saves and syncs to another device without reloading", async ({
+      browser,
+    }) => {
+      const first = await openUser(browser);
+      const account = await createAccount(first.page);
+      const second = await openUser(browser);
+      expect(await signIn(second.page, account.phrase)).toBe(account.id);
+
+      await second.page.getByTestId("profile").click();
+      await second.page.getByTestId("profile-me").click();
+      await expect(second.page.getByTestId("profile-name-input")).toBeVisible();
+      await expect(second.page.getByTestId("profile-name-input")).toHaveValue(
+        "",
+      );
+      await first.page.getByTestId("profile").click();
+      await first.page.getByTestId("profile-me").click();
+      await first.page.getByTestId("profile-name-input").fill("Alice");
+      await first.page.getByTestId("profile-about-input").fill("Hello there");
+      await first.page.getByTestId("profile-save").click();
+      await expect(first.page.getByTestId("profile-saved")).toBeVisible();
+      await expect(second.page.getByTestId("profile-name-input")).toHaveValue(
+        "Alice",
+      );
+      await expect(second.page.getByTestId("profile-about-input")).toHaveValue(
+        "Hello there",
+      );
+
+      await first.page.reload();
+      await expect(first.page.getByTestId("profile")).toBeVisible();
+      await first.page.getByTestId("profile").click();
+      await first.page.getByTestId("profile-me").click();
+      await expect(first.page.getByTestId("profile-name-input")).toHaveValue(
+        "Alice",
+      );
+      await expect(first.page.getByTestId("profile-about-input")).toHaveValue(
+        "Hello there",
+      );
+      await first.page.getByTestId("profile-name-input").fill("Alice B");
+      await first.page.getByTestId("profile-name-input").press("Enter");
+      await expect(first.page.getByTestId("profile-saved")).toBeVisible();
+      await expect(second.page.getByTestId("profile-name-input")).toHaveValue(
+        "Alice B",
+      );
+    });
+
+    test("my profile shows every validation error", async ({ browser }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("profile-me").click();
+      const name = user.page.getByTestId("profile-name-input");
+      const about = user.page.getByTestId("profile-about-input");
+      const error = user.page.getByTestId("profile-error");
+      const saved = user.page.getByTestId("profile-saved");
+
+      await user.page.getByTestId("profile-save").click();
+      await expect(error).toHaveText("Enter a name.");
+      await expect(saved).toHaveCount(0);
+      await name.fill("A");
+      await expect(error).toHaveCount(0);
+
+      await name.fill("a".repeat(65));
+      await user.page.getByTestId("profile-save").click();
+      await expect(error).toHaveText("The name can be up to 64 characters.");
+      await expect(saved).toHaveCount(0);
+
+      await name.fill("Alice");
+      await about.fill("a".repeat(201));
+      await user.page.getByTestId("profile-save").click();
+      await expect(error).toHaveText("“About me” can be up to 200 characters.");
+      await expect(saved).toHaveCount(0);
+
+      await name.fill("a\u200Bb");
+      await about.fill("");
+      await user.page.getByTestId("profile-save").click();
+      await expect(error).toHaveText(
+        "Remove invisible or control characters from the text.",
+      );
+      await expect(saved).toHaveCount(0);
+    });
+
+    test("my profile reports an unavailable profile and can retry", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      const pattern = "**/profile";
+      const failProfileRead = async (
+        route: import("@playwright/test").Route,
+      ) => {
+        if (route.request().method() === "GET") await route.abort();
+        else await route.continue();
+      };
+      user.expectedProfileFailure = true;
+      await user.page.route(pattern, failProfileRead);
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("profile-me").click();
+      await expect(user.page.getByTestId("profile-not-loaded")).toHaveText(
+        "Your profile hasn’t loaded yet.",
+      );
+      await expect(user.page.getByTestId("profile-retry")).toBeVisible();
+      await expect(user.page.getByTestId("profile-name-input")).toHaveCount(0);
+      await user.page.getByTestId("profile-retry").click();
+      await expect(user.page.getByTestId("profile-not-loaded")).toHaveText(
+        "Couldn’t load your profile. Check your connection and try again.",
+      );
+      await user.page.unroute(pattern, failProfileRead);
+      user.expectedProfileFailure = false;
+      await user.page.getByTestId("profile-retry").click();
+      await expect(user.page.getByTestId("profile-name-input")).toBeVisible();
+      await expect(user.page.getByTestId("profile-not-loaded")).toHaveCount(0);
+      await user.page.getByTestId("profile-name-input").fill("Alice");
+      await user.page.getByTestId("profile-save").click();
+      await expect(user.page.getByTestId("profile-saved")).toBeVisible();
+    });
+
+    test("my profile fits a 360 px phone screen", async ({ browser }) => {
+      const user = await openUser(browser);
+      await user.page.setViewportSize({ width: 360, height: 800 });
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("profile-me").click();
+      await expect(user.page.getByTestId("profile-hint")).toBeVisible();
+      for (const testId of [
+        "profile-name-input",
+        "profile-about-input",
+        "profile-save",
+      ]) {
+        const bounds = await user.page.getByTestId(testId).boundingBox();
+        expect(bounds).not.toBeNull();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(360);
+      }
+      const panel = await user.page
+        .locator(".profile-panel")
+        .evaluate((element) => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        }));
+      expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth);
     });
 
     test("is 560px wide and horizontally centered on desktop", async ({
