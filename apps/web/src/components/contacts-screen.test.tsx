@@ -185,6 +185,14 @@ describe("contacts screen", () => {
     expect(html).not.toContain('data-testid="peer-profile-name"');
     expect(html).toContain("О себе: About Bob");
   });
+  it("contact card hides the profile block when the profile name equals my contact name and about is empty", () => {
+    const html = render({
+      initialView: { view: "card", peerId: id },
+      contacts: { [id]: "Bob" },
+      peerProfiles: { [id]: { name: "Bob", about: "" } },
+    });
+    expect(html).not.toContain('data-testid="peer-profile-block"');
+  });
   it("renders peer add with a read-only peer ID", () => {
     const html = render({ initialView: { view: "peerAdd", peerId: id } });
     expect(html).toContain('readOnly=""');
