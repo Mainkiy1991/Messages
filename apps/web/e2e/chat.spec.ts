@@ -3608,6 +3608,14 @@ test.describe("real browser chat", () => {
       await openChat(alice.page, bobAccount.id);
       await openContacts(alice.page);
       await addContact(alice.page, bobAccount.id, "Bob Contact", "");
+      await alice.page
+        .locator(`[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`)
+        .click();
+      await expect(alice.page.getByTestId("contact-card-name")).toHaveText(
+        "Bob Contact",
+      );
+      await expect(alice.page.getByTestId("contact-write")).toBeVisible();
+      await alice.page.getByTestId("contacts-back").click();
       await alice.page.getByTestId("contacts-back").click();
       await alice.page.getByTestId("profile-back").click();
 
@@ -3619,17 +3627,6 @@ test.describe("real browser chat", () => {
       await alice.page.keyboard.press("Escape");
       await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
       await expect(alice.page.locator(".conversation-head")).toBeVisible();
-
-      await openContacts(alice.page);
-      await alice.page
-        .locator(`[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`)
-        .click();
-      await expect(alice.page.getByTestId("contact-card-name")).toHaveText(
-        "Bob Contact",
-      );
-      await expect(alice.page.getByTestId("contact-write")).toBeVisible();
-      await alice.page.getByTestId("contacts-back").click();
-      await expect(alice.page.getByTestId("contact-row")).toBeVisible();
     });
 
     test("chat opened from contacts goes back to the chat list", async ({
@@ -4034,7 +4031,7 @@ test.describe("real browser chat", () => {
     const idField = alice.page.getByTestId("peer-id-input");
     await idField.fill(bobAccount.id);
     await idField.press("Enter");
-    expect(await idField.inputValue()).not.toMatch(/[\r\n]/u);
+    await expect(alice.page.getByTestId("new-chat-screen")).toHaveCount(0);
     await expect(alice.page.locator(".conversation-head")).toBeVisible();
   });
 

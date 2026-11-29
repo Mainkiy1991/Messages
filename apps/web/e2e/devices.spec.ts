@@ -39,9 +39,15 @@ async function signIn(page: Page, phrase: string) {
 
 async function openDevices(page: Page) {
   const menuButton = page.getByTestId("profile-devices");
-  if (await menuButton.isVisible()) {
-    await menuButton.click();
-  } else if (!(await page.locator(".profile-panel").isVisible())) {
+  if (
+    await page
+      .getByText("Devices where you are signed in", { exact: false })
+      .isVisible()
+  ) {
+    await page.getByTestId("profile-back").click();
+  }
+  if (await menuButton.isVisible()) await menuButton.click();
+  else if (!(await page.locator(".profile-panel").isVisible())) {
     await page.getByTestId("profile").click();
     await menuButton.click();
   }

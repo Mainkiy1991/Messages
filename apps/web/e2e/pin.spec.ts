@@ -293,10 +293,10 @@ test("profile PIN errors shake only the current PIN field", async ({
   await createAccount(page);
   await enablePin(page);
   await page.getByTestId("profile-back").click();
-  await page.getByTestId("profile-pin").click();
   const logoutColor = await page
     .getByTestId("logout")
     .evaluate((button) => getComputedStyle(button).color);
+  await page.getByTestId("profile-pin").click();
   await page.getByRole("button", { name: "Change PIN" }).click();
   const currentPin = page.getByLabel("Current PIN");
   await currentPin.fill("wrong000");
