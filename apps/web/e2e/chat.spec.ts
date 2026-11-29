@@ -2928,6 +2928,7 @@ test.describe("real browser chat", () => {
       await b.page.getByTestId("profile-save").click();
       await expect(b.page.getByTestId("profile-saved")).toBeVisible();
       await b.page.getByTestId("profile-back").click();
+      await b.page.getByTestId("profile-back").click();
       await openChat(b.page, alice.id);
       await send(b.page, "hello");
 
@@ -3022,6 +3023,7 @@ test.describe("real browser chat", () => {
       await a.page.getByTestId("profile-save").click();
       await expect(a.page.getByTestId("profile-saved")).toBeVisible();
       await a.page.getByTestId("profile-back").click();
+      await a.page.getByTestId("profile-back").click();
       await openChat(b.page, alice.id);
       await send(b.page, "hello");
       const bChat = chatWith(b.page, alice.id);
@@ -3040,8 +3042,8 @@ test.describe("real browser chat", () => {
         "chosen by them",
       );
       await expect(b.page.getByTestId("chat-title-mark")).toHaveCount(0);
-      await expect(a.page.getByTestId("chat-item")).toBeVisible();
-      await a.page.getByTestId("chat-item").click();
+      await expect(chatWith(a.page, bob.id)).toBeVisible();
+      await chatWith(a.page, bob.id).click();
       await send(a.page, "reply");
       await expect(bChat.getByTestId("chat-title")).toHaveText("Alice");
       await expect(bChat.getByTestId("chat-title-mark")).toBeVisible();
