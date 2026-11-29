@@ -1959,8 +1959,12 @@ function App() {
                       : closeContacts()
                   }
                   stepBackRef={contactsStepBackRef}
-                  initialView={contactsOptions.initialView}
-                  chatPeerId={contactsOptions.chatPeerId}
+                  initialView={
+                    contactsOpen ? contactsOptions.initialView : undefined
+                  }
+                  chatPeerId={
+                    contactsOpen ? contactsOptions.chatPeerId : undefined
+                  }
                   onChatOpened={() => {
                     if (profileWindow.isOpen()) setProfileChatOpened(true);
                     else closeContacts();

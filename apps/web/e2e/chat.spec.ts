@@ -4031,6 +4031,7 @@ test.describe("real browser chat", () => {
     const idField = alice.page.getByTestId("peer-id-input");
     await idField.fill(bobAccount.id);
     await idField.press("Enter");
+    expect(await idField.inputValue()).not.toMatch(/[\r\n]/u);
     await expect(alice.page.getByTestId("new-chat-screen")).toHaveCount(0);
     await expect(alice.page.locator(".conversation-head")).toBeVisible();
   });
@@ -4115,6 +4116,56 @@ test.describe("real browser chat", () => {
     await alice.page.getByTestId("contact-peer-add").click();
     await expect(alice.page.getByTestId("contact-add-name")).toBeVisible();
     await expect(alice.page.getByTestId("contact-add-name")).not.toBeFocused();
+  });
+
+  test("profile Contacts starts at the list after a chat contact card was opened", async ({
+    browser,
+  }) => {
+    const alice = await openUser(browser);
+    const bob = await openUser(browser);
+    await createAccount(alice.page);
+    const bobAccount = await createAccount(bob.page);
+
+    await alice.page.getByTestId("profile").click();
+    await alice.page.getByTestId("profile-contacts").click();
+    await expect(alice.page.getByTestId("contacts-screen")).toBeVisible();
+    await alice.page.getByTestId("contact-add-open").click();
+    await alice.page.getByTestId("contact-add-id").fill(bobAccount.id);
+    await alice.page.getByTestId("contact-add-name").fill("Bob");
+    await alice.page.getByTestId("contact-add-submit").click();
+    await expect(
+      alice.page.locator(
+        `[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`,
+      ),
+    ).toBeVisible();
+    await alice.page.getByTestId("contacts-back").click();
+    await alice.page.getByTestId("profile-back").click();
+
+    await openChat(alice.page, bobAccount.id);
+    await alice.page.locator(".contact-name-trigger").click();
+    await expect(alice.page.getByTestId("contact-card-id")).toHaveText(
+      bobAccount.id,
+    );
+    await alice.page.keyboard.press("Escape");
+    await expect(alice.page.getByTestId("contacts-screen")).toHaveCount(0);
+
+    await alice.page.getByTestId("profile").click();
+    await alice.page.getByTestId("profile-contacts").click();
+    const bobRow = alice.page.locator(
+      `[data-testid="contact-row"][data-peer-id="${bobAccount.id}"]`,
+    );
+    await expect(bobRow).toBeVisible();
+    await expect(alice.page.getByTestId("contact-add-open")).toBeVisible();
+    await expect(alice.page.getByTestId("contact-card-id")).toHaveCount(0);
+
+    await bobRow.click();
+    await expect(alice.page.getByTestId("contact-card-id")).toHaveText(
+      bobAccount.id,
+    );
+    await expect(alice.page.getByTestId("contact-write")).toBeVisible();
+    await alice.page.getByTestId("contacts-back").click();
+    await expect(bobRow).toBeVisible();
+    await expect(alice.page.getByTestId("contact-card-id")).toHaveCount(0);
   });
 
   test("new chat from contacts shows a hint when there are no contacts", async ({
