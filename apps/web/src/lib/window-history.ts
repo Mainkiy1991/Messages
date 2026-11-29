@@ -17,7 +17,7 @@ export function popstateDecision({
 }
 
 type HistoryWindowOptions = {
-  key: "contacts" | "newChat";
+  key: "contacts" | "newChat" | "profile";
   stepBack: () => boolean;
   onClosed: () => void;
 };
@@ -55,6 +55,18 @@ export function useHistoryWindow({
       );
       historyRef.current = true;
       openRef.current = true;
+    },
+    adoptEntry() {
+      openRef.current = true;
+      historyRef.current = true;
+      closingRef.current = false;
+      restoringRef.current = false;
+    },
+    releaseEntry() {
+      openRef.current = false;
+      historyRef.current = false;
+      closingRef.current = false;
+      restoringRef.current = false;
     },
     close() {
       if (

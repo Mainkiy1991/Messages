@@ -195,7 +195,8 @@ test("does not reopen the previous account chat after the device is ended", asyn
   await profileButton.click();
   await first.page.getByRole("button", { name: "User ID" }).click();
   const accountAId = await first.page.getByTestId("user-id").innerText();
-  await profileButton.click();
+  await first.page.getByTestId("profile-back").click();
+  await expect(first.page.getByTestId("profile-window")).toHaveCount(0);
   await startNewChatById(first.page);
   await first.page.getByTestId("peer-id-input").fill(accountAId);
   await first.page.getByTestId("new-chat").click();
@@ -211,6 +212,7 @@ test("does not reopen the previous account chat after the device is ended", asyn
   await second.page.getByTestId("devices-revoke-others-confirm").click();
 
   await expect(first.page.getByTestId("device-revoked-notice")).toBeVisible();
+  await expect(first.page.getByTestId("profile-window")).toHaveCount(0);
   expect(await first.page.evaluate(() => window.history.state)).toBeNull();
   await expect(first.page.getByTestId("create-account")).toBeVisible();
   await first.page.evaluate(

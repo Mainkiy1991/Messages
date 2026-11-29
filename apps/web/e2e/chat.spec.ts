@@ -160,7 +160,8 @@ async function revealUserId(page: Page): Promise<string> {
   await page.getByTestId("profile").click();
   await page.getByRole("button", { name: "User ID" }).click();
   const id = (await page.getByTestId("user-id").innerText()).trim();
-  await page.getByTestId("profile").click();
+  await page.getByTestId("profile-back").click();
+  await expect(page.getByTestId("profile-window")).toHaveCount(0);
   return id;
 }
 
@@ -2024,7 +2025,9 @@ test.describe("real browser chat", () => {
       await page.getByTestId("logout-skip").click();
       await expectStackedButtons(page, [
         page.getByTestId("confirm-logout"),
-        page.getByRole("button", { name: "Back", exact: true }),
+        page
+          .getByRole("alertdialog")
+          .getByRole("button", { name: "Back", exact: true }),
       ]);
       expect(await buttonColors(page.getByTestId("confirm-logout"))).toEqual(
         skipColors,
@@ -2257,7 +2260,8 @@ test.describe("real browser chat", () => {
     await a.page.getByRole("button", { name: "Language", exact: true }).click();
     await a.page.getByLabel("Language").selectOption("ru");
     await expect(a.page.locator("html")).toHaveAttribute("lang", "ru");
-    await a.page.getByTestId("profile").click();
+    await a.page.getByTestId("profile-back").click();
+    await expect(a.page.getByTestId("profile-window")).toHaveCount(0);
     await a.page.getByTestId("chat-menu").click();
     await expect(a.page.getByTestId("chat-menu-contact")).toHaveText(
       "Добавить в контакты",
@@ -2271,7 +2275,8 @@ test.describe("real browser chat", () => {
     await a.page.getByRole("button", { name: "Язык", exact: true }).click();
     await a.page.getByLabel("Язык").selectOption("en");
     await expect(a.page.locator("html")).toHaveAttribute("lang", "en");
-    await a.page.getByTestId("profile").click();
+    await a.page.getByTestId("profile-back").click();
+    await expect(a.page.getByTestId("profile-window")).toHaveCount(0);
     await a.page.screenshot({
       path: testInfo.outputPath("chat-mobile.png"),
       fullPage: true,
@@ -2747,6 +2752,184 @@ test.describe("real browser chat", () => {
     );
     expect(await b.page.content()).not.toContain("Erased while away");
   });
+  test.describe("profile window", () => {
+    test("fills a phone screen and returns to the chat list", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await user.page.setViewportSize({ width: 360, height: 800 });
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      const profile = user.page.getByTestId("profile-window");
+      await expect(profile).toBeVisible();
+      const bounds = await profile.boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(bounds!.x).toBe(0);
+      expect(bounds!.y).toBe(0);
+      expect(bounds!.width).toBe(360);
+      expect(bounds!.height).toBe(
+        await user.page.evaluate(() => window.innerHeight),
+      );
+      expect(
+        await profile.evaluate((element) => getComputedStyle(element).position),
+      ).toBe("fixed");
+      for (const button of [
+        user.page.getByRole("button", { name: "Language", exact: true }),
+        user.page.getByRole("button", { name: "PIN", exact: true }),
+        user.page.getByTestId("profile-devices"),
+        user.page.getByTestId("profile-contacts"),
+        user.page.getByRole("button", { name: "User ID", exact: true }),
+        user.page.getByTestId("logout"),
+      ])
+        await expect(button).toBeVisible();
+      await user.page.getByTestId("profile-back").click();
+      await expect(profile).toHaveCount(0);
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+    });
+
+    test("is 560px wide and horizontally centered on desktop", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await user.page.setViewportSize({ width: 1280, height: 800 });
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      const bounds = await user.page
+        .getByTestId("profile-window")
+        .boundingBox();
+      expect(bounds).not.toBeNull();
+      expect(Math.abs(bounds!.width - 560)).toBeLessThanOrEqual(1);
+      expect(Math.abs(bounds!.x + bounds!.width / 2 - 640)).toBeLessThanOrEqual(
+        2,
+      );
+    });
+
+    test("uses one history entry for sections and PIN forms", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.evaluate(() => {
+        const originalPushState = window.history.pushState.bind(window.history);
+        const tracked = window as Window & { __profilePushCount: number };
+        tracked.__profilePushCount = 0;
+        window.history.pushState = (...args) => {
+          tracked.__profilePushCount += 1;
+          originalPushState(...args);
+        };
+      });
+      const pushCount = () =>
+        user.page.evaluate(
+          () =>
+            (window as Window & { __profilePushCount: number })
+              .__profilePushCount,
+        );
+      const initialCount = await pushCount();
+      await user.page.getByTestId("profile").click();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      expect(await pushCount()).toBe(initialCount + 1);
+      await user.page.getByRole("button", { name: "PIN", exact: true }).click();
+      await user.page.getByRole("button", { name: "Enable PIN" }).click();
+      expect(await pushCount()).toBe(initialCount + 1);
+      await user.page.getByRole("button", { name: "PIN", exact: true }).click();
+      await user.page.getByTestId("profile-devices").click();
+      expect(await pushCount()).toBe(initialCount + 1);
+      await user.page.goBack();
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+      expect(
+        await user.page.evaluate(
+          () => (history.state as { profile?: boolean } | null)?.profile,
+        ),
+      ).not.toBe(true);
+    });
+
+    test("Escape closes the window but leaves logout confirmation above it", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await user.page.keyboard.press("Escape");
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("logout").click();
+      const dialog = user.page.getByRole("alertdialog");
+      await expect(dialog).toBeVisible();
+      await user.page.keyboard.press("Escape");
+      await expect(dialog).toBeVisible();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      const cancel = dialog.getByRole("button", { name: "Cancel" });
+      const cancelBounds = await cancel.boundingBox();
+      expect(cancelBounds).not.toBeNull();
+      expect(
+        await user.page.evaluate(
+          ({ x, y }) => {
+            const hit = document.elementFromPoint(x, y);
+            return Boolean(
+              hit &&
+              document.querySelector('[role="alertdialog"]')?.contains(hit),
+            );
+          },
+          {
+            x: cancelBounds!.x + cancelBounds!.width / 2,
+            y: cancelBounds!.y + cancelBounds!.height / 2,
+          },
+        ),
+      ).toBe(true);
+      await cancel.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+    });
+
+    test("hands its history entry to Contacts without pushing another", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.evaluate(() => {
+        const originalPushState = window.history.pushState.bind(window.history);
+        const tracked = window as Window & { __profilePushCount: number };
+        tracked.__profilePushCount = 0;
+        window.history.pushState = (...args) => {
+          tracked.__profilePushCount += 1;
+          originalPushState(...args);
+        };
+      });
+      const pushCount = await user.page.evaluate(
+        () =>
+          (window as Window & { __profilePushCount: number })
+            .__profilePushCount,
+      );
+      await user.page.getByTestId("profile").click();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await user.page.getByTestId("profile-contacts").click();
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+      await expect(user.page.getByTestId("contacts-screen")).toBeVisible();
+      await expect
+        .poll(() => user.page.evaluate(() => history.state?.contacts))
+        .toBe(true);
+      expect(
+        await user.page.evaluate(
+          () => (history.state as { profile?: boolean }).profile,
+        ),
+      ).not.toBe(true);
+      expect(
+        await user.page.evaluate(
+          () =>
+            (window as Window & { __profilePushCount: number })
+              .__profilePushCount,
+        ),
+      ).toBe(pushCount + 1);
+      await user.page.goBack();
+      await expect(user.page.getByTestId("contacts-screen")).toHaveCount(0);
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+    });
+  });
+
   test.describe("contacts screen", () => {
     async function openContacts(page: Page) {
       await page.getByTestId("profile").click();
