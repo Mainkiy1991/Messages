@@ -57,6 +57,7 @@ import {
   DeletedMessageText,
 } from "./components/message-delete.js";
 import { DevicesPanel } from "./components/devices-panel.js";
+import { MyProfileView } from "./components/my-profile-screen.js";
 import { SingleLineField } from "./components/single-line-field.js";
 import {
   ContactsScreen,
@@ -182,7 +183,7 @@ function App() {
   const [profileChatOpened, setProfileChatOpened] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [profileView, setProfileViewState] = useState<
-    "root" | "id" | "contacts" | "devices" | "pin" | "language"
+    "root" | "id" | "contacts" | "devices" | "pin" | "language" | "me"
   >("root");
   const profileViewRef = useRef(profileView);
   const changeProfileView = (view: typeof profileView) => {
@@ -1664,21 +1665,30 @@ function App() {
                   <h2>
                     {profileView === "root"
                       ? t.profile
-                      : profileView === "id"
-                        ? t.userId
-                        : profileView === "devices"
-                          ? t.devicesTitle
-                          : profileView === "pin"
-                            ? t.pinTitle
-                            : profileView === "language"
-                              ? t.language
-                              : t.contactsTitle}
+                      : profileView === "me"
+                        ? t.profileMe
+                        : profileView === "id"
+                          ? t.userId
+                          : profileView === "devices"
+                            ? t.devicesTitle
+                            : profileView === "pin"
+                              ? t.pinTitle
+                              : profileView === "language"
+                                ? t.language
+                                : t.contactsTitle}
                   </h2>
                 </header>
                 <div className="profile-window-body">
                   <div className="profile-panel">
                     {profileView === "root" && (
                       <>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-me"
+                          onClick={() => changeProfileView("me")}
+                        >
+                          {t.profileMe}
+                        </button>
                         <button
                           className="secondary profile-item"
                           data-testid="profile-id"
@@ -1893,6 +1903,14 @@ function App() {
                       <DevicesPanel
                         controller={controllerRef.current}
                         language={language}
+                        strings={t}
+                      />
+                    )}
+                    {profileView === "me" && controllerRef.current && (
+                      <MyProfileView
+                        controller={controllerRef.current}
+                        ownProfile={chatState.ownProfile}
+                        ready={chatState.ownProfileReady}
                         strings={t}
                       />
                     )}

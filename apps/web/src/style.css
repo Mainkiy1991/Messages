@@ -178,6 +178,40 @@ header {
 .profile-id {
   padding: 6px 8px;
 }
+.profile-me,
+.profile-me form {
+  min-width: 0;
+}
+.profile-me form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.profile-me label {
+  width: 100%;
+  min-width: 0;
+  margin: 4px 0;
+  gap: 8px;
+}
+.profile-me .single-line-field {
+  width: 100%;
+  min-width: 0;
+}
+.profile-me .primary {
+  width: 100%;
+}
+.profile-me [data-testid="profile-error"],
+.profile-me [data-testid="profile-saved"],
+.profile-me [data-testid="profile-not-loaded"] {
+  margin: 0;
+}
+.profile-me-hint {
+  margin: 0;
+  color: #70778a;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .profile-copy-error {
   margin: 6px 0 0;
   overflow-wrap: anywhere;
