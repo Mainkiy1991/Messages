@@ -3438,7 +3438,7 @@ test.describe("real browser chat", () => {
 
       await openContacts(alice.page);
       await alice.page.getByTestId("contacts-back").click();
-      await expect(alice.page.getTestById("profile-window")).toBeVisible();
+      await expect(alice.page.getByTestId("profile-window")).toBeVisible();
       expect(
         await alice.page.evaluate(
           () => (history.state as { profile?: boolean } | null)?.profile,
@@ -3609,6 +3609,7 @@ test.describe("real browser chat", () => {
       await openContacts(alice.page);
       await addContact(alice.page, bobAccount.id, "Bob Contact", "");
       await alice.page.getByTestId("contacts-back").click();
+      await alice.page.getByTestId("profile-back").click();
 
       await alice.page.locator(".contact-name-trigger").click();
       await expect(alice.page.getByTestId("contact-card-name")).toHaveText(
@@ -4109,6 +4110,7 @@ test.describe("real browser chat", () => {
     await expect(alice.page.getByTestId("contact-add-id")).not.toBeFocused();
     await alice.page.getByTestId("contacts-back").click();
     await alice.page.getByTestId("contacts-back").click();
+    await alice.page.getByTestId("profile-back").click();
 
     await openChat(alice.page, bobAccount.id);
     await alice.page.locator(".contact-name-trigger").click();
@@ -4287,6 +4289,7 @@ test.describe("real browser chat", () => {
     await first.page.getByTestId("contact-row").click();
     await first.page.getByTestId("contacts-back").click();
     await first.page.getByTestId("contacts-back").click();
+    await first.page.getByTestId("profile-back").click();
     await expect(first.page.locator(".contact-name-trigger")).toContainText(
       "Bob Original",
     );

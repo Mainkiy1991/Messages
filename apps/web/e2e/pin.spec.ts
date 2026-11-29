@@ -49,6 +49,7 @@ test("PIN locks the page on reload and unlocks after a wrong attempt", async ({
   });
   const phrase = await createAccount(page);
   await enablePin(page);
+  await page.getByTestId("profile-back").click();
   const logoutColor = await page
     .getByTestId("logout")
     .evaluate((button) => getComputedStyle(button).color);
@@ -291,6 +292,8 @@ test("profile PIN errors shake only the current PIN field", async ({
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await enablePin(page);
+  await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile-pin").click();
   const logoutColor = await page
     .getByTestId("logout")
     .evaluate((button) => getComputedStyle(button).color);

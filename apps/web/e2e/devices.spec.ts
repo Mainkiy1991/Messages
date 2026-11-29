@@ -87,7 +87,7 @@ test.describe.serial("devices", () => {
         .filter({ hasText: /Chrome/ })
         .first(),
     ).toBeVisible();
-    await first.page.getByTestId("device-revoke").first().click();
+    await first.page.getByTestId("device-revoke").last().click();
     await first.page.getByTestId("device-revoke-confirm").click();
     await expect(first.page.getByTestId("device-row")).toHaveCount(1);
     await second.context.close();
@@ -102,12 +102,12 @@ test.describe.serial("devices", () => {
     await expect(first.page.getByTestId("device-row")).toHaveCount(2);
     await expect(first.page.getByTestId("device-revoke").first()).toBeVisible();
 
-    await first.page.getByTestId("device-revoke").first().click();
+    await first.page.getByTestId("device-revoke").last().click();
     await expect(
       first.page.getByText("Sign out on this device?"),
     ).toBeVisible();
     await first.page.getByTestId("device-revoke-cancel").click();
-    await first.page.getByTestId("device-revoke").first().click();
+    await first.page.getByTestId("device-revoke").last().click();
     await first.page.getByTestId("device-revoke-confirm").click();
     await expect(first.page.getByTestId("devices-notice")).toBeVisible();
     await expect(first.page.getByTestId("device-row")).toHaveCount(1);
