@@ -875,6 +875,27 @@ select {
   color: #70778a;
   font-size: 0.85rem;
 }
+.chat-item-copy strong {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  overflow: visible;
+  text-overflow: clip;
+}
+.chat-item-copy .chat-title {
+  min-width: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.chat-title-mark {
+  flex: 0 0 auto;
+  color: #70778a;
+  font-size: 0.75rem;
+  font-style: normal;
+  white-space: nowrap;
+}
 .chat-list-item small {
   align-self: flex-start;
   color: #73798a;
@@ -959,6 +980,9 @@ select {
   grid-column: 1;
   color: #73798a;
   font-size: 0.75rem;
+}
+.peer-profile-block {
+  overflow-wrap: anywhere;
 }
 .contact-name-trigger .presence-label {
   grid-column: 1 / -1;

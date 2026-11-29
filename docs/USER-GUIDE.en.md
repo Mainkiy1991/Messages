@@ -32,6 +32,15 @@ Messages is an open-source non-commercial messenger without email or phone. Sign
 
 You can copy the contact's full ID from **“⋯” → “Copy ID”** and share it with people you want to add. This item is not available in Saved messages; copy your own ID from Profile.
 
+## Peer profile
+
+- Set your name and “About” in **Profile → My profile**.
+- People you chat with can see them after you take the first step toward them: create a chat, send a message, or add them to contacts.
+- A profile name is only a label and does not verify identity.
+- The “chosen by them” mark and the last 10 characters of the ID are always shown beside it.
+- Your address book name for a contact always takes priority.
+- Profile access you have granted cannot be revoked.
+
 ## Saved messages
 
 Saved messages is a chat with yourself: notes, links, anything you do not want to lose.

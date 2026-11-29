@@ -152,6 +152,39 @@ describe("contacts screen", () => {
     expect(html).toContain('data-testid="contact-peer-add"');
     expect(html).toContain(`<code>${id}</code>`);
   });
+  it("peer view shows the peer's chosen name and about", () => {
+    const html = render({
+      initialView: { view: "peer", peerId: id },
+      peerProfiles: { [id]: { name: "Bob <b>Self</b>", about: "About Bob" } },
+    });
+    expect(html).toContain('data-testid="peer-profile-block"');
+    expect(html).toContain("Bob &lt;b&gt;Self&lt;/b&gt;");
+    expect(html).toContain("About Bob");
+  });
+  it("peer view without a profile shows no profile block", () => {
+    const html = render({ initialView: { view: "peer", peerId: id } });
+    expect(html).not.toContain('data-testid="peer-profile-block"');
+  });
+  it("contact card shows about and the profile name when it differs from my contact name", () => {
+    const html = render({
+      initialView: { view: "card", peerId: id },
+      contacts: { [id]: "Bobby" },
+      peerProfiles: { [id]: { name: "Bob", about: "About Bob" } },
+    });
+    expect(html).toContain('data-testid="peer-profile-block"');
+    expect(html).toContain("Имя в профиле: Bob");
+    expect(html).toContain("О себе: About Bob");
+  });
+  it("contact card hides the profile name when it equals my contact name", () => {
+    const html = render({
+      initialView: { view: "card", peerId: id },
+      contacts: { [id]: "Bob" },
+      peerProfiles: { [id]: { name: "Bob", about: "About Bob" } },
+    });
+    expect(html).toContain('data-testid="peer-profile-block"');
+    expect(html).not.toContain('data-testid="peer-profile-name"');
+    expect(html).toContain("О себе: About Bob");
+  });
   it("renders peer add with a read-only peer ID", () => {
     const html = render({ initialView: { view: "peerAdd", peerId: id } });
     expect(html).toContain('readOnly=""');
