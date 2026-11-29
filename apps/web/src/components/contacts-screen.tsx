@@ -27,6 +27,8 @@ export type ContactsScreenStrings = {
   contactsAdding: string;
   contactsId: string;
   contactsName: string;
+  peerProfileName: string;
+  peerProfileAbout: string;
   contactsNoteLabel: string;
   contactsNoteHint: string;
   contactsCopyId: string;
@@ -189,6 +191,7 @@ export type ContactsScreenProps = {
   stepBackRef?: MutableRefObject<(() => boolean) | null>;
   initialView?: ContactsInitialView;
   chatPeerId?: string;
+  peerProfiles?: Record<string, { name: string; about: string }>;
 };
 export function ContactsScreen({
   controller,
@@ -204,6 +207,7 @@ export function ContactsScreen({
   stepBackRef,
   initialView,
   chatPeerId,
+  peerProfiles = {},
 }: ContactsScreenProps) {
   const [view, setView] = useState<ContactsInitialView>(
     initialView ?? { view: "list" },
@@ -497,6 +501,22 @@ export function ContactsScreen({
             <p data-testid="contact-peer-title">
               {strings.contactsNotInContacts}
             </p>
+            {peerProfiles[view.peerId] && (
+              <div
+                className="peer-profile-block"
+                data-testid="peer-profile-block"
+              >
+                <p data-testid="peer-profile-name">
+                  {strings.peerProfileName}: {peerProfiles[view.peerId].name}
+                </p>
+                {!!peerProfiles[view.peerId].about && (
+                  <p data-testid="peer-profile-about">
+                    {strings.peerProfileAbout}:{" "}
+                    {peerProfiles[view.peerId].about}
+                  </p>
+                )}
+              </div>
+            )}
             <button
               type="button"
               className="contact-id-button"
@@ -596,6 +616,31 @@ export function ContactsScreen({
         )}
         {view.view === "card" && contacts[view.peerId] !== undefined && (
           <div className="contacts-card">
+            {peerProfiles[view.peerId] &&
+              (!!peerProfiles[view.peerId].about ||
+                (!!peerProfiles[view.peerId].name &&
+                  peerProfiles[view.peerId].name !==
+                    contacts[view.peerId])) && (
+                <div
+                  className="peer-profile-block"
+                  data-testid="peer-profile-block"
+                >
+                  {!!peerProfiles[view.peerId].name &&
+                    peerProfiles[view.peerId].name !==
+                      contacts[view.peerId] && (
+                      <p data-testid="peer-profile-name">
+                        {strings.peerProfileName}:{" "}
+                        {peerProfiles[view.peerId].name}
+                      </p>
+                    )}
+                  {!!peerProfiles[view.peerId].about && (
+                    <p data-testid="peer-profile-about">
+                      {strings.peerProfileAbout}:{" "}
+                      {peerProfiles[view.peerId].about}
+                    </p>
+                  )}
+                </div>
+              )}
             <section>
               <div className="contact-name-row">
                 {editing === "name" ? (

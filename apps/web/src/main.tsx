@@ -36,11 +36,11 @@ import { phraseMatchesAccount } from "./lib/seed-check.js";
 import {
   ChatController,
   chatPreview,
-  contactLabel,
   isClearedChat,
   type Chat,
   type ChatControllerState,
 } from "./lib/chat-controller.js";
+import { peerDisplay } from "./lib/peer-name.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
   PresenceDot,
@@ -845,8 +845,8 @@ function App() {
   const isSavedChat = activePeer !== "" && activePeer === userId;
   const chatTitle = (peerId: string) =>
     peerId === userId
-      ? t.savedMessages
-      : contactLabel(peerId, chatState.contacts);
+      ? null
+      : peerDisplay(peerId, chatState.contacts, chatState.peerProfiles);
   const activeChat = chats.find((chat) => chat.peerId === activePeer);
   const activeMessages = activeChat?.messages ?? [];
   const displayMessages = collapseDeletedMessages(activeMessages);
@@ -1979,6 +1979,7 @@ function App() {
                   controller={controllerRef.current}
                   contacts={chatState.contacts}
                   notes={chatState.contactNotes}
+                  peerProfiles={chatState.peerProfiles}
                   ready={chatState.contactsReady}
                   loadFailed={chatState.contactsError}
                   language={language}
@@ -2103,7 +2104,27 @@ function App() {
                         >
                           <span className="chat-item-copy">
                             <strong>
-                              {chatTitle(chat.peerId)}
+                              {chat.peerId === userId ? (
+                                t.savedMessages
+                              ) : (
+                                <>
+                                  <span
+                                    className="chat-title"
+                                    data-testid="chat-title"
+                                  >
+                                    {chatTitle(chat.peerId)?.label}
+                                  </span>
+                                  {chatTitle(chat.peerId)?.source ===
+                                    "profile" && (
+                                    <i
+                                      className="chat-title-mark"
+                                      data-testid="chat-title-mark"
+                                    >
+                                      {t.peerChosenName}
+                                    </i>
+                                  )}
+                                </>
+                              )}
                               {chat.peerId !== userId && (
                                 <PresenceDot
                                   connectionState={socketState}
@@ -2239,10 +2260,24 @@ function App() {
                           className="contact-name-trigger"
                           onClick={openActivePeerContactCard}
                         >
-                          <strong>
-                            {contactLabel(activePeer, chatState.contacts)}
+                          <strong data-testid="chat-header-name">
+                            {
+                              peerDisplay(
+                                activePeer,
+                                chatState.contacts,
+                                chatState.peerProfiles,
+                              ).label
+                            }
                           </strong>
-                          <small>{activePeer.slice(-10)}</small>
+                          <small data-testid="chat-header-sub">
+                            {peerDisplay(
+                              activePeer,
+                              chatState.contacts,
+                              chatState.peerProfiles,
+                            ).source === "profile"
+                              ? `${t.peerChosenName} · ${activePeer.slice(-10)}`
+                              : activePeer.slice(-10)}
+                          </small>
                           <PresenceLabel
                             connectionState={socketState}
                             presence={chatState.presence[activePeer]}

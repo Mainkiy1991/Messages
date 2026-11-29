@@ -2913,6 +2913,145 @@ test.describe("real browser chat", () => {
       );
     });
 
+    test("shows a peer's chosen name with a mark and lets my contact name win", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser);
+      const b = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const bob = await createAccount(b.page);
+
+      await b.page.getByTestId("profile").click();
+      await b.page.getByTestId("profile-me").click();
+      await b.page.getByTestId("profile-name-input").fill("Bob <b>Self</b>");
+      await b.page.getByTestId("profile-about-input").fill("About Bob");
+      await b.page.getByTestId("profile-save").click();
+      await expect(b.page.getByTestId("profile-saved")).toBeVisible();
+      await b.page.getByTestId("profile-back").click();
+      await openChat(b.page, alice.id);
+      await send(b.page, "hello");
+
+      const aChat = chatWith(a.page, bob.id);
+      await expect(aChat.getByTestId("chat-title")).toHaveText(
+        "Bob <b>Self</b>",
+      );
+      await expect(aChat.getByTestId("chat-title-mark")).toBeVisible();
+      await expect(aChat.getByTestId("chat-title").locator("b")).toHaveCount(0);
+      await aChat.click();
+      await expect(a.page.getByTestId("chat-header-name")).toHaveText(
+        "Bob <b>Self</b>",
+      );
+      await expect(a.page.getByTestId("chat-header-sub")).toContainText(
+        /chosen by them.*[a-f0-9]{10}$/u,
+      );
+      await a.page.locator(".contact-name-trigger").click();
+      await expect(a.page.getByTestId("peer-profile-name")).toContainText(
+        "Bob <b>Self</b>",
+      );
+      await expect(a.page.getByTestId("peer-profile-about")).toContainText(
+        "About Bob",
+      );
+      const profileNameColor = await aChat
+        .getByTestId("chat-title")
+        .evaluate((element) => getComputedStyle(element).color);
+      await a.page.getByTestId("contact-peer-add").click();
+      await a.page.getByTestId("contact-add-name").fill("Bobby");
+      await a.page.getByTestId("contact-add-submit").click();
+      await expect(a.page.getByTestId("chat-header-name")).toHaveText("Bobby");
+      await expect(a.page.getByTestId("chat-title-mark")).toHaveCount(0);
+      const contactNameColor = await aChat
+        .getByTestId("chat-title")
+        .evaluate((element) => getComputedStyle(element).color);
+      expect(profileNameColor).toBe(contactNameColor);
+      await a.page.locator(".contact-name-trigger").click();
+      await expect(a.page.getByTestId("peer-profile-name")).toContainText(
+        "Bob <b>Self</b>",
+      );
+      await expect(a.page.getByTestId("peer-profile-about")).toContainText(
+        "About Bob",
+      );
+      await a.page.getByTestId("contact-remove").click();
+      await a.page.getByTestId("contact-remove-confirm").click();
+      await expect(aChat.getByTestId("chat-title")).toHaveText(
+        "Bob <b>Self</b>",
+      );
+      await expect(aChat.getByTestId("chat-title-mark")).toBeVisible();
+
+      await b.page.getByTestId("profile").click();
+      await b.page.getByTestId("profile-me").click();
+      await b.page.getByTestId("profile-name-input").fill(`B${"x".repeat(63)}`);
+      await b.page.getByTestId("profile-save").click();
+      await expect(aChat.getByTestId("chat-title")).toHaveText(
+        `B${"x".repeat(63)}`,
+      );
+      await b.page.getByTestId("profile-about-input").fill("x".repeat(200));
+      await b.page.getByTestId("profile-save").click();
+      await a.page.setViewportSize({ width: 360, height: 740 });
+      const markBox = await aChat.getByTestId("chat-title-mark").boundingBox();
+      expect(markBox).not.toBeNull();
+      expect(markBox!.x + markBox!.width).toBeLessThanOrEqual(360);
+      await aChat.click();
+      const widths = await a.page.evaluate(() => ({
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+      }));
+      expect(widths.scroll).toBeLessThanOrEqual(widths.inner);
+      const menu = await a.page.getByTestId("chat-menu").boundingBox();
+      expect(menu).not.toBeNull();
+      expect(menu!.x + menu!.width).toBeLessThanOrEqual(360);
+      await a.page.locator(".contact-name-trigger").click();
+      const about = await a.page
+        .getByTestId("peer-profile-about")
+        .evaluate((el) => ({
+          scroll: el.scrollWidth,
+          parent: el.parentElement!.clientWidth,
+        }));
+      expect(about.scroll).toBeLessThanOrEqual(about.parent);
+    });
+
+    test("shows my profile name only after I act toward the person", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser);
+      const b = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const bob = await createAccount(b.page);
+      await a.page.getByTestId("profile").click();
+      await a.page.getByTestId("profile-me").click();
+      await a.page.getByTestId("profile-name-input").fill("Alice");
+      await a.page.getByTestId("profile-save").click();
+      await expect(a.page.getByTestId("profile-saved")).toBeVisible();
+      await a.page.getByTestId("profile-back").click();
+      await openChat(b.page, alice.id);
+      await send(b.page, "hello");
+      const bChat = chatWith(b.page, alice.id);
+      await expect(bChat.getByTestId("chat-title")).not.toHaveText("Alice");
+      await expect(bChat.getByTestId("chat-title-mark")).toHaveCount(0);
+      await expect(bChat.getByTestId("chat-title")).toHaveText(
+        alice.id.slice(-10),
+      );
+      await expect(b.page.getByTestId("chat-header-name")).toHaveText(
+        alice.id.slice(-10),
+      );
+      await expect(b.page.getByTestId("chat-header-sub")).toHaveText(
+        alice.id.slice(-10),
+      );
+      await expect(b.page.getByTestId("chat-header-sub")).not.toContainText(
+        "chosen by them",
+      );
+      await expect(b.page.getByTestId("chat-title-mark")).toHaveCount(0);
+      await expect(a.page.getByTestId("chat-item")).toBeVisible();
+      await a.page.getByTestId("chat-item").click();
+      await send(a.page, "reply");
+      await expect(bChat.getByTestId("chat-title")).toHaveText("Alice");
+      await expect(bChat.getByTestId("chat-title-mark")).toBeVisible();
+      await expect(b.page.getByTestId("chat-header-name")).toHaveText("Alice");
+      await expect(b.page.getByTestId("chat-header-sub")).toContainText(
+        "chosen by them",
+      );
+      void bob;
+    });
+
     test("my profile shows every validation error", async ({ browser }) => {
       const user = await openUser(browser);
       await createAccount(user.page);
