@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ChatController, DevicesError } from "../lib/chat-controller.js";
-import type { DeviceInfo } from "../lib/devices.js";
+import { orderDevices, type DeviceInfo } from "../lib/devices.js";
 import type { Language } from "../i18n.js";
 import { supportedLanguages } from "../i18n.js";
 
@@ -114,8 +114,78 @@ export function DevicesPanel({
     setOperation(false);
   }
 
-  const hasCurrent = devices.some((device) => device.current);
-  const hasOthers = devices.some((device) => !device.current);
+  const orderedDevices = orderDevices(devices);
+  const currentDevices = orderedDevices.filter((device) => device.current);
+  const otherDevices = orderedDevices.filter((device) => !device.current);
+  const hasCurrent = currentDevices.length > 0;
+  const hasOthers = otherDevices.length > 0;
+
+  function renderDevice(device: DeviceInfo) {
+    const label = !device.labelKnown
+      ? strings.devicesUnknownLabel
+      : `${device.browser === "unknown" ? strings.devicesUnknown : device.browser} · ${
+          device.os === "unknown" ? strings.devicesUnknown : device.os
+        }`;
+    return (
+      <div
+        className="device-row"
+        data-testid="device-row"
+        data-device-id={device.deviceId}
+        key={device.deviceId}
+      >
+        <div className="device-label">{label}</div>
+        {device.current && (
+          <div className="device-current" data-testid="device-current">
+            {strings.devicesCurrent}
+          </div>
+        )}
+        <div className="device-dates">
+          <span>
+            {strings.devicesLastSeen} {formatDate(device.lastSeenAt)}
+          </span>
+          <span>
+            {strings.devicesCreated} {formatDate(device.createdAt)}
+          </span>
+        </div>
+        {!device.current && confirmId !== device.deviceId && (
+          <button
+            className="secondary device-revoke"
+            type="button"
+            data-testid="device-revoke"
+            disabled={operation}
+            onClick={() => setConfirmId(device.deviceId)}
+          >
+            {strings.devicesRevoke}
+          </button>
+        )}
+        {!device.current && confirmId === device.deviceId && (
+          <div className="devices-confirm">
+            <span>{strings.devicesRevokeConfirmTitle}</span>
+            <div className="devices-confirm-actions">
+              <button
+                className="secondary"
+                type="button"
+                data-testid="device-revoke-confirm"
+                disabled={operation}
+                onClick={() => void revoke(device.deviceId)}
+              >
+                {strings.devicesRevoke}
+              </button>
+              <button
+                className="secondary"
+                type="button"
+                data-testid="device-revoke-cancel"
+                disabled={operation}
+                onClick={() => setConfirmId(null)}
+              >
+                {strings.cancel}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="devices-panel">
@@ -154,6 +224,7 @@ export function DevicesPanel({
           {notice}
         </p>
       )}
+      {!loading && !loadError && currentDevices.map(renderDevice)}
       {!loading && !loadError && hasCurrent && hasOthers && (
         <>
           {!confirmOthers && (
@@ -194,74 +265,7 @@ export function DevicesPanel({
           )}
         </>
       )}
-      {!loading &&
-        !loadError &&
-        devices.map((device) => {
-          const label = !device.labelKnown
-            ? strings.devicesUnknownLabel
-            : `${device.browser === "unknown" ? strings.devicesUnknown : device.browser} · ${
-                device.os === "unknown" ? strings.devicesUnknown : device.os
-              }`;
-          return (
-            <div
-              className="device-row"
-              data-testid="device-row"
-              data-device-id={device.deviceId}
-              key={device.deviceId}
-            >
-              <div className="device-label">{label}</div>
-              {device.current && (
-                <div className="device-current" data-testid="device-current">
-                  {strings.devicesCurrent}
-                </div>
-              )}
-              <div className="device-dates">
-                <span>
-                  {strings.devicesLastSeen} {formatDate(device.lastSeenAt)}
-                </span>
-                <span>
-                  {strings.devicesCreated} {formatDate(device.createdAt)}
-                </span>
-              </div>
-              {!device.current && confirmId !== device.deviceId && (
-                <button
-                  className="secondary device-revoke"
-                  type="button"
-                  data-testid="device-revoke"
-                  disabled={operation}
-                  onClick={() => setConfirmId(device.deviceId)}
-                >
-                  {strings.devicesRevoke}
-                </button>
-              )}
-              {!device.current && confirmId === device.deviceId && (
-                <div className="devices-confirm">
-                  <span>{strings.devicesRevokeConfirmTitle}</span>
-                  <div className="devices-confirm-actions">
-                    <button
-                      className="secondary"
-                      type="button"
-                      data-testid="device-revoke-confirm"
-                      disabled={operation}
-                      onClick={() => void revoke(device.deviceId)}
-                    >
-                      {strings.devicesRevoke}
-                    </button>
-                    <button
-                      className="secondary"
-                      type="button"
-                      data-testid="device-revoke-cancel"
-                      disabled={operation}
-                      onClick={() => setConfirmId(null)}
-                    >
-                      {strings.cancel}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
+      {!loading && !loadError && otherDevices.map(renderDevice)}
     </div>
   );
 }

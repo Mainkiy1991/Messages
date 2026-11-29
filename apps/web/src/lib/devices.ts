@@ -51,3 +51,9 @@ export function decryptDevices(
     }
   });
 }
+
+export function orderDevices(devices: readonly DeviceInfo[]): DeviceInfo[] {
+  return [...devices].sort(
+    (left, right) => Number(right.current) - Number(left.current),
+  );
+}

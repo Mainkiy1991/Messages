@@ -175,10 +175,16 @@ function App() {
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
   const [profileOpen, setProfileOpen] = useState(false);
+  const [profileChatOpened, setProfileChatOpened] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
-  const [profileSection, setProfileSection] = useState<
-    "language" | "pin" | "devices" | "id" | null
-  >(null);
+  const [profileView, setProfileViewState] = useState<
+    "root" | "id" | "contacts" | "devices" | "pin" | "language"
+  >("root");
+  const profileViewRef = useRef(profileView);
+  const changeProfileView = (view: typeof profileView) => {
+    profileViewRef.current = view;
+    setProfileViewState(view);
+  };
   const [pinForm, setPinForm] = useState<
     "enable" | "change" | "disable" | null
   >(null);
@@ -228,11 +234,18 @@ function App() {
   });
   const profileWindow = useHistoryWindow({
     key: "profile",
-    stepBack: () => false,
+    stepBack: stepBackProfile,
     onClosed: () => {
       setProfileOpen(false);
-      setProfileSection(null);
+      setProfileChatOpened(false);
+      changeProfileView("root");
       setPinForm(null);
+      if (profileCopyTimerRef.current !== null) {
+        window.clearTimeout(profileCopyTimerRef.current);
+        profileCopyTimerRef.current = null;
+      }
+      setCopied(false);
+      setProfileCopyFailed(false);
     },
   });
 
@@ -285,19 +298,21 @@ function App() {
     setProfileOpen(true);
   }
 
-  function openContactsFromProfile() {
-    const state = (window.history.state ?? {}) as Record<string, unknown>;
-    const nextState = { ...state };
-    delete nextState.profile;
-    nextState.contacts = true;
-    window.history.replaceState(nextState, "", window.location.href);
-    profileWindow.releaseEntry();
-    setProfileOpen(false);
-    setProfileSection(null);
-    setPinForm(null);
-    setContactsOptions({});
-    contactsWindow.adoptEntry();
-    setContactsOpen(true);
+  function stepBackProfile(): boolean {
+    const view = profileViewRef.current;
+    if (view === "root") return false;
+    if (view === "contacts") {
+      if (contactsStepBackRef.current?.()) return true;
+      changeProfileView("root");
+      return true;
+    }
+    changeProfileView("root");
+    if (view === "pin") setPinForm(null);
+    return true;
+  }
+
+  function onBackProfile() {
+    if (!stepBackProfile()) profileWindow.close();
   }
 
   function openNewChat() {
@@ -404,8 +419,9 @@ function App() {
         event.key === "Escape" &&
         !showLogoutConfirmation &&
         !showForgotPinConfirmation
-      )
-        profileWindow.close();
+      ) {
+        if (profileViewRef.current !== "contacts") onBackProfile();
+      }
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
@@ -493,7 +509,8 @@ function App() {
     newChatWindow.reset();
     profileWindow.reset();
     setProfileOpen(false);
-    setProfileSection(null);
+    setProfileChatOpened(false);
+    changeProfileView("root");
     setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
@@ -639,13 +656,6 @@ function App() {
       setPinOperation(null);
     }
   }
-  function toggleProfileSection(
-    section: "language" | "pin" | "devices" | "id",
-  ) {
-    const closing = profileSection === section;
-    setProfileSection(closing ? null : section);
-    if (section !== "pin" || closing) setPinForm(null);
-  }
   function togglePinForm(form: "enable" | "change" | "disable") {
     setPinButtonError(null);
     if (pinForm === form) {
@@ -766,7 +776,8 @@ function App() {
     newChatWindow.reset();
     profileWindow.reset();
     setProfileOpen(false);
-    setProfileSection(null);
+    setProfileChatOpened(false);
+    changeProfileView("root");
     setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
@@ -891,13 +902,18 @@ function App() {
   useEffect(() => {
     const state = window.history.state as {
       contacts?: unknown;
+      profile?: unknown;
       newChat?: unknown;
       chat?: unknown;
     } | null;
     if (
       activePeer &&
       ((contactsWindow.isOpen() && state?.contacts) ||
-        (newChatWindow.isOpen() && state?.newChat))
+        (newChatWindow.isOpen() && state?.newChat) ||
+        (profileWindow.isOpen() &&
+          state?.profile &&
+          profileViewRef.current === "contacts" &&
+          profileChatOpened))
     ) {
       window.history.replaceState(
         { chat: activePeer },
@@ -906,9 +922,20 @@ function App() {
       );
       if (contactsWindow.isOpen()) contactsWindow.entryReplacedByChat();
       if (newChatWindow.isOpen()) newChatWindow.entryReplacedByChat();
+      if (profileWindow.isOpen()) {
+        profileWindow.entryReplacedByChat();
+        profileWindow.close();
+        setProfileChatOpened(false);
+      }
       chatHistoryRef.current = true;
       return;
     }
+    if (
+      profileWindow.isOpen() &&
+      profileViewRef.current === "contacts" &&
+      !profileChatOpened
+    )
+      return;
     if (screen !== "home" || !activePeer) return;
     const currentState = window.history.state as { chat?: unknown } | null;
     if (currentState?.chat === activePeer) {
@@ -917,7 +944,7 @@ function App() {
     }
     window.history.pushState({ chat: activePeer }, "", window.location.href);
     chatHistoryRef.current = true;
-  }, [activePeer, screen]);
+  }, [activePeer, profileChatOpened, screen]);
   useEffect(() => {
     if (!activePeer) {
       setChatMenuOpen(false);
@@ -1089,7 +1116,8 @@ function App() {
             newChatWindow.reset();
             profileWindow.reset();
             setProfileOpen(false);
-            setProfileSection(null);
+            setProfileChatOpened(false);
+            changeProfileView("root");
             setPinForm(null);
             newChatViewRef.current = null;
             setNewChatView(null);
@@ -1601,7 +1629,7 @@ function App() {
                   <button
                     className="text-button"
                     data-testid="profile-back"
-                    onClick={() => profileWindow.close()}
+                    onClick={onBackProfile}
                     aria-label={t.back}
                     title={t.back}
                   >
@@ -1620,45 +1648,90 @@ function App() {
                       <path d="M19 12H5M12 19l-7-7 7-7" />
                     </svg>
                   </button>
-                  <h2>{t.profile}</h2>
+                  <h2>
+                    {profileView === "root"
+                      ? t.profile
+                      : profileView === "id"
+                        ? t.userId
+                        : profileView === "devices"
+                          ? t.devicesTitle
+                          : profileView === "pin"
+                            ? t.pinTitle
+                            : profileView === "language"
+                              ? t.language
+                              : t.contactsTitle}
+                  </h2>
                 </header>
                 <div className="profile-window-body">
                   <div className="profile-panel">
-                    <button
-                      className="secondary profile-item"
-                      aria-expanded={profileSection === "language"}
-                      onClick={() => toggleProfileSection("language")}
-                    >
-                      {t.language}
-                    </button>
-                    {profileSection === "language" && (
-                      <div className="profile-section">
-                        <label className="profile-language">
+                    {profileView === "root" && (
+                      <>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-id"
+                          onClick={() => changeProfileView("id")}
+                        >
+                          {t.userId}
+                        </button>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-contacts"
+                          onClick={() => changeProfileView("contacts")}
+                        >
+                          {t.contactsTitle}
+                        </button>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-devices"
+                          onClick={() => changeProfileView("devices")}
+                        >
+                          {t.devicesTitle}
+                        </button>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-pin"
+                          onClick={() => {
+                            setPinForm(null);
+                            changeProfileView("pin");
+                          }}
+                        >
+                          {t.pinTitle}
+                        </button>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-language"
+                          onClick={() => changeProfileView("language")}
+                        >
                           {t.language}
-                          <select
-                            aria-label={t.language}
-                            value={language}
-                            onChange={(event) =>
-                              changeLanguage(event.target.value as Language)
-                            }
-                          >
-                            {supportedLanguages.map((entry) => (
-                              <option key={entry.code} value={entry.code}>
-                                {entry.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
+                        </button>
+                        <button
+                          data-testid="logout"
+                          className="danger profile-item profile-logout"
+                          onClick={openLogoutCheck}
+                        >
+                          {t.logout}
+                        </button>
+                      </>
                     )}
-                    <button
-                      className="secondary profile-item"
-                      aria-expanded={profileSection === "pin"}
-                      onClick={() => toggleProfileSection("pin")}
-                    >
-                      {t.pinTitle}
-                    </button>
-                    {profileSection === "pin" && (
+                    {profileView === "language" && (
+                      <label className="profile-language">
+                        {t.language}
+                        <select
+                          aria-label={t.language}
+                          value={language}
+                          onChange={(event) =>
+                            changeLanguage(event.target.value as Language)
+                          }
+                        >
+                          {supportedLanguages.map((entry) => (
+                            <option key={entry.code} value={entry.code}>
+                              {entry.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {profileView === "pin" && (
                       <div className="profile-section local-pin">
                         {!pinEnabled ? (
                           <>
@@ -1803,44 +1876,20 @@ function App() {
                         )}
                       </div>
                     )}
-                    <button
-                      className="secondary profile-item"
-                      data-testid="profile-devices"
-                      aria-expanded={profileSection === "devices"}
-                      onClick={() => toggleProfileSection("devices")}
-                    >
-                      {t.devicesTitle}
-                    </button>
-                    {profileSection === "devices" && (
-                      <div className="profile-section">
-                        {controllerRef.current && (
-                          <DevicesPanel
-                            controller={controllerRef.current}
-                            language={language}
-                            strings={t}
-                          />
-                        )}
-                      </div>
+                    {profileView === "devices" && controllerRef.current && (
+                      <DevicesPanel
+                        controller={controllerRef.current}
+                        language={language}
+                        strings={t}
+                      />
                     )}
-                    <button
-                      className="secondary profile-item"
-                      data-testid="profile-contacts"
-                      onClick={openContactsFromProfile}
-                    >
-                      {t.contactsTitle}
-                    </button>
-                    <button
-                      className="secondary profile-item"
-                      aria-expanded={profileSection === "id"}
-                      onClick={() => toggleProfileSection("id")}
-                    >
-                      {t.userId}
-                    </button>
-                    {profileSection === "id" && (
+                    {profileView === "id" && (
                       <div className="profile-id">
-                        <code data-testid="user-id">{userId}</code>
                         <button
-                          className="secondary copy-button"
+                          className="contact-id-button"
+                          type="button"
+                          aria-label={t.contactsCopyId}
+                          title={t.contactsCopyId}
                           onClick={async () => {
                             if (profileCopyTimerRef.current !== null) {
                               window.clearTimeout(profileCopyTimerRef.current);
@@ -1857,13 +1906,27 @@ function App() {
                                 },
                                 1600,
                               );
-                            } else {
-                              setProfileCopyFailed(true);
-                            }
+                            } else setProfileCopyFailed(true);
                           }}
                         >
-                          {copied ? t.copied : t.copy}
+                          <code data-testid="user-id">{userId}</code>
+                          <svg
+                            aria-hidden="true"
+                            focusable="false"
+                            viewBox="0 0 24 24"
+                            width="16"
+                            height="16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <rect x="9" y="9" width="13" height="13" rx="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </svg>
                         </button>
+                        {copied && <span role="status">{t.copied}</span>}
                         {profileCopyFailed && (
                           <p
                             className="error profile-copy-error"
@@ -1875,37 +1938,36 @@ function App() {
                         )}
                       </div>
                     )}
-                    <button
-                      data-testid="logout"
-                      className="danger profile-item profile-logout"
-                      onClick={openLogoutCheck}
-                    >
-                      {t.logout}
-                    </button>
                   </div>
                 </div>
               </div>
             )}
-            {contactsOpen && controllerRef.current && (
-              <ContactsScreen
-                controller={controllerRef.current}
-                contacts={chatState.contacts}
-                notes={chatState.contactNotes}
-                ready={chatState.contactsReady}
-                loadFailed={chatState.contactsError}
-                language={language}
-                strings={t}
-                chatErrorText={errorText}
-                onClose={closeContacts}
-                stepBackRef={contactsStepBackRef}
-                initialView={contactsOptions.initialView}
-                chatPeerId={contactsOptions.chatPeerId}
-                onChatOpened={() => {
-                  closeContacts();
-                  setChatError("");
-                }}
-              />
-            )}
+            {(contactsOpen || (profileOpen && profileView === "contacts")) &&
+              controllerRef.current && (
+                <ContactsScreen
+                  controller={controllerRef.current}
+                  contacts={chatState.contacts}
+                  notes={chatState.contactNotes}
+                  ready={chatState.contactsReady}
+                  loadFailed={chatState.contactsError}
+                  language={language}
+                  strings={t}
+                  chatErrorText={errorText}
+                  onClose={() =>
+                    profileOpen && profileViewRef.current === "contacts"
+                      ? changeProfileView("root")
+                      : closeContacts()
+                  }
+                  stepBackRef={contactsStepBackRef}
+                  initialView={contactsOptions.initialView}
+                  chatPeerId={contactsOptions.chatPeerId}
+                  onChatOpened={() => {
+                    if (profileWindow.isOpen()) setProfileChatOpened(true);
+                    else closeContacts();
+                    setChatError("");
+                  }}
+                />
+              )}
             {newChatView && (
               <NewChatScreen
                 view={newChatView}

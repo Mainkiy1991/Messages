@@ -138,20 +138,4 @@ describe("useHistoryWindow", () => {
     expect(window.isOpen()).toBe(false);
     expect(onClosed).not.toHaveBeenCalled();
   });
-
-  it("adopts and releases entries without changing history", () => {
-    const { window, onClosed } = makeWindow();
-    window.adoptEntry();
-    expect(window.isOpen()).toBe(true);
-    expect(calls).toEqual([]);
-    expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
-    expect(onClosed).toHaveBeenCalledTimes(1);
-
-    onClosed.mockClear();
-    window.adoptEntry();
-    window.releaseEntry();
-    expect(window.isOpen()).toBe(false);
-    expect(onClosed).not.toHaveBeenCalled();
-    expect(calls).toEqual([]);
-  });
 });

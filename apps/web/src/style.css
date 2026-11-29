@@ -104,6 +104,7 @@ header {
 }
 .profile-language select {
   width: 100%;
+  max-width: 320px;
 }
 .connection-dot {
   width: 11px;
@@ -170,12 +171,9 @@ header {
 .profile-item {
   display: block;
   width: 100%;
-  text-align: left;
+  text-align: center;
   margin: 4px 0;
   min-height: 38px;
-}
-.profile-logout {
-  text-align: left;
 }
 .profile-id {
   padding: 6px 8px;
@@ -505,7 +503,6 @@ body:has(.contacts-overlay) {
     border-color: #a3323a;
   }
 }
-.profile-id code,
 .id-box code {
   display: block;
   overflow-wrap: anywhere;

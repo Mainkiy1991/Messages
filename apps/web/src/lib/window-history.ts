@@ -56,18 +56,6 @@ export function useHistoryWindow({
       historyRef.current = true;
       openRef.current = true;
     },
-    adoptEntry() {
-      openRef.current = true;
-      historyRef.current = true;
-      closingRef.current = false;
-      restoringRef.current = false;
-    },
-    releaseEntry() {
-      openRef.current = false;
-      historyRef.current = false;
-      closingRef.current = false;
-      restoringRef.current = false;
-    },
     close() {
       if (
         historyRef.current &&

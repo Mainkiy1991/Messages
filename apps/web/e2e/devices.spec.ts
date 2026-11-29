@@ -38,16 +38,13 @@ async function signIn(page: Page, phrase: string) {
 }
 
 async function openDevices(page: Page) {
-  const panel = page.locator(".profile-panel");
-  if (!(await panel.isVisible())) {
+  const menuButton = page.getByTestId("profile-devices");
+  if (await menuButton.isVisible()) {
+    await menuButton.click();
+  } else if (!(await page.locator(".profile-panel").isVisible())) {
     await page.getByTestId("profile").click();
+    await menuButton.click();
   }
-  const devicesButton = page.getByTestId("profile-devices");
-  if ((await devicesButton.getAttribute("aria-expanded")) === "true") {
-    await devicesButton.click();
-    await expect(devicesButton).toHaveAttribute("aria-expanded", "false");
-  }
-  await devicesButton.click();
   await expect(
     page.getByText("Devices where you are signed in", { exact: false }),
   ).toBeVisible();
@@ -178,8 +175,24 @@ test.describe.serial("devices", () => {
       scrollWidth: element.scrollWidth,
     }));
     expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth);
-    for (const button of await first.page.getByTestId("device-revoke").all()) {
+    for (const button of await first.page.getByTestId("device-revoke").all())
       await expect(button).toBeVisible();
+    for (const page of [first.page, second.page]) {
+      await openDevices(page);
+      const rows = page.getByTestId("device-row");
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first().getByTestId("device-current")).toBeVisible();
+      const current = await rows.first().boundingBox();
+      const bulk = await page
+        .getByTestId("devices-revoke-others")
+        .boundingBox();
+      const other = await rows.nth(1).boundingBox();
+      expect(current).not.toBeNull();
+      expect(bulk).not.toBeNull();
+      expect(other).not.toBeNull();
+      expect(current!.y + current!.height).toBeLessThanOrEqual(bulk!.y);
+      expect(bulk!.y + bulk!.height).toBeLessThanOrEqual(other!.y);
+      await page.getByTestId("profile-back").click();
     }
     await second.context.close();
   });
@@ -193,8 +206,10 @@ test("does not reopen the previous account chat after the device is ended", asyn
   const accountAPhrase = await createAccount(first.page);
   const profileButton = first.page.getByTestId("profile");
   await profileButton.click();
-  await first.page.getByRole("button", { name: "User ID" }).click();
+  await first.page.getByTestId("profile-id").click();
   const accountAId = await first.page.getByTestId("user-id").innerText();
+  await first.page.getByTestId("profile-back").click();
+  await expect(first.page.getByTestId("profile-contacts")).toBeVisible();
   await first.page.getByTestId("profile-back").click();
   await expect(first.page.getByTestId("profile-window")).toHaveCount(0);
   await startNewChatById(first.page);
@@ -209,6 +224,7 @@ test("does not reopen the previous account chat after the device is ended", asyn
   await expect(
     second.page.getByText("Sign out on all other devices?"),
   ).toBeVisible();
+  await first.page.getByTestId("profile").click();
   await second.page.getByTestId("devices-revoke-others-confirm").click();
 
   await expect(first.page.getByTestId("device-revoked-notice")).toBeVisible();
