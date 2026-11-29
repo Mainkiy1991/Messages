@@ -141,6 +141,10 @@ function App() {
   const [idCopyPeer, setIdCopyPeer] = useState("");
   const [showLogoutConfirmation, setShowLogoutConfirmation] = useState(false);
   const [showLogoutSkipWarning, setShowLogoutSkipWarning] = useState(false);
+  const logoutConfirmOpenRef = useRef(showLogoutConfirmation);
+  const logoutSkipRef = useRef(showLogoutSkipWarning);
+  logoutConfirmOpenRef.current = showLogoutConfirmation;
+  logoutSkipRef.current = showLogoutSkipWarning;
   const [logoutPhrase, setLogoutPhrase] = useState("");
   const [logoutError, setLogoutError] = useState(false);
   const [chatConfirmation, setChatConfirmation] =
@@ -240,6 +244,7 @@ function App() {
       setProfileChatOpened(false);
       changeProfileView("root");
       setPinForm(null);
+      cancelLogout();
       if (profileCopyTimerRef.current !== null) {
         window.clearTimeout(profileCopyTimerRef.current);
         profileCopyTimerRef.current = null;
@@ -299,6 +304,11 @@ function App() {
   }
 
   function stepBackProfile(): boolean {
+    if (logoutConfirmOpenRef.current) {
+      if (logoutSkipRef.current) backToLogoutCheck();
+      else cancelLogout();
+      return true;
+    }
     const view = profileViewRef.current;
     if (view === "root") return false;
     if (view === "contacts") {
@@ -415,17 +425,13 @@ function App() {
   useEffect(() => {
     if (!profileOpen) return;
     const escape = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !showLogoutConfirmation &&
-        !showForgotPinConfirmation
-      ) {
+      if (event.key === "Escape" && !showForgotPinConfirmation) {
         if (profileViewRef.current !== "contacts") onBackProfile();
       }
     };
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
-  }, [profileOpen, showLogoutConfirmation, showForgotPinConfirmation]);
+  }, [profileOpen, showForgotPinConfirmation]);
 
   useEffect(() => {
     const updateVisibility = () => controllerRef.current?.visibilityChanged();
@@ -727,6 +733,8 @@ function App() {
     setLogoutError(false);
     setShowLogoutSkipWarning(false);
     setShowLogoutConfirmation(true);
+    logoutSkipRef.current = false;
+    logoutConfirmOpenRef.current = true;
   }
 
   function cancelLogout() {
@@ -734,12 +742,15 @@ function App() {
     setLogoutError(false);
     setShowLogoutSkipWarning(false);
     setShowLogoutConfirmation(false);
+    logoutSkipRef.current = false;
+    logoutConfirmOpenRef.current = false;
   }
 
   function backToLogoutCheck() {
     setLogoutPhrase("");
     setLogoutError(false);
     setShowLogoutSkipWarning(false);
+    logoutSkipRef.current = false;
   }
 
   function verifyAndLogout() {
@@ -786,6 +797,8 @@ function App() {
     setLogoutError(false);
     setShowLogoutSkipWarning(false);
     setShowLogoutConfirmation(false);
+    logoutSkipRef.current = false;
+    logoutConfirmOpenRef.current = false;
     showAuthScreen("welcome");
   }
 
@@ -2580,7 +2593,10 @@ function App() {
                 <button
                   data-testid="logout-skip"
                   className="danger"
-                  onClick={() => setShowLogoutSkipWarning(true)}
+                  onClick={() => {
+                    logoutSkipRef.current = true;
+                    setShowLogoutSkipWarning(true);
+                  }}
                 >
                   {t.logoutSkip}
                 </button>

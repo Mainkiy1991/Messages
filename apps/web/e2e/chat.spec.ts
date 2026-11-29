@@ -2930,7 +2930,7 @@ test.describe("real browser chat", () => {
       ).toHaveCount(0);
     });
 
-    test("Escape closes the window but leaves logout confirmation above it", async ({
+    test("Escape cancels logout confirmation before closing the window", async ({
       browser,
     }) => {
       const user = await openUser(browser);
@@ -2947,9 +2947,6 @@ test.describe("real browser chat", () => {
       await user.page.getByTestId("logout").click();
       const dialog = user.page.getByRole("alertdialog");
       await expect(dialog).toBeVisible();
-      await user.page.keyboard.press("Escape");
-      await expect(dialog).toBeVisible();
-      await expect(user.page.getByTestId("profile-window")).toBeVisible();
       const cancel = dialog.getByRole("button", { name: "Cancel" });
       const cancelBounds = await cancel.boundingBox();
       expect(cancelBounds).not.toBeNull();
@@ -2968,9 +2965,112 @@ test.describe("real browser chat", () => {
           },
         ),
       ).toBe(true);
-      await cancel.click();
-      await expect(dialog).toHaveCount(0);
+      await user.page.keyboard.press("Escape");
       await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await expect(user.page.getByTestId("logout")).toBeVisible();
+      await expect(user.page.getByTestId("profile-id")).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      await user.page.keyboard.press("Escape");
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+    });
+
+    test("phone Back cancels the logout confirmation before closing the profile", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.setViewportSize({ width: 360, height: 800 });
+      await user.page.evaluate(() => {
+        const original = window.history.pushState.bind(window.history);
+        const tracked = window as Window & { __profilePushCount: number };
+        tracked.__profilePushCount = 0;
+        window.history.pushState = (...args) => {
+          tracked.__profilePushCount++;
+          original(...args);
+        };
+      });
+      const pushCount = () =>
+        user.page.evaluate(
+          () =>
+            (window as Window & { __profilePushCount: number })
+              .__profilePushCount,
+        );
+      const initialPushCount = await pushCount();
+      await user.page.getByTestId("profile").click();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await user.page.getByTestId("logout").click();
+      await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
+      expect(await pushCount()).toBe(initialPushCount + 1);
+
+      await user.page.goBack();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await user.page.waitForFunction(() => history.state?.profile === true);
+      await expect(user.page.getByTestId("logout")).toBeVisible();
+      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      expect(await pushCount()).toBe(initialPushCount + 1);
+
+      await user.page.goBack();
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+    });
+
+    test("phone Back from the logout warning returns to the phrase check", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await createAccount(user.page);
+      await user.page.setViewportSize({ width: 360, height: 800 });
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("logout").click();
+      await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
+      await user.page.getByTestId("logout-skip").click();
+      await expect(user.page.getByTestId("confirm-logout")).toBeVisible();
+
+      await user.page.goBack();
+      await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
+      await expect(user.page.getByTestId("confirm-logout")).toHaveCount(0);
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+
+      await user.page.goBack();
+      await expect(user.page.getByTestId("logout")).toBeVisible();
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+
+      await user.page.goBack();
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
+      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+    });
+
+    test("closing the profile from its header cancels logout confirmation", async ({
+      browser,
+    }) => {
+      const user = await openUser(browser);
+      await user.page.setViewportSize({ width: 1280, height: 800 });
+      await createAccount(user.page);
+      await user.page.getByTestId("profile").click();
+      await user.page.getByTestId("logout").click();
+      await expect(user.page.getByRole("alertdialog")).toBeVisible();
+      const profileButton = user.page.getByTestId("profile");
+      const bounds = await profileButton.boundingBox();
+      expect(bounds).not.toBeNull();
+      const buttonIsHitTarget = await user.page.evaluate(
+        ({ x, y }) => {
+          const button = document.querySelector('[data-testid="profile"]');
+          const hit = document.elementFromPoint(x, y);
+          return Boolean(button && hit && button.contains(hit));
+        },
+        {
+          x: bounds!.x + bounds!.width / 2,
+          y: bounds!.y + bounds!.height / 2,
+        },
+      );
+      expect(buttonIsHitTarget).toBe(true);
+      await profileButton.click();
+      await expect(user.page.getByTestId("chat-list")).toBeVisible();
+      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
     });
 
     test("contacts is a profile subview and Back follows contact steps", async ({
