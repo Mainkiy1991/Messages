@@ -49,6 +49,7 @@ test("PIN locks the page on reload and unlocks after a wrong attempt", async ({
   });
   const phrase = await createAccount(page);
   await enablePin(page);
+  await page.getByTestId("profile-back").click();
   const logoutColor = await page
     .getByTestId("logout")
     .evaluate((button) => getComputedStyle(button).color);
@@ -257,30 +258,17 @@ test("Forgot PIN clears local data and returns to the start page", async ({
   await expect(page.getByTestId("open-login")).toBeVisible();
 });
 
-test("profile PIN forms are mutually exclusive and can be collapsed", async ({
-  page,
-}) => {
+test("profile screens keep PIN forms mutually exclusive", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await page.setViewportSize({ width: 360, height: 800 });
   await page.getByTestId("profile").click();
-  const languageButton = page.getByRole("button", {
-    name: "Language",
-    exact: true,
-  });
-  const idButton = page.getByRole("button", { name: "User ID", exact: true });
-  const pinButton = page.getByRole("button", { name: "PIN", exact: true });
-  await expect(languageButton).toHaveAttribute("aria-expanded", "false");
-  await languageButton.click();
-  await expect(page.getByRole("combobox", { name: "Language" })).toBeVisible();
-  await expect(pinButton).toHaveAttribute("aria-expanded", "false");
-  await idButton.click();
-  await expect(page.getByTestId("user-id")).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
-    .toBeLessThanOrEqual(360);
-  await expect(languageButton).toHaveAttribute("aria-expanded", "false");
-  await idButton.click();
+  await page.getByTestId("profile-language").click();
+  const languageSelect = page.getByRole("combobox", { name: "Language" });
+  await expect(languageSelect).toBeVisible();
+  expect((await languageSelect.boundingBox())!.width).toBeLessThanOrEqual(320);
+  await page.getByTestId("profile-back").click();
+  await expect(page.getByTestId("profile-contacts")).toBeVisible();
   await page.getByTestId("profile-back").click();
   await expect(page.getByTestId("profile-window")).toHaveCount(0);
   await enablePin(page);
@@ -304,9 +292,11 @@ test("profile PIN errors shake only the current PIN field", async ({
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await enablePin(page);
+  await page.getByTestId("profile-back").click();
   const logoutColor = await page
     .getByTestId("logout")
     .evaluate((button) => getComputedStyle(button).color);
+  await page.getByTestId("profile-pin").click();
   await page.getByRole("button", { name: "Change PIN" }).click();
   const currentPin = page.getByLabel("Current PIN");
   await currentPin.fill("wrong000");
@@ -368,7 +358,7 @@ test("enabling PIN confirms and clears queued unsent messages", async ({
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await page.getByTestId("profile").click();
-  await page.getByRole("button", { name: "User ID", exact: true }).click();
+  await page.getByTestId("profile-id").click();
   const userId = await page.getByTestId("user-id").innerText();
   await page.evaluate(async (id) => {
     const request = indexedDB.open("messages-outbox", 1);
@@ -393,9 +383,11 @@ test("enabling PIN confirms and clears queued unsent messages", async ({
     db.close();
   }, userId);
   await page.getByTestId("profile-back").click();
+  await expect(page.getByTestId("profile-contacts")).toBeVisible();
+  await page.getByTestId("profile-back").click();
   await expect(page.getByTestId("profile-window")).toHaveCount(0);
   await page.getByTestId("profile").click();
-  await page.getByRole("button", { name: "PIN", exact: true }).click();
+  await page.getByTestId("profile-pin").click();
   await page.getByRole("button", { name: "Enable PIN" }).click();
   await page.getByPlaceholder("New PIN").fill("secure123");
   await page.getByPlaceholder("Confirm PIN").fill("secure123");

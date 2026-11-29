@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { encryptDeviceLabel } from "@messages/crypto";
-import { decryptDevices } from "./devices.js";
+import { decryptDevices, orderDevices, type DeviceInfo } from "./devices.js";
 
 describe("device label decryption", () => {
   it("decrypts labels and preserves row order and current", () => {
@@ -70,5 +70,45 @@ describe("device label decryption", () => {
       historyKey,
     )[0];
     expect(mismatched?.labelKnown).toBe(false);
+  });
+});
+
+const device = (deviceId: string, current = false): DeviceInfo => ({
+  deviceId,
+  current,
+  browser: "",
+  os: "",
+  labelKnown: false,
+  createdAt: "",
+  lastSeenAt: "",
+});
+
+describe("orderDevices", () => {
+  it.each([1, 2])(
+    "moves the current device from position %i to the front",
+    (index) => {
+      const input = [device("a"), device("b"), device("c")];
+      input[index] = device(input[index]!.deviceId, true);
+      expect(orderDevices(input).map(({ deviceId }) => deviceId)).toEqual([
+        input[index]!.deviceId,
+        ...input.filter((_, i) => i !== index).map(({ deviceId }) => deviceId),
+      ]);
+    },
+  );
+  it("preserves order when no current device exists", () => {
+    expect(
+      orderDevices([device("a"), device("b")]).map(({ deviceId }) => deviceId),
+    ).toEqual(["a", "b"]);
+  });
+  it("does not mutate its input and keeps other devices stable", () => {
+    const input = [device("a"), device("b"), device("c"), device("d", true)];
+    const before = [...input];
+    expect(orderDevices(input).map(({ deviceId }) => deviceId)).toEqual([
+      "d",
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(input).toEqual(before);
   });
 });
