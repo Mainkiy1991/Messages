@@ -2982,11 +2982,13 @@ test.describe("real browser chat", () => {
       await b.page.getByTestId("profile-me").click();
       await b.page.getByTestId("profile-name-input").fill(`B${"x".repeat(63)}`);
       await b.page.getByTestId("profile-save").click();
+      await expect(b.page.getByTestId("profile-saved")).toBeVisible();
       await expect(aChat.getByTestId("chat-title")).toHaveText(
         `B${"x".repeat(63)}`,
       );
       await b.page.getByTestId("profile-about-input").fill("x".repeat(200));
       await b.page.getByTestId("profile-save").click();
+      await expect(b.page.getByTestId("profile-saved")).toBeVisible();
       await a.page.setViewportSize({ width: 360, height: 740 });
       await a.page.getByTestId("mobile-back").click();
       const markBox = await aChat.getByTestId("chat-title-mark").boundingBox();
@@ -3002,6 +3004,9 @@ test.describe("real browser chat", () => {
       expect(menu).not.toBeNull();
       expect(menu!.x + menu!.width).toBeLessThanOrEqual(360);
       await a.page.locator(".contact-name-trigger").click();
+      await expect(a.page.getByTestId("peer-profile-about")).toContainText(
+        "x".repeat(200),
+      );
       const about = await a.page
         .getByTestId("peer-profile-about")
         .evaluate((el) => ({
@@ -3052,7 +3057,6 @@ test.describe("real browser chat", () => {
       await expect(b.page.getByTestId("chat-header-sub")).toContainText(
         "chosen by them",
       );
-      void bob;
     });
 
     test("my profile shows every validation error", async ({ browser }) => {
