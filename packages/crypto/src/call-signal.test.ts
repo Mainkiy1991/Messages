@@ -1,3 +1,7 @@
+import { x25519 } from "@noble/curves/ed25519.js";
+import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { describe, expect, it } from "vitest";
 import {
   CALL_SIGNAL_MAX_LENGTH,
@@ -22,6 +26,26 @@ const aid = bytesToHex(alice.encryption.publicKey);
 const bid = bytesToHex(bob.encryption.publicKey);
 const callId = "0123456789abcdef0123456789abcdef";
 const plaintext = new TextEncoder().encode("offer payload");
+const enc = new TextEncoder();
+const salt = new Uint8Array(32);
+const shared = x25519.getSharedSecret(
+  alice.encryption.privateKey,
+  bob.encryption.publicKey,
+);
+const callSignalKey = hkdf(
+  sha256,
+  shared,
+  salt,
+  new Uint8Array([
+    ...enc.encode("messages/v1/call-signal"),
+    ...alice.encryption.publicKey,
+    ...bob.encryption.publicKey,
+  ]),
+  32,
+);
+const callSignalAad = enc.encode(
+  `messages/v1/call-signal\ninvite\n${callId}\n${aid}\n${bid}\n${bytesToHex(alice.encryption.publicKey)}\n${bytesToHex(bob.encryption.publicKey)}\n1700000000000\n0`,
+);
 
 const base = {
   senderEncryptionPrivateKey: alice.encryption.privateKey,
@@ -61,6 +85,27 @@ describe("call signal encryption", () => {
     expect(first.slice(1, 25)).not.toEqual(second.slice(1, 25));
   });
 
+  it("matches the documented key derivation and AAD", () => {
+    const packed = base64ToBytes(encryptCallSignal(base));
+    expect(packed[0]).toBe(1);
+    const nonce = packed.slice(1, 25);
+    expect(
+      xchacha20poly1305(callSignalKey, nonce, callSignalAad).decrypt(
+        packed.slice(25),
+      ),
+    ).toEqual(plaintext);
+
+    const manualNonce = new Uint8Array(24).fill(9);
+    const manualCiphertext = xchacha20poly1305(
+      callSignalKey,
+      manualNonce,
+      callSignalAad,
+    ).encrypt(plaintext);
+    const manualPacked = bytesToBase64(
+      new Uint8Array([1, ...manualNonce, ...manualCiphertext]),
+    );
+    expect(decrypt(manualPacked)).toEqual(plaintext);
+  });
   it("allows an empty plaintext", () => {
     const ciphertext = encryptCallSignal({
       ...base,
@@ -106,6 +151,24 @@ describe("call signal encryption", () => {
     }
   });
 
+  it("reports invalid arguments when decrypting as a decrypt error", () => {
+    const ciphertext = encryptCallSignal(base);
+    expect(decrypt(ciphertext)).toEqual(plaintext);
+
+    const invalidInputs: Record<string, unknown>[] = [
+      { kind: "other" },
+      { callId: "A".repeat(32) },
+      { counter: -1 },
+      { counter: 0.5 },
+      { sentAt: -1 },
+      { ciphertext: 123 },
+      { ciphertext: "A".repeat(CALL_SIGNAL_MAX_LENGTH + 1) },
+      { recipientId: "bad" },
+    ];
+    for (const override of invalidInputs) {
+      expect(() => decrypt(ciphertext, override)).toThrow(DecryptError);
+    }
+  });
   it("cannot be decrypted with the wrong recipient key", () => {
     const ciphertext = encryptCallSignal(base);
     expect(() =>
