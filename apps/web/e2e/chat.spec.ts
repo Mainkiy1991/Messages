@@ -1217,16 +1217,8 @@ test.describe("real browser chat", () => {
     expect(basketBox).not.toBeNull();
     expect(timeBox).not.toBeNull();
     expect(unreadBox).not.toBeNull();
-    expect(
-      basketBox!.x < timeBox!.x + timeBox!.width &&
-        basketBox!.x + basketBox!.width > timeBox!.x,
-    ).toBe(false);
-    expect(
-      basketBox!.x < unreadBox!.x + unreadBox!.width &&
-        basketBox!.x + basketBox!.width > unreadBox!.x &&
-        basketBox!.y < unreadBox!.y + unreadBox!.height &&
-        basketBox!.y + basketBox!.height > unreadBox!.y,
-    ).toBe(false);
+    await expect(row.getByTestId("chat-item-time")).toHaveCSS("opacity", "0");
+    await expect(unread).toHaveCSS("opacity", "0");
     expect(basketBox!.x).toBeGreaterThanOrEqual(0);
     expect(basketBox!.x + basketBox!.width).toBeLessThanOrEqual(360);
     expect(
@@ -2936,14 +2928,31 @@ test.describe("real browser chat", () => {
       await expect(aChat.getByTestId("chat-title")).toHaveText(
         "Bob <b>Self</b>",
       );
-      await expect(aChat.getByTestId("chat-title-mark")).toBeVisible();
+      await expect(aChat.getByTestId("chat-title-mark")).toHaveCount(0);
       await expect(aChat.getByTestId("chat-title").locator("b")).toHaveCount(0);
+      const aRow = a.page.locator(`.chat-row[data-peer-id="${bob.id}"]`);
+      const time = aChat.getByTestId("chat-item-time");
+      const rowBox = await aRow.boundingBox();
+      const timeBox = await time.boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(timeBox).not.toBeNull();
+      expect(
+        rowBox!.x + rowBox!.width - (timeBox!.x + timeBox!.width),
+      ).toBeLessThanOrEqual(12);
+      await aRow.hover();
+      await expect(aRow.getByTestId("chat-row-delete")).toHaveCSS(
+        "opacity",
+        "1",
+      );
+      await expect(time).toHaveCSS("opacity", "0");
+      await a.page.mouse.move(0, 0);
+      await expect(time).toHaveCSS("opacity", "1");
       await aChat.click();
       await expect(a.page.getByTestId("chat-header-name")).toHaveText(
         "Bob <b>Self</b>",
       );
       await expect(a.page.getByTestId("chat-header-sub")).toContainText(
-        /chosen by them.*[a-f0-9]{10}$/u,
+        /not in contacts.*[a-f0-9]{10}$/u,
       );
       await a.page.locator(".contact-name-trigger").click();
       await expect(a.page.getByTestId("peer-profile-name")).toContainText(
@@ -2959,7 +2968,6 @@ test.describe("real browser chat", () => {
       await a.page.getByTestId("contact-add-name").fill("Bobby");
       await a.page.getByTestId("contact-add-submit").click();
       await expect(a.page.getByTestId("chat-header-name")).toHaveText("Bobby");
-      await expect(a.page.getByTestId("chat-title-mark")).toHaveCount(0);
       const contactNameColor = await aChat
         .getByTestId("chat-title")
         .evaluate((element) => getComputedStyle(element).color);
@@ -2975,7 +2983,6 @@ test.describe("real browser chat", () => {
       await expect(aChat.getByTestId("chat-title")).toHaveText(
         "Bob <b>Self</b>",
       );
-      await expect(aChat.getByTestId("chat-title-mark")).toBeVisible();
       await a.page.getByTestId("contacts-back").click();
 
       await b.page.getByTestId("profile").click();
@@ -2991,9 +2998,21 @@ test.describe("real browser chat", () => {
       await expect(b.page.getByTestId("profile-saved")).toBeVisible();
       await a.page.setViewportSize({ width: 360, height: 740 });
       await a.page.getByTestId("mobile-back").click();
-      const markBox = await aChat.getByTestId("chat-title-mark").boundingBox();
-      expect(markBox).not.toBeNull();
-      expect(markBox!.x + markBox!.width).toBeLessThanOrEqual(360);
+      const narrowRowBox = await aRow.boundingBox();
+      const narrowTitleBox = await aChat
+        .getByTestId("chat-title")
+        .boundingBox();
+      const narrowTimeBox = await time.boundingBox();
+      expect(narrowRowBox).not.toBeNull();
+      expect(narrowTitleBox).not.toBeNull();
+      expect(narrowTimeBox).not.toBeNull();
+      expect(narrowTitleBox!.x).toBeGreaterThanOrEqual(narrowRowBox!.x);
+      expect(narrowTitleBox!.x + narrowTitleBox!.width).toBeLessThanOrEqual(
+        narrowRowBox!.x + narrowRowBox!.width,
+      );
+      expect(narrowTimeBox!.x + narrowTimeBox!.width).toBeLessThanOrEqual(
+        narrowRowBox!.x + narrowRowBox!.width,
+      );
       await aChat.click();
       const widths = await a.page.evaluate(() => ({
         scroll: document.documentElement.scrollWidth,
@@ -3034,7 +3053,6 @@ test.describe("real browser chat", () => {
       await send(b.page, "hello");
       const bChat = chatWith(b.page, alice.id);
       await expect(bChat.getByTestId("chat-title")).not.toHaveText("Alice");
-      await expect(bChat.getByTestId("chat-title-mark")).toHaveCount(0);
       await expect(bChat.getByTestId("chat-title")).toHaveText(
         alice.id.slice(-10),
       );
@@ -3045,17 +3063,15 @@ test.describe("real browser chat", () => {
         alice.id.slice(-10),
       );
       await expect(b.page.getByTestId("chat-header-sub")).not.toContainText(
-        "chosen by them",
+        "not in contacts",
       );
-      await expect(b.page.getByTestId("chat-title-mark")).toHaveCount(0);
       await expect(chatWith(a.page, bob.id)).toBeVisible();
       await chatWith(a.page, bob.id).click();
       await send(a.page, "reply");
       await expect(bChat.getByTestId("chat-title")).toHaveText("Alice");
-      await expect(bChat.getByTestId("chat-title-mark")).toBeVisible();
       await expect(b.page.getByTestId("chat-header-name")).toHaveText("Alice");
       await expect(b.page.getByTestId("chat-header-sub")).toContainText(
-        "chosen by them",
+        "not in contacts",
       );
     });
 

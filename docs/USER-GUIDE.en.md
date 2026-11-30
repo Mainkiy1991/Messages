@@ -37,7 +37,7 @@ You can copy the contact's full ID from **“⋯” → “Copy ID”** and shar
 - Set your name and “About” in **Profile → My profile**.
 - People you chat with can see them after you take the first step toward them: create a chat, send a message, or add them to contacts.
 - A profile name is only a label and does not verify identity.
-- In the chat list, the “chosen by them” mark appears beside the name. The chat header and contact card also show the end of the ID (the last 10 characters).
+- In the chat header and contact card, the profile name is marked “not in contacts” and followed by the ID suffix (the last 10 characters); the chat list has no mark.
 - Your address book name for a contact always takes priority.
 - Profile access you have granted cannot be revoked.
 
