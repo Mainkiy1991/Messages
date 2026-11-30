@@ -2114,15 +2114,6 @@ function App() {
                                   >
                                     {chatTitle(chat.peerId)?.label}
                                   </span>
-                                  {chatTitle(chat.peerId)?.source ===
-                                    "profile" && (
-                                    <i
-                                      className="chat-title-mark"
-                                      data-testid="chat-title-mark"
-                                    >
-                                      {t.peerChosenName}
-                                    </i>
-                                  )}
                                 </>
                               )}
                               {chat.peerId !== userId && (
@@ -2154,7 +2145,10 @@ function App() {
                           )}
                           {(chat.messages.at(-1)?.createdAt ??
                             chat.lastCreatedAt) && (
-                            <small>
+                            <small
+                              className="chat-item-time"
+                              data-testid="chat-item-time"
+                            >
                               {new Date(
                                 chat.messages.at(-1)?.createdAt ??
                                   chat.lastCreatedAt!,
@@ -2275,7 +2269,7 @@ function App() {
                               chatState.contacts,
                               chatState.peerProfiles,
                             ).source === "profile"
-                              ? `${t.peerChosenName} · ${activePeer.slice(-10)}`
+                              ? `${t.peerNotInContacts} · ${activePeer.slice(-10)}`
                               : activePeer.slice(-10)}
                           </small>
                           <PresenceLabel
