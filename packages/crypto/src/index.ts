@@ -291,6 +291,18 @@ const DEVICE_LABEL_INFO = "messages/v1/device-label";
 const PROFILE_KEY_INFO = "messages/v1/profile-key";
 const PROFILE_AAD_PREFIX = "messages/v1/profile";
 const PROFILE_WRAP_INFO = "messages/v1/profile-wrap";
+const CALL_SIGNAL_INFO = "messages/v1/call-signal";
+export const CALL_SIGNAL_MAX_PLAINTEXT_BYTES = 11264;
+export const CALL_SIGNAL_MAX_LENGTH = 15100;
+export const CALL_SIGNAL_KINDS = [
+  "invite",
+  "accept",
+  "reject",
+  "cancel",
+  "end",
+  "ice",
+] as const;
+export type CallSignalKind = (typeof CALL_SIGNAL_KINDS)[number];
 export const PROFILE_NAME_MAX_CHARS = 64;
 export const PROFILE_ABOUT_MAX_CHARS = 200;
 export const PROFILE_BLOB_MAX_LENGTH = 2048;
@@ -943,6 +955,135 @@ export function unwrapProfileKey(input: {
     );
     if (profileKey.length !== 32) throw new Error();
     return profileKey;
+  } catch {
+    throw new DecryptError();
+  }
+}
+
+export function newCallId(): string {
+  return bytesToHex(randomBytes(16));
+}
+
+export function encryptCallSignal(input: {
+  senderEncryptionPrivateKey: Uint8Array;
+  recipientEncryptionPublicKey: Uint8Array;
+  senderId: string;
+  recipientId: string;
+  kind: CallSignalKind;
+  callId: string;
+  counter: number;
+  sentAt: number;
+  plaintext: Uint8Array;
+}): string {
+  checkKey(input.senderEncryptionPrivateKey);
+  checkKey(input.recipientEncryptionPublicKey);
+  checkIds(input.senderId, input.recipientId);
+  if (!(CALL_SIGNAL_KINDS as readonly string[]).includes(input.kind))
+    throw new TypeError("Invalid call signal kind");
+  checkId(input.callId, 32, /^[0-9a-f]{32}$/u);
+  if (!Number.isSafeInteger(input.counter) || input.counter < 0)
+    throw new TypeError("Invalid call signal counter");
+  if (!Number.isSafeInteger(input.sentAt) || input.sentAt < 0)
+    throw new TypeError("Invalid call signal timestamp");
+  if (
+    !(input.plaintext instanceof Uint8Array) ||
+    input.plaintext.length > CALL_SIGNAL_MAX_PLAINTEXT_BYTES
+  )
+    throw new TypeError("Invalid call signal plaintext");
+  const senderPublic = x25519.getPublicKey(input.senderEncryptionPrivateKey);
+  let shared: Uint8Array;
+  try {
+    shared = x25519.getSharedSecret(
+      input.senderEncryptionPrivateKey,
+      input.recipientEncryptionPublicKey,
+    );
+  } catch {
+    throw new TypeError("Invalid X25519 shared secret");
+  }
+  if (shared.every((byte) => byte === 0))
+    throw new TypeError("Invalid X25519 shared secret");
+  const key = hkdf(
+    sha256,
+    shared,
+    HKDF_SALT,
+    concat(
+      encoder.encode(CALL_SIGNAL_INFO),
+      senderPublic,
+      input.recipientEncryptionPublicKey,
+    ),
+    32,
+  );
+  const nonce = randomBytes(NONCE_LENGTH);
+  const aad = encoder.encode(
+    `${CALL_SIGNAL_INFO}\n${input.kind}\n${input.callId}\n${input.senderId}\n${input.recipientId}\n${bytesToHex(senderPublic)}\n${bytesToHex(input.recipientEncryptionPublicKey)}\n${input.sentAt}\n${input.counter}`,
+  );
+  const result = bytesToBase64(
+    concat(
+      Uint8Array.of(VERSION),
+      nonce,
+      xchacha20poly1305(key, nonce, aad).encrypt(input.plaintext),
+    ),
+  );
+  if (result.length > CALL_SIGNAL_MAX_LENGTH)
+    throw new TypeError("Call signal is too large");
+  return result;
+}
+
+export function decryptCallSignal(input: {
+  recipientEncryptionPrivateKey: Uint8Array;
+  senderEncryptionPublicKey: Uint8Array;
+  senderId: string;
+  recipientId: string;
+  kind: CallSignalKind;
+  callId: string;
+  counter: number;
+  sentAt: number;
+  ciphertext: string;
+}): Uint8Array {
+  try {
+    checkKey(input.recipientEncryptionPrivateKey);
+    checkKey(input.senderEncryptionPublicKey);
+    checkIds(input.senderId, input.recipientId);
+    if (!(CALL_SIGNAL_KINDS as readonly string[]).includes(input.kind))
+      throw new Error();
+    checkId(input.callId, 32, /^[0-9a-f]{32}$/u);
+    if (!Number.isSafeInteger(input.counter) || input.counter < 0)
+      throw new Error();
+    if (!Number.isSafeInteger(input.sentAt) || input.sentAt < 0)
+      throw new Error();
+    if (
+      typeof input.ciphertext !== "string" ||
+      input.ciphertext.length > CALL_SIGNAL_MAX_LENGTH
+    )
+      throw new Error();
+    const decoded = decodeEnvelope(base64ToBytes(input.ciphertext));
+    const recipientPublic = x25519.getPublicKey(
+      input.recipientEncryptionPrivateKey,
+    );
+    const shared = x25519.getSharedSecret(
+      input.recipientEncryptionPrivateKey,
+      input.senderEncryptionPublicKey,
+    );
+    if (shared.every((byte) => byte === 0)) throw new Error();
+    const key = hkdf(
+      sha256,
+      shared,
+      HKDF_SALT,
+      concat(
+        encoder.encode(CALL_SIGNAL_INFO),
+        input.senderEncryptionPublicKey,
+        recipientPublic,
+      ),
+      32,
+    );
+    const aad = encoder.encode(
+      `${CALL_SIGNAL_INFO}\n${input.kind}\n${input.callId}\n${input.senderId}\n${input.recipientId}\n${bytesToHex(input.senderEncryptionPublicKey)}\n${bytesToHex(recipientPublic)}\n${input.sentAt}\n${input.counter}`,
+    );
+    const plaintext = xchacha20poly1305(key, decoded.nonce, aad).decrypt(
+      decoded.body,
+    );
+    if (plaintext.length > CALL_SIGNAL_MAX_PLAINTEXT_BYTES) throw new Error();
+    return plaintext;
   } catch {
     throw new DecryptError();
   }
