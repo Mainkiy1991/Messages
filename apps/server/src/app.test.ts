@@ -6385,6 +6385,15 @@ suite("server authentication (PostgreSQL)", () => {
     expect((await ice).kind).toBe("ice");
     await barrier(b2);
     expect(callFramesLeft(b2)).toEqual([]);
+    const reverseIce = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("ice", id, p.a.userId, 1));
+    expect(await reverseIce).toMatchObject({
+      type: "call_signal",
+      kind: "ice",
+      callId: id,
+      from: p.b.userId,
+      counter: 1,
+    });
   });
   it("forwards reject to the caller and ends the ringing on other callee devices", async () => {
     const p = await callPair(),
@@ -6469,6 +6478,11 @@ suite("server authentication (PostgreSQL)", () => {
       callFrame("ice", id, p.b.userId, 6, { sentAt: Date.now() - 120000 }),
     );
     expect(await it).toMatchObject({ code: "invalid_time" });
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
+    const validIce = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("ice", id, p.b.userId, 6));
+    expect(await validIce).toMatchObject({ kind: "ice", counter: 6 });
   });
   it("answers unknown_call to a stranger and for an unknown call id", async () => {
     const p = await callPair(),
@@ -6476,11 +6490,21 @@ suite("server authentication (PostgreSQL)", () => {
       s = await sockets(p),
       cs = (await connectAuth(c.token, s.url)).socket;
     const id = randomId();
+    const incoming = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await incoming;
     for (const kind of ["ice", "end", "accept"]) {
       const r = nextFrame(cs, (f) => f.type === "call_failed");
       sendFrame(cs, callFrame(kind, id, p.a.userId, 0));
       expect(await r).toMatchObject({ code: "unknown_call" });
     }
+    const unknownCancel = nextFrame(s.a, (f) => f.type === "call_failed");
+    sendFrame(s.a, callFrame("cancel", randomId(), p.b.userId, 0));
+    expect(await unknownCancel).toMatchObject({ code: "unknown_call" });
+    await barrier(s.a);
+    expect(callFramesLeft(s.a)).toEqual([]);
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
   });
   it("accepts a ciphertext of 15100 characters and rejects malformed or oversized call_signal frames with invalid_frame", async () => {
     const p = await callPair(),
@@ -6501,6 +6525,7 @@ suite("server authentication (PostgreSQL)", () => {
       callFrame("invite", "A".repeat(32), p.b.userId, 0),
       callFrame("invite", randomId().slice(1), p.b.userId, 0),
       callFrame("invite", randomId(), p.b.userId, -1),
+      callFrame("invite", randomId(), p.b.userId, 1.5),
       callFrame("invite", randomId(), p.b.userId, 0, { sentAt: "bad" }),
       callFrame("invite", randomId(), p.b.userId, 0, { ciphertext: "" }),
       callFrame("invite", randomId(), p.b.userId, 0, {
@@ -6522,6 +6547,7 @@ suite("server authentication (PostgreSQL)", () => {
   it("ends the call for the caller when the accepting device closes", async () => {
     const p = await callPair(),
       s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
       id = randomId();
     const inv = nextFrame(s.b, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
@@ -6532,6 +6558,8 @@ suite("server authentication (PostgreSQL)", () => {
     const ended = nextFrame(s.a, (f) => f.type === "call_ended");
     s.b.close();
     expect(await ended).toMatchObject({ reason: "peer_offline" });
+    await barrier(b2);
+    expect(callFramesLeft(b2)).toEqual([]);
   });
   it("ends the ringing on every callee device when the caller's last socket closes", async () => {
     const p = await callPair(),
@@ -6561,6 +6589,8 @@ suite("server authentication (PostgreSQL)", () => {
     const acc = nextFrame(s.a, (f) => f.type === "call_signal");
     sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
     expect((await acc).kind).toBe("accept");
+    await barrier(s.a);
+    expect(callFramesLeft(s.a)).toEqual([]);
   });
   it("ends the call for the caller when the last callee device closes while ringing", async () => {
     const p = await callPair(),
