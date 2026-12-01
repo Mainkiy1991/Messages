@@ -6506,6 +6506,12 @@ suite("server authentication (PostgreSQL)", () => {
       sendFrame(s.a, bad);
       expect(await r).toMatchObject({ code: "invalid_frame" });
     }
+    const padded = callFrame("invite", randomId(), p.b.userId, 0, {
+      ciphertext: "A".repeat(15100),
+    });
+    const paddedResult = nextFrame(s.a, (f) => f.type === "error");
+    s.a.send(JSON.stringify(padded) + " ".repeat(2000));
+    expect(await paddedResult).toMatchObject({ code: "invalid_frame" });
   });
   it("ends the call for the caller when the accepting device closes", async () => {
     const p = await callPair(),
