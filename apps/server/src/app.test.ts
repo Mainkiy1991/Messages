@@ -6370,8 +6370,9 @@ suite("server authentication (PostgreSQL)", () => {
       b2 = (await connectAuth(p.b.token, s.url)).socket,
       id = randomId();
     const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    const invB2 = nextFrame(b2, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
-    await inv;
+    await Promise.all([inv, invB2]);
     const acc = nextFrame(s.a, (f) => f.type === "call_signal"),
       taken = nextFrame(b2, (f) => f.type === "call_taken");
     sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
@@ -6391,8 +6392,9 @@ suite("server authentication (PostgreSQL)", () => {
       b2 = (await connectAuth(p.b.token, s.url)).socket,
       id = randomId();
     const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    const invB2 = nextFrame(b2, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
-    await inv;
+    await Promise.all([inv, invB2]);
     const end = nextFrame(b2, (f) => f.type === "call_ended");
     const rej = nextFrame(s.a, (f) => f.type === "call_signal");
     sendFrame(s.b, callFrame("reject", id, p.a.userId, 0));
@@ -6429,11 +6431,15 @@ suite("server authentication (PostgreSQL)", () => {
       b2 = (await connectAuth(p.b.token, s.url)).socket,
       id = randomId();
     const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    const invB2 = nextFrame(b2, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
-    await inv;
+    await Promise.all([inv, invB2]);
     const acc = nextFrame(s.a, (f) => f.type === "call_signal");
     sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
     await acc;
+    expect(await nextFrame(b2, (f) => f.type === "call_taken")).toMatchObject({
+      callId: id,
+    });
     const e = nextFrame(s.b, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("end", id, p.b.userId, 1));
     expect((await e).kind).toBe("end");
@@ -6535,6 +6541,10 @@ suite("server authentication (PostgreSQL)", () => {
     const x = nextFrame(s.b, (f) => f.type === "call_ended"),
       y = nextFrame(b2, (f) => f.type === "call_ended");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await Promise.all([
+      nextFrame(s.b, (f) => f.type === "call_signal"),
+      nextFrame(b2, (f) => f.type === "call_signal"),
+    ]);
     s.a.close();
     expect(await x).toMatchObject({ reason: "peer_offline" });
     expect(await y).toMatchObject({ reason: "peer_offline" });
