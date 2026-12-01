@@ -136,21 +136,21 @@ describe("call registry", () => {
     const r = registry();
     invite(r);
     expect(signal(r, "ice", "bob", "b1", 1)).toEqual(fail("invalid_state"));
-    expect(signal(r, "accept", "bob", "b2", 1)).toEqual(
+    expect(signal(r, "accept", "bob", "b1", 1)).toEqual(
       ok([
         forward("alice"),
         {
           userId: "bob",
-          exceptEndpoint: "b2",
+          exceptEndpoint: "b1",
           message: { type: "call_taken", callId: "call-1" },
         },
       ]),
     );
     expect(signal(r, "ice", "alice", "a1", 2)).toEqual(
-      ok([{ userId: "bob", endpoint: "b2", message: { type: "forward" } }]),
+      ok([{ userId: "bob", endpoint: "b1", message: { type: "forward" } }]),
     );
-    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(fail("invalid_state"));
-    expect(signal(r, "ice", "bob", "b2", 2)).toEqual(ok([forward("alice")]));
+    expect(signal(r, "ice", "bob", "b2", 2)).toEqual(fail("invalid_state"));
+    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(ok([forward("alice")]));
   });
 
   it("routes ice from the caller to all callee endpoints before accept", () => {
