@@ -6221,4 +6221,361 @@ suite("server authentication (PostgreSQL)", () => {
     expect(actual.rows.length).toBeGreaterThan(0);
     expect(actual.rows[0]!.device_id).toBeNull();
   });
+
+  async function callPair() {
+    const a = await createAccount();
+    const b = await createAccount();
+    await pool!.query(
+      "INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy) VALUES($1,$2,$3,'YQ==','YQ=='),($2,$1,$4,'YQ==','YQ==')",
+      [a.userId, b.userId, randomId(), randomId()],
+    );
+    return { a, b };
+  }
+  function callFrame(
+    kind: string,
+    callId: string,
+    to: string,
+    counter: number,
+    extra: Record<string, unknown> = {},
+  ) {
+    return {
+      type: "call_signal",
+      kind,
+      callId,
+      to,
+      counter,
+      sentAt: Date.now(),
+      ciphertext: Buffer.from("signal").toString("base64"),
+      ...extra,
+    };
+  }
+  async function barrier(socket: WebSocket) {
+    socket.send(JSON.stringify({ type: "call_signal", kind: "nope" }));
+    await nextFrame(
+      socket,
+      (frame) => frame.type === "error" && frame.code === "invalid_frame",
+    );
+  }
+  function callFramesLeft(socket: WebSocket) {
+    return (frameBuffers.get(socket) ?? []).filter((frame) =>
+      ["call_signal", "call_taken", "call_ended", "call_failed"].includes(
+        String(frame.type),
+      ),
+    );
+  }
+  async function sockets(pair: {
+    a: Awaited<ReturnType<typeof createAccount>>;
+    b: Awaited<ReturnType<typeof createAccount>>;
+  }) {
+    const url = await listen();
+    return {
+      a: (await connectAuth(pair.a.token, url)).socket,
+      b: (await connectAuth(pair.b.token, url)).socket,
+      url,
+    };
+  }
+  it("forwards a call invite to every device of the callee and adds the sender id from the session", async () => {
+    const pair = await callPair();
+    const s = await sockets(pair);
+    const b2 = (await connectAuth(pair.b.token, s.url)).socket;
+    const id = randomId();
+    const p1 = nextFrame(s.b, (f) => f.type === "call_signal");
+    const p2 = nextFrame(b2, (f) => f.type === "call_signal");
+    const frame = callFrame("invite", id, pair.b.userId, 0);
+    sendFrame(s.a, frame);
+    const expected = {
+      type: "call_signal",
+      kind: "invite",
+      callId: id,
+      from: pair.a.userId,
+      counter: 0,
+      sentAt: frame.sentAt,
+      ciphertext: frame.ciphertext,
+    };
+    expect(await p1).toEqual(expected);
+    expect(await p2).toEqual(expected);
+  });
+  it("refuses an invite without correspondence in both directions with not_allowed", async () => {
+    const a = await createAccount(),
+      b = await createAccount();
+    await pool!.query(
+      "INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy) VALUES($1,$2,$3,'YQ==','YQ==')",
+      [a.userId, b.userId, randomId()],
+    );
+    const s = await sockets({ a, b });
+    const id = randomId();
+    const p = nextFrame(s.a, (f) => f.type === "call_failed");
+    sendFrame(s.a, callFrame("invite", id, b.userId, 0));
+    expect(await p).toMatchObject({ code: "not_allowed" });
+    const reverse = nextFrame(s.b, (f) => f.type === "call_failed");
+    sendFrame(s.b, callFrame("invite", id, a.userId, 0));
+    expect(await reverse).toMatchObject({ code: "not_allowed" });
+    await barrier(s.a);
+    expect(callFramesLeft(s.a)).toEqual([]);
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
+  });
+  it("answers offline when the callee has no open connections", async () => {
+    const p = await callPair();
+    const a = (await connectAuth(p.a.token, await listen())).socket;
+    const id = randomId();
+    const r = nextFrame(a, (f) => f.type === "call_failed");
+    sendFrame(a, callFrame("invite", id, p.b.userId, 0));
+    expect(await r).toMatchObject({ code: "offline" });
+  });
+  it("answers self_call when calling yourself", async () => {
+    const a = await createAccount();
+    const s = (await connectAuth(a.token, await listen())).socket;
+    const id = randomId();
+    const r = nextFrame(s, (f) => f.type === "call_failed");
+    sendFrame(s, callFrame("invite", id, a.userId, 0));
+    expect(await r).toMatchObject({ code: "self_call" });
+  });
+  it("allows five invites per minute and answers rate_limited to the sixth", async () => {
+    const p = await callPair(),
+      s = await sockets(p);
+    for (let i = 0; i < 6; i++) {
+      const id = randomId();
+      const r = nextFrame(i === 0 ? s.b : s.a, (f) =>
+        i === 0 ? f.type === "call_signal" : f.type === "call_failed",
+      );
+      sendFrame(s.a, callFrame("invite", id, p.b.userId, i));
+      const f = await r;
+      if (i === 0) expect(f.type).toBe("call_signal");
+      else expect(f.code).toBe(i < 5 ? "already_in_call" : "rate_limited");
+    }
+  });
+  it("answers busy to a second caller while the callee is in a call", async () => {
+    const p = await callPair(),
+      c = await createAccount();
+    await pool!.query(
+      "INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy) VALUES($1,$2,$3,'YQ==','YQ=='),($2,$1,$4,'YQ==','YQ==')",
+      [c.userId, p.b.userId, randomId(), randomId()],
+    );
+    const s = await sockets(p),
+      cs = (await connectAuth(c.token, s.url)).socket;
+    const id = randomId(),
+      got = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await got;
+    const r = nextFrame(cs, (f) => f.type === "call_failed");
+    sendFrame(cs, callFrame("invite", randomId(), p.b.userId, 0));
+    expect(await r).toMatchObject({ code: "busy" });
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
+  });
+  it("forwards accept to the caller, tells other callee devices call_taken and routes ice only to the accepting device", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal"),
+      taken = nextFrame(b2, (f) => f.type === "call_taken");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    expect((await acc).kind).toBe("accept");
+    expect(await taken).toMatchObject({ callId: id });
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
+    const ice = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("ice", id, p.b.userId, 1));
+    expect((await ice).kind).toBe("ice");
+    await barrier(b2);
+    expect(callFramesLeft(b2)).toEqual([]);
+  });
+  it("forwards reject to the caller and ends the ringing on other callee devices", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const end = nextFrame(b2, (f) => f.type === "call_ended");
+    const rej = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("reject", id, p.a.userId, 0));
+    expect((await rej).kind).toBe("reject");
+    expect(await end).toMatchObject({ reason: "rejected" });
+    await barrier(s.b);
+    expect(callFramesLeft(s.b)).toEqual([]);
+    const fresh1 = nextFrame(s.b, (f) => f.type === "call_signal");
+    const fresh2 = nextFrame(b2, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", randomId(), p.b.userId, 1));
+    await Promise.all([fresh1, fresh2]);
+  });
+  it("delivers cancel to every callee device and frees the call", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal"),
+      inv2 = nextFrame(b2, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await Promise.all([inv, inv2]);
+    const x = nextFrame(s.b, (f) => f.type === "call_signal"),
+      y = nextFrame(b2, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("cancel", id, p.b.userId, 1));
+    expect((await x).kind).toBe("cancel");
+    expect((await y).kind).toBe("cancel");
+    const failed = nextFrame(s.b, (f) => f.type === "call_failed");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    expect(await failed).toMatchObject({ code: "unknown_call" });
+  });
+  it("delivers end from the caller only to the accepting device and frees both users", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    await acc;
+    const e = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("end", id, p.b.userId, 1));
+    expect((await e).kind).toBe("end");
+    await barrier(b2);
+    expect(callFramesLeft(b2)).toEqual([]);
+    const fresh1 = nextFrame(s.b, (f) => f.type === "call_signal");
+    const fresh2 = nextFrame(b2, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", randomId(), p.b.userId, 2));
+    await Promise.all([fresh1, fresh2]);
+  });
+  it("reports invalid_time and stale_counter only to the sender and does not spend the counter", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 5));
+    await inv;
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    await acc;
+    const st = nextFrame(s.a, (f) => f.type === "call_failed");
+    sendFrame(s.a, callFrame("ice", id, p.b.userId, 5));
+    expect(await st).toMatchObject({ code: "stale_counter" });
+    const it = nextFrame(s.a, (f) => f.type === "call_failed");
+    sendFrame(
+      s.a,
+      callFrame("ice", id, p.b.userId, 6, { sentAt: Date.now() - 120000 }),
+    );
+    expect(await it).toMatchObject({ code: "invalid_time" });
+  });
+  it("answers unknown_call to a stranger and for an unknown call id", async () => {
+    const p = await callPair(),
+      c = await createAccount(),
+      s = await sockets(p),
+      cs = (await connectAuth(c.token, s.url)).socket;
+    const id = randomId();
+    for (const kind of ["ice", "end", "accept"]) {
+      const r = nextFrame(cs, (f) => f.type === "call_failed");
+      sendFrame(cs, callFrame(kind, id, p.a.userId, 0));
+      expect(await r).toMatchObject({ code: "unknown_call" });
+    }
+  });
+  it("accepts a ciphertext of 15100 characters and rejects malformed or oversized call_signal frames with invalid_frame", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      id = randomId();
+    const big = callFrame("invite", id, p.b.userId, 0, {
+        ciphertext: "A".repeat(15100),
+      }),
+      got = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, big);
+    expect((await got).ciphertext).toBe(big.ciphertext);
+    for (const bad of [
+      callFrame("invite", randomId(), p.b.userId, 0, {
+        ciphertext: "A".repeat(15104),
+      }),
+      { ...callFrame("invite", randomId(), p.b.userId, 0), from: p.a.userId },
+      callFrame("busy", randomId(), p.b.userId, 0),
+      callFrame("invite", "A".repeat(32), p.b.userId, 0),
+      callFrame("invite", randomId().slice(1), p.b.userId, 0),
+      callFrame("invite", randomId(), p.b.userId, -1),
+      callFrame("invite", randomId(), p.b.userId, 0, { sentAt: "bad" }),
+      callFrame("invite", randomId(), p.b.userId, 0, { ciphertext: "" }),
+      callFrame("invite", randomId(), p.b.userId, 0, {
+        ciphertext: "not base64!",
+      }),
+      callFrame("invite", randomId(), "0", 0),
+    ]) {
+      const r = nextFrame(s.a, (f) => f.type === "error");
+      sendFrame(s.a, bad);
+      expect(await r).toMatchObject({ code: "invalid_frame" });
+    }
+  });
+  it("ends the call for the caller when the accepting device closes", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    await acc;
+    const ended = nextFrame(s.a, (f) => f.type === "call_ended");
+    s.b.close();
+    expect(await ended).toMatchObject({ reason: "peer_offline" });
+  });
+  it("ends the ringing on every callee device when the caller's last socket closes", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const x = nextFrame(s.b, (f) => f.type === "call_ended"),
+      y = nextFrame(b2, (f) => f.type === "call_ended");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    s.a.close();
+    expect(await x).toMatchObject({ reason: "peer_offline" });
+    expect(await y).toMatchObject({ reason: "peer_offline" });
+  });
+  it("keeps the call ringing when only one of two callee devices closes", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      b2 = (await connectAuth(p.b.token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    b2.close();
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    expect((await acc).kind).toBe("accept");
+  });
+  it("ends the call for the caller when the last callee device closes while ringing", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const ended = nextFrame(s.a, (f) => f.type === "call_ended");
+    s.b.close();
+    expect(await ended).toMatchObject({ reason: "peer_offline" });
+  });
+  it("ends the call when the session of the accepting device is revoked", async () => {
+    const p = await callPair(),
+      s = await sockets(p),
+      other = await registerDevice(p.b.keys),
+      b2 = (await connectAuth(other.response.json().token, s.url)).socket,
+      id = randomId();
+    const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
+    await inv;
+    const acc = nextFrame(s.a, (f) => f.type === "call_signal");
+    sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
+    await acc;
+    const ended = nextFrame(s.a, (f) => f.type === "call_ended");
+    await app.inject({
+      method: "DELETE",
+      url: `/devices/${p.b.deviceId}`,
+      headers: { authorization: `Bearer ${other.response.json().token}` },
+    });
+    expect(await ended).toMatchObject({ reason: "peer_offline" });
+    b2.close();
+  });
 });

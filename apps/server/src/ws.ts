@@ -5,10 +5,16 @@ import type { Pool } from "pg";
 import WebSocket from "ws";
 import { z } from "zod";
 import { createMessageHub, type MessageRow } from "./messages.js";
+import {
+  createCallRegistry,
+  type CallDelivery,
+  type CallKind,
+} from "./calls.js";
 import { MAX_CONVERSATIONS } from "@messages/shared";
 
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 const HEARTBEAT_RESPONSE_INTERVAL_MS = 4_000;
+let nextCallEndpoint = 0;
 const sendSchema = z
   .object({
     type: z.literal("send"),
@@ -62,6 +68,21 @@ const sequenceValueSchema = z
   .regex(/^\d{1,19}$/u)
   .refine((value) => BigInt(value) <= 9223372036854775807n);
 const userIdSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+const callSignalSchema = z
+  .object({
+    type: z.literal("call_signal"),
+    kind: z.enum(["invite", "accept", "reject", "cancel", "end", "ice"]),
+    callId: z.string().regex(/^[0-9a-f]{32}$/u),
+    to: userIdSchema,
+    counter: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sentAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    ciphertext: z
+      .string()
+      .regex(
+        /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u,
+      ),
+  })
+  .strict();
 export const contactsUpdatedSchema = z
   .object({
     type: z.literal("contacts_updated"),
@@ -125,6 +146,7 @@ type Connection = {
   tokenHash: string;
   alive: boolean;
   peerIds: Set<string>;
+  endpoint: string;
 };
 type WsOptions = {
   origins: string[];
@@ -187,9 +209,53 @@ export async function registerWebSocket(
   const batchSize = options.batchSize ?? 200;
   const maxConnections = options.maxConnectionsPerUser ?? 5;
   const hub = createMessageHub(pool, batchSize);
+  const calls = createCallRegistry();
   const connections = new Set<Connection>();
   const perUser = new Map<string, Set<Connection>>();
   const perToken = new Map<string, Set<Connection>>();
+  function deliverCalls(
+    deliveries: CallDelivery[],
+    forwardContext?: {
+      kind: CallKind;
+      callId: string;
+      from: string;
+      counter: number;
+      sentAt: number;
+      ciphertext: string;
+    },
+  ) {
+    for (const delivery of deliveries) {
+      const frame =
+        delivery.message.type === "forward"
+          ? forwardContext && { type: "call_signal", ...forwardContext }
+          : delivery.message.type === "call_taken"
+            ? { type: "call_taken", callId: delivery.message.callId }
+            : {
+                type: "call_ended",
+                callId: delivery.message.callId,
+                reason: delivery.message.reason,
+              };
+      if (!frame) continue;
+      for (const target of perUser.get(delivery.userId) ?? []) {
+        if (
+          delivery.endpoint !== undefined &&
+          target.endpoint !== delivery.endpoint
+        )
+          continue;
+        if (
+          delivery.exceptEndpoint !== undefined &&
+          target.endpoint === delivery.exceptEndpoint
+        )
+          continue;
+        if (target.socket.readyState !== WebSocket.OPEN) continue;
+        try {
+          target.socket.send(JSON.stringify(frame));
+        } catch {
+          /* one broken socket must not block other deliveries */
+        }
+      }
+    }
+  }
   const readWindows = new Map<string, number[]>();
   const presenceWindows = new Map<string, number[]>();
   const lastSeenWrites = new Map<string, number>();
@@ -329,7 +395,7 @@ export async function registerWebSocket(
   }
 
   function remove(connection: Connection) {
-    connections.delete(connection);
+    const firstRemoval = connections.delete(connection);
     connection.peerIds.clear();
     hub.unregister(connection.socket, connection.userId);
     const userSockets = perUser.get(connection.userId);
@@ -349,6 +415,23 @@ export async function registerWebSocket(
             "Presence update failed",
           ),
         );
+    }
+    if (firstRemoval) {
+      try {
+        deliverCalls(
+          calls.endpointClosed({
+            endpoint: connection.endpoint,
+            userId: connection.userId,
+            userHasOtherEndpoints:
+              (perUser.get(connection.userId)?.size ?? 0) > 0,
+          }),
+        );
+      } catch (error) {
+        app.log.error(
+          { errorType: error instanceof Error ? error.name : typeof error },
+          "Call cleanup failed",
+        );
+      }
     }
     if (connection.deviceId) {
       void persistDeviceLastSeen(connection.deviceId).catch((error: unknown) =>
@@ -546,6 +629,7 @@ export async function registerWebSocket(
               tokenHash: hash,
               alive: true,
               peerIds: new Set(),
+              endpoint: String(++nextCallEndpoint),
             };
             const wasOnline = userConnections.size > 0;
             connections.add(connection);
@@ -815,6 +899,80 @@ export async function registerWebSocket(
             return;
           }
 
+          if (type === "call_signal") {
+            const raw = data.toString();
+            if (Buffer.byteLength(raw, "utf8") > 16 * 1024) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            const parsed = callSignalSchema.safeParse(frame);
+            if (
+              !parsed.success ||
+              decodeBase64Size(parsed.data?.ciphertext ?? "") <= 0 ||
+              decodeBase64Size(parsed.data?.ciphertext ?? "") > 11_325
+            ) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            const input = parsed.data;
+            if (input.kind === "invite" && input.to !== connection!.userId) {
+              const visibility = await getPresenceVisibility([
+                { connection: connection!, peerId: input.to },
+              ]);
+              if (!visibility.get(`${connection!.userId}:${input.to}`)) {
+                if (socket.readyState === WebSocket.OPEN)
+                  socket.send(
+                    JSON.stringify({
+                      type: "call_failed",
+                      callId: input.callId,
+                      code: "not_allowed",
+                    }),
+                  );
+                return;
+              }
+            }
+            if (closed || !connections.has(connection!)) return;
+            // For non-invite kinds, to is schema-validated but routing is determined by the registry.
+            const result =
+              input.kind === "invite"
+                ? calls.invite({
+                    callId: input.callId,
+                    from: connection!.userId,
+                    to: input.to,
+                    endpoint: connection!.endpoint,
+                    counter: input.counter,
+                    sentAt: input.sentAt,
+                    calleeOnline: (perUser.get(input.to)?.size ?? 0) > 0,
+                  })
+                : calls.signal({
+                    kind: input.kind,
+                    callId: input.callId,
+                    from: connection!.userId,
+                    endpoint: connection!.endpoint,
+                    counter: input.counter,
+                    sentAt: input.sentAt,
+                  });
+            if (!result.ok) {
+              socket.send(
+                JSON.stringify({
+                  type: "call_failed",
+                  callId: input.callId,
+                  code: result.code,
+                }),
+              );
+              return;
+            }
+            deliverCalls(result.deliveries, {
+              kind: input.kind,
+              callId: input.callId,
+              from: connection!.userId,
+              counter: input.counter,
+              sentAt: input.sentAt,
+              ciphertext: input.ciphertext,
+            });
+            return;
+          }
+
           errorFrame(socket, "invalid_frame");
         } catch (error) {
           const errorType = error instanceof Error ? error.name : typeof error;
@@ -877,6 +1035,9 @@ export async function registerWebSocket(
   }, 30_000);
   heartbeat.unref();
   app.addHook("onClose", async () => clearInterval(heartbeat));
+  const callSweep = setInterval(() => deliverCalls(calls.sweep()), 10_000);
+  callSweep.unref();
+  app.addHook("onClose", async () => clearInterval(callSweep));
   (
     app as FastifyInstance & { closeWsToken?: (hash: string) => void }
   ).closeWsToken = closeToken;
