@@ -94,6 +94,12 @@ describe("call registry", () => {
       fail("unknown_call"),
     );
     invite(r);
+    let outsiderCounter = 1;
+    for (const kind of ["accept", "reject", "cancel", "end", "ice"] as const) {
+      expect(signal(r, kind, "outsider", "x", outsiderCounter++)).toEqual(
+        fail("unknown_call"),
+      );
+    }
     expect(signal(r, "accept", "alice", "a1", 2)).toEqual(
       fail("invalid_state"),
     );
@@ -101,7 +107,20 @@ describe("call registry", () => {
       fail("invalid_state"),
     );
     expect(signal(r, "cancel", "bob", "b1", 2)).toEqual(fail("invalid_state"));
-    expect(signal(r, "reject", "bob", "b1", 1)).toEqual(
+    expect(signal(r, "accept", "bob", "b1", 1)).toEqual(
+      ok([
+        forward("alice"),
+        {
+          userId: "bob",
+          exceptEndpoint: "b1",
+          message: { type: "call_taken", callId: "call-1" },
+        },
+      ]),
+    );
+
+    const rejectingRegistry = registry();
+    invite(rejectingRegistry);
+    expect(signal(rejectingRegistry, "reject", "bob", "b1", 1)).toEqual(
       ok([
         forward("alice"),
         {
@@ -116,6 +135,7 @@ describe("call registry", () => {
   it("activates on accept, notifies other callee endpoints and routes later signals to the accepting endpoint", () => {
     const r = registry();
     invite(r);
+    expect(signal(r, "ice", "bob", "b1", 1)).toEqual(fail("invalid_state"));
     expect(signal(r, "accept", "bob", "b2", 1)).toEqual(
       ok([
         forward("alice"),
@@ -129,6 +149,7 @@ describe("call registry", () => {
     expect(signal(r, "ice", "alice", "a1", 2)).toEqual(
       ok([{ userId: "bob", endpoint: "b2", message: { type: "forward" } }]),
     );
+    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(fail("invalid_state"));
     expect(signal(r, "ice", "bob", "b2", 2)).toEqual(ok([forward("alice")]));
   });
 
@@ -179,24 +200,47 @@ describe("call registry", () => {
         calleeOnline: true,
       }),
     ).toEqual(fail("invalid_time"));
+    invite(r);
+    expect(
+      signal(r, "accept", "bob", "b1", 1, "call-1", time - 60_001),
+    ).toEqual(fail("invalid_time"));
+    expect(
+      signal(r, "accept", "bob", "b1", 1, "call-1", time + 60_001),
+    ).toEqual(fail("invalid_time"));
+    expect(signal(r, "accept", "bob", "b1", 1)).toEqual(
+      ok([
+        forward("alice"),
+        {
+          userId: "bob",
+          exceptEndpoint: "b1",
+          message: { type: "call_taken", callId: "call-1" },
+        },
+      ]),
+    );
   });
 
   it("ends the call from either side and frees both users", () => {
     const r = registry();
     invite(r);
-    signal(r, "accept", "bob", "b1", 1);
-    expect(signal(r, "end", "alice", "wrong-endpoint", 2)).toEqual(
+    expect(signal(r, "end", "alice", "a1", 2)).toEqual(fail("invalid_state"));
+    expect(signal(r, "cancel", "alice", "a1", 2)).toEqual(ok([forward("bob")]));
+    expect(invite(r, "call-2", "alice", "bob")).toEqual(ok([forward("bob")]));
+    signal(r, "accept", "bob", "b1", 1, "call-2");
+    expect(signal(r, "end", "alice", "wrong-endpoint", 2, "call-2")).toEqual(
       fail("invalid_state"),
     );
-    expect(signal(r, "end", "alice", "a1", 2)).toEqual(
+    expect(signal(r, "end", "alice", "a1", 2, "call-2")).toEqual(
       ok([{ userId: "bob", endpoint: "b1", message: { type: "forward" } }]),
     );
-    expect(invite(r, "call-2", "alice", "bob")).toEqual(ok([forward("bob")]));
-    signal(r, "accept", "bob", "b2", 1, "call-2");
-    expect(signal(r, "end", "bob", "b2", 2, "call-2")).toEqual(
+    expect(invite(r, "call-3", "alice", "bob")).toEqual(ok([forward("bob")]));
+    signal(r, "accept", "bob", "b1", 1, "call-3");
+    expect(signal(r, "end", "bob", "b2", 2, "call-3")).toEqual(
+      fail("invalid_state"),
+    );
+    expect(signal(r, "end", "bob", "b1", 2, "call-3")).toEqual(
       ok([forward("alice")]),
     );
-    expect(invite(r, "call-3", "alice", "bob")).toEqual(ok([forward("bob")]));
+    expect(invite(r, "call-4", "alice", "bob")).toEqual(ok([forward("bob")]));
   });
 
   it("remembers finished call ids so an old invite cannot be replayed", () => {
