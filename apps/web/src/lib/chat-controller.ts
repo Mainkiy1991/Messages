@@ -67,6 +67,7 @@ import {
   type OutgoingFrame,
   type SocketState,
 } from "./websocket.js";
+import { CallMachine } from "./call-machine.js";
 
 export type SendStatus = "sending" | "sent" | "delivered" | "read" | "error";
 export type ChatMessage = {
@@ -282,6 +283,7 @@ export type ChatControllerDependencies = {
 
 export class ChatController {
   private readonly connection: ChatConnection;
+  readonly calls: CallMachine;
   private readonly peerKeys = new Map<string, Uint8Array>();
   private readonly peerKeyRequests = new Map<string, Promise<Uint8Array>>();
   private arrivalOrder = 0;
@@ -374,6 +376,7 @@ export class ChatController {
       session,
       {
         onState: (connectionState) => {
+          if (connectionState !== "connected") this.calls.connectionLost();
           if (connectionState === "connected") this.markServerResponded();
           else if (connectionState === "offline") this.beginWaking();
           if (connectionState !== "connected" && this.hasConnected)
@@ -429,6 +432,15 @@ export class ChatController {
         sendTimeoutMs: deps.sendTimeoutMs,
       },
     );
+    this.calls = new CallMachine({
+      selfId: userId,
+      encryptionPrivateKey: keys.encryption.privateKey,
+      getPeerKey: (id) => this.getVerifiedPeerKey(id),
+      sendFrame: (frame) => this.connection.sendCallSignal(frame),
+      now: deps.now,
+      setTimer: deps.setTimer,
+      clearTimer: deps.clearTimer,
+    });
     this.connection.setSendingPaused(this.deferOutgoingUntilConversations);
   }
 
@@ -1907,6 +1919,7 @@ export class ChatController {
 
   stop(): void {
     this.stopped = true;
+    this.calls.dispose();
     if (this.wakingTimer)
       (this.deps.clearTimer ?? globalThis.clearTimeout)(this.wakingTimer);
     this.wakingTimer = null;
@@ -2702,6 +2715,14 @@ export class ChatController {
   }
 
   private async handleFrame(frame: IncomingFrame): Promise<void> {
+    if (
+      ["call_signal", "call_failed", "call_taken", "call_ended"].includes(
+        frame.type,
+      )
+    ) {
+      if (!this.stopped) await this.calls.handleFrame(frame);
+      return;
+    }
     if (frame.type === "profile_updated") {
       if (this.stopped) return;
       if (

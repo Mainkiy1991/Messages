@@ -26,7 +26,9 @@ describe("WebSocket server address", () => {
 class FakeSocket extends EventTarget {
   sent: string[] = [];
   closed = false;
+  failSend = false;
   send(data: string) {
+    if (this.failSend) throw new TypeError("Network unavailable");
     this.sent.push(data);
   }
   close() {
@@ -57,6 +59,103 @@ async function waitFor(check: () => boolean): Promise<void> {
 }
 
 describe("websocket chat connection", () => {
+  it("sends call signals directly when authenticated and reports false otherwise", async () => {
+    const socket = new FakeSocket();
+    const keys = deriveKeys(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    );
+    const connection = new ChatConnection(
+      keys,
+      {
+        token: "a".repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: userIdFromPublicKey(keys.identity.publicKey),
+      },
+      { onState: vi.fn(), onFrame: vi.fn() },
+      { socketFactory: () => socket },
+    );
+    const frame = {
+      type: "call_signal" as const,
+      kind: "invite" as const,
+      callId: "0123456789abcdef0123456789abcdef",
+      to: "b".repeat(64),
+      counter: 0,
+      sentAt: Date.now(),
+      ciphertext: "AA==",
+    };
+    expect(connection.sendCallSignal(frame)).toBe(false);
+    expect(socket.sent).toHaveLength(0);
+    connection.start();
+    await new Promise((r) => setTimeout(r, 0));
+    socket.open();
+    expect(connection.sendCallSignal(frame)).toBe(false);
+    socket.frame({ type: "auth_ok" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(connection.sendCallSignal(frame)).toBe(true);
+    expect(socket.sent.map((x) => JSON.parse(x))).toContainEqual(frame);
+    socket.failSend = true;
+    expect(connection.sendCallSignal(frame)).toBe(false);
+    socket.failSend = false;
+    socket.close();
+    expect(connection.sendCallSignal(frame)).toBe(false);
+    connection.stop();
+    expect(connection.sendCallSignal(frame)).toBe(false);
+    connection.start();
+    await new Promise((r) => setTimeout(r, 0));
+    const next = socket;
+    next.open();
+    next.frame({ type: "auth_ok" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      socket.sent
+        .map((x) => JSON.parse(x))
+        .filter((x: { type: string }) => x.type === "call_signal"),
+    ).toHaveLength(1);
+    connection.stop();
+  });
+
+  it("passes call frames through to the frame handler without acknowledging them", async () => {
+    const socket = new FakeSocket();
+    const keys = deriveKeys(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    );
+    const onFrame = vi.fn();
+    const connection = new ChatConnection(
+      keys,
+      {
+        token: "a".repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: userIdFromPublicKey(keys.identity.publicKey),
+      },
+      { onState: vi.fn(), onFrame },
+      { socketFactory: () => socket },
+    );
+    connection.start();
+    await new Promise((r) => setTimeout(r, 0));
+    socket.open();
+    socket.frame({ type: "auth_ok" });
+    await new Promise((r) => setTimeout(r, 0));
+    const frames = [
+      { type: "call_signal", kind: "invite" },
+      { type: "call_failed", code: "busy" },
+      { type: "call_taken" },
+      { type: "call_ended", reason: "timeout" },
+    ];
+    for (const frame of frames) socket.frame(frame);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(
+      onFrame.mock.calls.map(([f]) => (f as { type: string }).type),
+    ).toEqual(frames.map((f) => f.type));
+    expect(
+      socket.sent
+        .map((x) => JSON.parse(x))
+        .some((f: { type: string }) => f.type === "ack"),
+    ).toBe(false);
+    expect(connection.hasSeen("call_signal")).toBe(false);
+    connection.stop();
+  });
+
   it("pings after idle and closes after the heartbeat timeout", async () => {
     vi.useFakeTimers();
     const socket = new FakeSocket();

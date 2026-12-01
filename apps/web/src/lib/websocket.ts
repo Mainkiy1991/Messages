@@ -11,6 +11,7 @@ import {
   type AccountKeys,
   type ServerSession,
 } from "../session.js";
+import type { CallSignalFrame } from "./call-machine.js";
 
 export type SocketState = "connected" | "connecting" | "offline";
 export function resolveWebSocketUrl(apiUrl = API_URL): string {
@@ -176,6 +177,16 @@ export class ChatConnection {
       this.outbox.set(frame.clientMsgId, { frame, timer: null });
     if (this.authenticated && !this.sendingPaused)
       this.sendPending(this.outbox.get(frame.clientMsgId)!);
+  }
+
+  sendCallSignal(frame: CallSignalFrame): boolean {
+    if (!this.authenticated || !this.socket || !this.active) return false;
+    try {
+      this.socket.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   setSendingPaused(paused: boolean): void {

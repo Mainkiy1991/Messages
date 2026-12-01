@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  bytesToHex,
+  decryptCallSignal,
+  deriveKeys,
+  encryptCallSignal,
+  signKeyBinding,
+} from "@messages/crypto";
+import { ApiError, type UserKeys } from "./api.js";
+import { ChatController } from "./chat-controller.js";
+import type { ServerSession } from "../session.js";
+
+const alice = deriveKeys(
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+);
+const bob = deriveKeys(
+  "legal winner thank year wave sausage worth useful legal winner thank yellow",
+);
+const aliceId = bytesToHex(alice.identity.publicKey),
+  bobId = bytesToHex(bob.identity.publicKey);
+const userKeys = (k: typeof alice): UserKeys => ({
+  userId: bytesToHex(k.identity.publicKey),
+  encryptionPublicKey: bytesToHex(k.encryption.publicKey),
+  keyBindingSignature: bytesToHex(
+    signKeyBinding(k.identity.privateKey, k.encryption.publicKey),
+  ),
+});
+const session: ServerSession = {
+  token: "test-token",
+  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  userId: aliceId,
+};
+class TestSocket extends EventTarget {
+  sent: string[] = [];
+  send(x: string) {
+    this.sent.push(x);
+  }
+  close() {
+    this.dispatchEvent(new Event("close"));
+  }
+  open() {
+    this.dispatchEvent(new Event("open"));
+  }
+  frame(x: unknown) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify(x) }),
+    );
+  }
+  decoded() {
+    return this.sent.map((x) => JSON.parse(x) as Record<string, unknown>);
+  }
+}
+function makeController() {
+  const socket = new TestSocket();
+  const keyCalls: string[] = [];
+  const controller = new ChatController(alice, aliceId, session, {
+    login: async () => session,
+    fetchPeerKeys: async (id) => {
+      keyCalls.push(id);
+      if (id === bobId) return userKeys(bob);
+      throw new ApiError(404, "not_found");
+    },
+    socketFactory: () => socket,
+  });
+  return { controller, socket, keyCalls };
+}
+async function authenticate(socket: TestSocket) {
+  const previous = socket.sent.filter(
+    (x) => (JSON.parse(x) as { type: string }).type === "auth",
+  ).length;
+  for (
+    let i = 0;
+    i < 100 &&
+    socket.sent.filter(
+      (x) => (JSON.parse(x) as { type: string }).type === "auth",
+    ).length === previous;
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 1));
+  socket.open();
+  socket.frame({ type: "auth_ok", userId: aliceId });
+  await new Promise((r) => setTimeout(r, 0));
+}
+const incoming = (callId = "0123456789abcdef0123456789abcdef") => ({
+  type: "call_signal",
+  kind: "invite",
+  callId,
+  from: bobId,
+  counter: 0,
+  sentAt: Date.now(),
+  ciphertext: encryptCallSignal({
+    senderEncryptionPrivateKey: bob.encryption.privateKey,
+    recipientEncryptionPublicKey: alice.encryption.publicKey,
+    senderId: bobId,
+    recipientId: aliceId,
+    kind: "invite",
+    callId,
+    counter: 0,
+    sentAt: Date.now(),
+    plaintext: new Uint8Array([9]),
+  }),
+});
+describe("ChatController calls", () => {
+  afterEach(() => {});
+  it("exposes a call machine that sends an encrypted invite through the WebSocket", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    const value = new Uint8Array([4, 5]);
+    expect(await f.controller.calls.start(bobId, value)).toEqual({ ok: true });
+    const frame = f.socket.decoded().find((x) => x.type === "call_signal")!;
+    expect(frame).toMatchObject({ kind: "invite", to: bobId });
+    expect(
+      decryptCallSignal({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        kind: "invite",
+        callId: frame.callId as string,
+        counter: 0,
+        sentAt: frame.sentAt as number,
+        ciphertext: frame.ciphertext as string,
+      }),
+    ).toEqual(value);
+    f.controller.stop();
+  });
+  it("turns an incoming call_signal invite into an incoming call", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(incoming());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "incoming",
+      peerId: bobId,
+    });
+    expect(f.keyCalls).toContain(bobId);
+    f.controller.stop();
+  });
+  it("routes call_failed, call_taken and call_ended frames to the call machine", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    await f.controller.calls.start(bobId);
+    const outgoing = f.controller.calls.getState();
+    const id = outgoing.phase === "outgoing" ? outgoing.callId : "";
+    f.socket.frame({ type: "call_failed", callId: id, code: "busy" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "ended",
+      reason: "busy",
+    });
+    f.controller.calls.dismiss();
+    f.socket.frame(incoming());
+    await new Promise((r) => setTimeout(r, 0));
+    const incomingState = f.controller.calls.getState();
+    const incomingId =
+      incomingState.phase === "incoming" ? incomingState.callId : "";
+    f.socket.frame({ type: "call_taken", callId: incomingId });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "ended",
+      reason: "taken_elsewhere",
+    });
+    f.controller.calls.dismiss();
+    f.socket.frame(incoming("22222222222222222222222222222222"));
+    await new Promise((r) => setTimeout(r, 0));
+    f.socket.frame({
+      type: "call_ended",
+      callId: "22222222222222222222222222222222",
+      reason: "peer_offline",
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "ended",
+      reason: "peer_offline",
+    });
+    f.controller.stop();
+  });
+  it("ends the running call when the connection drops", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    await f.controller.calls.start(bobId);
+    f.socket.close();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+    f.controller.stop();
+  });
+  it("does not send a call frame while the socket is not authenticated", async () => {
+    const f = makeController();
+    f.controller.start();
+    expect(await f.controller.calls.start(bobId)).toEqual({
+      ok: false,
+      error: "not_connected",
+    });
+    expect(f.socket.decoded().some((x) => x.type === "call_signal")).toBe(
+      false,
+    );
+    f.controller.stop();
+  });
+  it("disposes the call machine on stop and allows a new call after start", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    expect(await f.controller.calls.start(bobId)).toEqual({ ok: true });
+    f.controller.stop();
+    expect(f.controller.calls.getState().phase).toBe("idle");
+    f.controller.start();
+    await authenticate(f.socket);
+    expect(await f.controller.calls.start(bobId)).toEqual({ ok: true });
+    f.controller.stop();
+  }, 15_000);
+});
