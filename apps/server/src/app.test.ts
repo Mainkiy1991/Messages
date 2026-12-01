@@ -6550,11 +6550,15 @@ suite("server authentication (PostgreSQL)", () => {
       b2 = (await connectAuth(p.b.token, s.url)).socket,
       id = randomId();
     const inv = nextFrame(s.b, (f) => f.type === "call_signal");
+    const invB2 = nextFrame(b2, (f) => f.type === "call_signal");
     sendFrame(s.a, callFrame("invite", id, p.b.userId, 0));
-    await inv;
+    await Promise.all([inv, invB2]);
     const acc = nextFrame(s.a, (f) => f.type === "call_signal");
     sendFrame(s.b, callFrame("accept", id, p.a.userId, 0));
     await acc;
+    expect(await nextFrame(b2, (f) => f.type === "call_taken")).toMatchObject({
+      callId: id,
+    });
     const ended = nextFrame(s.a, (f) => f.type === "call_ended");
     s.b.close();
     expect(await ended).toMatchObject({ reason: "peer_offline" });
