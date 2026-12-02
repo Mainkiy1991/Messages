@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { CallState } from "./call-machine.js";
+import { bytesToHex, deriveKeys } from "@messages/crypto";
+import { CallMachine, type CallState } from "./call-machine.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import {
   CALL_MAX_LOCAL_CANDIDATES,
@@ -90,11 +91,16 @@ function setup() {
         return { ok: true };
       },
     ),
-    accept: vi.fn((bytes: Uint8Array) => {
-      state = { phase: "connecting", callId: "c1", peerId: "bob" };
-      frames.push({ kind: "accept", bytes });
-      return { ok: true as const };
-    }),
+    accept: vi.fn(
+      (
+        bytes: Uint8Array,
+      ): { ok: true } | { ok: false; error: "not_connected" } => {
+        state = { phase: "connecting", callId: "c1", peerId: "bob" };
+        media.handleStateChange(state);
+        frames.push({ kind: "accept", bytes });
+        return { ok: true };
+      },
+    ),
     hangUp: vi.fn(() => {
       state = { phase: "idle" };
       return true;
@@ -121,6 +127,102 @@ function setup() {
     setState: (s: CallState) => {
       state = s;
       media.handleStateChange(s);
+    },
+  };
+}
+const aliceKeys = deriveKeys(
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+);
+const bobKeys = deriveKeys(
+  "legal winner thank year wave sausage worth useful legal winner thank yellow",
+);
+const aliceId = bytesToHex(aliceKeys.identity.publicKey);
+const bobId = bytesToHex(bobKeys.identity.publicKey);
+const waitForRelay = () => new Promise((resolve) => setTimeout(resolve, 5));
+function setupRealPair(bobMic?: () => Promise<MediaStream>) {
+  const aliceStream = new FakeStream();
+  const bobStream = new FakeStream();
+  const alicePc = new FakePc();
+  const bobPc = new FakePc();
+  const aliceFrames: string[] = [];
+  const machines: Partial<Record<"alice" | "bob", CallMachine>> = {};
+  const medias: Partial<Record<"alice" | "bob", CallMedia>> = {};
+  const setTimer = (() => 0) as unknown as typeof setTimeout;
+  const clearTimer: typeof clearTimeout = (() => {}) as typeof clearTimeout;
+  const aliceMachine = new CallMachine({
+    selfId: aliceId,
+    encryptionPrivateKey: aliceKeys.encryption.privateKey,
+    getPeerKey: async () => bobKeys.encryption.publicKey,
+    sendFrame: (frame) => {
+      aliceFrames.push(frame.kind);
+      setTimeout(
+        () => void machines.bob!.handleFrame({ ...frame, from: aliceId }),
+        0,
+      );
+      return true;
+    },
+    setTimer,
+    clearTimer,
+    onSignal: (signal) => {
+      void medias.alice!.handleSignal(signal);
+    },
+    onChange: (state) => medias.alice!.handleStateChange(state),
+  });
+  machines.alice = aliceMachine;
+  const bobMachine = new CallMachine({
+    selfId: bobId,
+    encryptionPrivateKey: bobKeys.encryption.privateKey,
+    getPeerKey: async () => aliceKeys.encryption.publicKey,
+    sendFrame: (frame) => {
+      setTimeout(
+        () => void machines.alice!.handleFrame({ ...frame, from: bobId }),
+        0,
+      );
+      return true;
+    },
+    setTimer,
+    clearTimer,
+    onSignal: (signal) => {
+      void medias.bob!.handleSignal(signal);
+    },
+    onChange: (state) => medias.bob!.handleStateChange(state),
+  });
+  machines.bob = bobMachine;
+  const aliceGetUserMedia = vi.fn(
+    async () => aliceStream as unknown as MediaStream,
+  );
+  const bobGetUserMedia = vi.fn(
+    bobMic ?? (async () => bobStream as unknown as MediaStream),
+  );
+  const aliceMedia = new CallMedia({
+    calls: aliceMachine,
+    getUserMedia: aliceGetUserMedia,
+    createPeerConnection: () => alicePc as unknown as RTCPeerConnection,
+  });
+  medias.alice = aliceMedia;
+  const bobMedia = new CallMedia({
+    calls: bobMachine,
+    getUserMedia: bobGetUserMedia,
+    createPeerConnection: () => bobPc as unknown as RTCPeerConnection,
+  });
+  medias.bob = bobMedia;
+  return {
+    aliceMachine,
+    bobMachine,
+    aliceMedia,
+    bobMedia,
+    alicePc,
+    bobPc,
+    aliceStream,
+    bobStream,
+    aliceFrames,
+    aliceGetUserMedia,
+    bobGetUserMedia,
+    dispose() {
+      aliceMachine.dispose();
+      bobMachine.dispose();
+      aliceMedia.dispose();
+      bobMedia.dispose();
     },
   };
 }
@@ -476,6 +578,12 @@ describe("CallMedia", () => {
   it("ignores ICE for a different call id", async () => {
     const f = setup();
     await f.media.startCall("bob");
+    await f.media.handleSignal({
+      kind: "accept",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({ v: 1, type: "answer", sdp })!,
+    });
     const bytes = encodeCallEnvelope({
       v: 1,
       type: "candidate",
@@ -493,5 +601,149 @@ describe("CallMedia", () => {
       plaintext: bytes,
     });
     expect(f.pc.added).toHaveLength(0);
+    await f.media.handleSignal({
+      kind: "ice",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: bytes,
+    });
+    expect(f.pc.added).toHaveLength(1);
+  });
+  it("hangs up and closes media when the automaton refuses accept", async () => {
+    const f = setup();
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await f.media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: offerBytes,
+    });
+    f.calls.accept.mockReturnValueOnce({ ok: false, error: "not_connected" });
+    expect(await f.media.acceptCall()).toEqual({
+      ok: false,
+      error: "not_connected",
+    });
+    expect(f.calls.hangUp).toHaveBeenCalledTimes(1);
+    expect(f.pc.closed).toBe(1);
+    expect(f.stream.track.stops).toBe(1);
+  });
+  it("limits queued remote candidates to 50", async () => {
+    const f = setup();
+    await f.media.startCall("bob");
+    let resolve!: () => void;
+    f.pc.setRemoteDescription = () =>
+      new Promise<void>((r) => {
+        resolve = r;
+      });
+    const answer = f.media.handleSignal({
+      kind: "accept",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({ v: 1, type: "answer", sdp })!,
+    });
+    await Promise.resolve();
+    for (let i = 0; i < 60; i++) {
+      const plaintext = encodeCallEnvelope({
+        v: 1,
+        type: "candidate",
+        candidate: {
+          candidate: `candidate:${i}`,
+          sdpMid: null,
+          sdpMLineIndex: null,
+          usernameFragment: null,
+        },
+      })!;
+      await f.media.handleSignal({
+        kind: "ice",
+        callId: "c1",
+        peerId: "bob",
+        plaintext,
+      });
+    }
+    expect(f.pc.added).toHaveLength(0);
+    resolve();
+    await answer;
+    expect(f.pc.added).toHaveLength(50);
+    expect(f.pc.added.map((candidate) => candidate.candidate)).toEqual(
+      Array.from({ length: 50 }, (_, i) => `candidate:${i}`),
+    );
+  });
+});
+
+describe("CallMedia with real call machines", () => {
+  it("completes a call between two real machines", async () => {
+    const p = setupRealPair();
+    try {
+      expect(await p.aliceMedia.startCall(bobId)).toEqual({ ok: true });
+      await waitForRelay();
+      expect(p.bobMachine.getState().phase).toBe("incoming");
+      expect(p.bobGetUserMedia).not.toHaveBeenCalled();
+      expect(await p.bobMedia.acceptCall()).toEqual({ ok: true });
+      await waitForRelay();
+      expect(p.aliceMachine.getState().phase).toBe("connecting");
+      expect(p.alicePc.remote[0]?.type).toBe("answer");
+      expect(p.bobPc.remote[0]?.type).toBe("offer");
+      p.alicePc.ice("candidate:1 1 udp 1 1.1.1.1 1 typ host");
+      p.bobPc.ice("candidate:2 1 udp 1 2.2.2.2 1 typ host");
+      await waitForRelay();
+      expect(p.alicePc.added).toHaveLength(1);
+      expect(p.bobPc.added).toHaveLength(1);
+      p.alicePc.state("connected");
+      p.bobPc.state("connected");
+      expect(p.aliceMachine.getState().phase).toBe("active");
+      expect(p.bobMachine.getState().phase).toBe("active");
+      p.aliceMachine.hangUp();
+      await waitForRelay();
+      expect(p.bobMachine.getState()).toMatchObject({
+        phase: "ended",
+        reason: "completed",
+      });
+      expect(p.alicePc.closed).toBeGreaterThan(0);
+      expect(p.bobPc.closed).toBeGreaterThan(0);
+      expect(p.aliceStream.track.stops).toBe(1);
+      expect(p.bobStream.track.stops).toBe(1);
+    } finally {
+      p.dispose();
+    }
+  });
+  it("delivers candidates gathered before accept only after accept", async () => {
+    const p = setupRealPair();
+    try {
+      expect(await p.aliceMedia.startCall(bobId)).toEqual({ ok: true });
+      await waitForRelay();
+      p.alicePc.ice("candidate:before-accept");
+      await waitForRelay();
+      expect(p.aliceFrames.filter((kind) => kind === "ice")).toHaveLength(0);
+      expect(await p.bobMedia.acceptCall()).toEqual({ ok: true });
+      await waitForRelay();
+      expect(p.aliceFrames.filter((kind) => kind === "ice")).toHaveLength(1);
+      await waitForRelay();
+      expect(p.bobPc.added).toHaveLength(1);
+    } finally {
+      p.dispose();
+    }
+  });
+  it("caller sees rejected when the callee denies the microphone", async () => {
+    const p = setupRealPair(async () => {
+      throw Object.assign(new Error(), { name: "NotAllowedError" });
+    });
+    try {
+      expect(await p.aliceMedia.startCall(bobId)).toEqual({ ok: true });
+      await waitForRelay();
+      expect(await p.bobMedia.acceptCall()).toEqual({
+        ok: false,
+        error: "mic_denied",
+      });
+      await waitForRelay();
+      expect(p.bobMachine.getState().phase).toBe("idle");
+      expect(p.aliceMachine.getState()).toMatchObject({
+        phase: "ended",
+        reason: "rejected",
+      });
+      expect(p.alicePc.closed).toBeGreaterThan(0);
+      expect(p.aliceStream.track.stops).toBe(1);
+    } finally {
+      p.dispose();
+    }
   });
 });
