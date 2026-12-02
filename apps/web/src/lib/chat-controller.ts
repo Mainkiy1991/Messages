@@ -68,6 +68,7 @@ import {
   type SocketState,
 } from "./websocket.js";
 import { CallMachine } from "./call-machine.js";
+import { CallMedia, type CallMediaDeps } from "./call-media.js";
 
 export type SendStatus = "sending" | "sent" | "delivered" | "read" | "error";
 export type ChatMessage = {
@@ -201,6 +202,7 @@ export type ChatControllerDependencies = {
   isVisible?: () => boolean;
   deferOutgoingUntilConversations?: boolean;
   now?: () => number;
+  callMedia?: Partial<Omit<CallMediaDeps, "calls">>;
   makeClientMsgId?: () => string;
   onChange?: (state: ChatControllerState) => void;
   getConversations?: (token: string) => Promise<{
@@ -284,6 +286,7 @@ export type ChatControllerDependencies = {
 export class ChatController {
   private readonly connection: ChatConnection;
   readonly calls: CallMachine;
+  readonly callMedia: CallMedia;
   private readonly peerKeys = new Map<string, Uint8Array>();
   private readonly peerKeyRequests = new Map<string, Promise<Uint8Array>>();
   private arrivalOrder = 0;
@@ -440,7 +443,12 @@ export class ChatController {
       now: deps.now,
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
+      onSignal: (signal) => {
+        void this.callMedia.handleSignal(signal);
+      },
+      onChange: (state) => this.callMedia.handleStateChange(state),
     });
+    this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
     this.connection.setSendingPaused(this.deferOutgoingUntilConversations);
   }
 
@@ -1920,6 +1928,7 @@ export class ChatController {
   stop(): void {
     this.stopped = true;
     this.calls.dispose();
+    this.callMedia.dispose();
     if (this.wakingTimer)
       (this.deps.clearTimer ?? globalThis.clearTimeout)(this.wakingTimer);
     this.wakingTimer = null;

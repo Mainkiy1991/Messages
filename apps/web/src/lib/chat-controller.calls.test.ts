@@ -50,7 +50,10 @@ class TestSocket extends EventTarget {
     return this.sent.map((x) => JSON.parse(x) as Record<string, unknown>);
   }
 }
-function makeController() {
+function makeController(callMedia?: {
+  getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
+  createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
+}) {
   const socket = new TestSocket();
   const keyCalls: string[] = [];
   const controller = new ChatController(alice, aliceId, session, {
@@ -61,6 +64,7 @@ function makeController() {
       throw new ApiError(404, "not_found");
     },
     socketFactory: () => socket,
+    callMedia,
   });
   return { controller, socket, keyCalls };
 }
@@ -97,9 +101,39 @@ const incoming = (callId = "0123456789abcdef0123456789abcdef") => ({
     callId,
     counter: 0,
     sentAt: Date.now(),
-    plaintext: new Uint8Array([9]),
+    plaintext: new TextEncoder().encode(
+      JSON.stringify({
+        v: 1,
+        type: "offer",
+        sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+      }),
+    ),
   }),
 });
+const offerFrame = (callId: string) => {
+  const frame = incoming(callId);
+  const plaintext = new TextEncoder().encode(
+    JSON.stringify({
+      v: 1,
+      type: "offer",
+      sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+    }),
+  );
+  return {
+    ...frame,
+    ciphertext: encryptCallSignal({
+      senderEncryptionPrivateKey: bob.encryption.privateKey,
+      recipientEncryptionPublicKey: alice.encryption.publicKey,
+      senderId: bobId,
+      recipientId: aliceId,
+      kind: "invite",
+      callId,
+      counter: 0,
+      sentAt: frame.sentAt,
+      plaintext,
+    }),
+  };
+};
 describe("ChatController calls", () => {
   afterEach(() => {});
   it("exposes a call machine that sends an encrypted invite through the WebSocket", async () => {
@@ -137,6 +171,86 @@ describe("ChatController calls", () => {
     });
     expect(f.keyCalls).toContain(bobId);
     f.controller.stop();
+  });
+  it("passes an incoming offer to CallMedia for acceptance", async () => {
+    const remote: RTCSessionDescriptionInit[] = [];
+    const track = {
+      enabled: true,
+      stops: 0,
+      stop() {
+        this.stops++;
+      },
+    };
+    const stream = { getTracks: () => [track] } as unknown as MediaStream;
+    let closes = 0;
+    let localDescription: RTCSessionDescriptionInit | null = null;
+    const pc = {
+      onicecandidate: null,
+      ontrack: null,
+      onconnectionstatechange: null,
+      connectionState: "new",
+      get localDescription() {
+        return localDescription;
+      },
+      addTrack() {},
+      async setRemoteDescription(d: RTCSessionDescriptionInit) {
+        remote.push(d);
+      },
+      async createAnswer() {
+        return {
+          type: "answer" as const,
+          sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+        };
+      },
+      async setLocalDescription(d: RTCSessionDescriptionInit) {
+        localDescription = d;
+      },
+      close() {
+        closes++;
+      },
+    } as unknown as RTCPeerConnection;
+    const f = makeController({
+      getUserMedia: async () => stream,
+      createPeerConnection: () => pc,
+    });
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(offerFrame("0123456789abcdef0123456789abcdef"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState().phase).toBe("incoming");
+    expect(await f.controller.callMedia.acceptCall()).toEqual({ ok: true });
+    expect(remote[0]).toEqual({
+      type: "offer",
+      sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+    });
+    f.controller.stop();
+    expect(closes).toBe(1);
+    expect(track.stops).toBe(1);
+  });
+  it("aborts a pending microphone request when the controller stops", async () => {
+    let resolve!: (stream: MediaStream) => void;
+    let stops = 0;
+    const stream = {
+      getTracks: () => [
+        {
+          stop() {
+            stops++;
+          },
+        },
+      ],
+    } as unknown as MediaStream;
+    const f = makeController({
+      getUserMedia: () =>
+        new Promise((r) => {
+          resolve = r;
+        }),
+    });
+    const pending = f.controller.callMedia.startCall(bobId);
+    f.controller.stop();
+    resolve(stream);
+    expect(await pending).toEqual({ ok: false, error: "aborted" });
+    expect(stops).toBe(1);
+    expect(f.controller.calls.getState().phase).toBe("idle");
   });
   it("routes call_failed, call_taken and call_ended frames to the call machine", async () => {
     const f = makeController();
