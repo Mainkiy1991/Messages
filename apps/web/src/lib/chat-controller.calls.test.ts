@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bytesToHex,
   decryptCallSignal,
@@ -136,6 +136,55 @@ const offerFrame = (callId: string) => {
 };
 describe("ChatController calls", () => {
   afterEach(() => {});
+  it("notifies subscribed call listeners when an invite arrives", async () => {
+    const f = makeController();
+    const states: string[] = [];
+    f.controller.subscribeCalls((state) => states.push(state.phase));
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(incoming());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(states).toContain("incoming");
+    f.controller.stop();
+  });
+  it("stops notifying a listener after unsubscribe", async () => {
+    const f = makeController();
+    const listener = vi.fn();
+    const unsubscribe = f.controller.subscribeCalls(listener);
+    unsubscribe();
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(incoming());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(listener).not.toHaveBeenCalled();
+    f.controller.stop();
+  });
+  it("isolates listener errors and clears listeners on stop", async () => {
+    const f = makeController();
+    const survivor = vi.fn();
+    f.controller.subscribeCalls(() => {
+      throw new Error("listener failure");
+    });
+    f.controller.subscribeCalls(survivor);
+    f.controller.start();
+    await authenticate(f.socket);
+    expect(() => f.socket.frame(incoming())).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.controller.calls.getState().phase).toBe("incoming");
+    expect(survivor).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: "incoming" }),
+    );
+    f.controller.stop();
+    survivor.mockClear();
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(incoming("1123456789abcdef0123456789abcdef"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(survivor).not.toHaveBeenCalledWith(
+      expect.objectContaining({ phase: "incoming" }),
+    );
+    f.controller.stop();
+  });
   it("exposes a call machine that sends an encrypted invite through the WebSocket", async () => {
     const f = makeController();
     f.controller.start();

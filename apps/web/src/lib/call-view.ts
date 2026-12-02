@@ -1,0 +1,107 @@
+import type { CallEndReason, CallState } from "./call-machine.js";
+
+export const CALL_END_REASONS = [
+  "completed",
+  "cancelled",
+  "rejected",
+  "rejected_elsewhere",
+  "taken_elsewhere",
+  "missed",
+  "no_answer",
+  "connect_timeout",
+  "peer_offline",
+  "connection_lost",
+  "offline",
+  "busy",
+  "not_allowed",
+  "rate_limited",
+  "clock",
+  "gone",
+  "failed",
+] as const satisfies readonly CallEndReason[];
+
+const COMPLETE_END_REASONS: Record<CallEndReason, true> = {
+  completed: true,
+  cancelled: true,
+  rejected: true,
+  rejected_elsewhere: true,
+  taken_elsewhere: true,
+  missed: true,
+  no_answer: true,
+  connect_timeout: true,
+  peer_offline: true,
+  connection_lost: true,
+  offline: true,
+  busy: true,
+  not_allowed: true,
+  rate_limited: true,
+  clock: true,
+  gone: true,
+  failed: true,
+};
+void COMPLETE_END_REASONS;
+
+export function formatCallDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "0:00";
+  const seconds = Math.floor(ms / 1000);
+  const totalMinutes = Math.floor(seconds / 60);
+  const secs = String(seconds % 60).padStart(2, "0");
+  if (totalMinutes >= 60) {
+    return `${Math.floor(totalMinutes / 60)}:${String(totalMinutes % 60).padStart(2, "0")}:${secs}`;
+  }
+  return `${totalMinutes}:${secs}`;
+}
+
+export function endReasonKey(
+  reason: CallEndReason,
+): `callEnd_${CallEndReason}` {
+  return `callEnd_${reason}`;
+}
+
+export function errorKey(error: string): string | null {
+  switch (error) {
+    case "mic_denied":
+      return "callErr_micDenied";
+    case "mic_unavailable":
+      return "callErr_micUnavailable";
+    case "unsupported":
+      return "callErr_unsupported";
+    case "not_connected":
+      return "callEnd_connection_lost";
+    case "bad_peer_key":
+    case "too_large":
+    case "negotiation_failed":
+    case "bad_signal":
+    case "ice_failed":
+      return "callEnd_failed";
+    case "already_in_call":
+    case "wrong_state":
+    case "aborted":
+      return null;
+    default:
+      return "callEnd_failed";
+  }
+}
+
+export function canStartCall(input: {
+  isSavedChat: boolean;
+  connectionState: string;
+  phase: CallState["phase"];
+}): boolean {
+  return (
+    !input.isSavedChat &&
+    input.connectionState === "connected" &&
+    (input.phase === "idle" || input.phase === "ended")
+  );
+}
+
+export function callTabTitle(input: {
+  state: CallState;
+  label: string;
+  baseTitle: string;
+  incomingText: (label: string) => string;
+}): string {
+  return input.state.phase === "incoming"
+    ? `📞 ${input.incomingText(input.label)}`
+    : input.baseTitle;
+}
