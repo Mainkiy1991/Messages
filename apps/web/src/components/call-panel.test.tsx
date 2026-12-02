@@ -1,0 +1,89 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { strings, type Language } from "../i18n.js";
+import { CallPanel, type CallPanelProps } from "./call-panel.js";
+
+function render(overrides: Partial<CallPanelProps> = {}) {
+  const props: CallPanelProps = {
+    view: "incoming",
+    t: strings.ru,
+    label: "Имя",
+    text: "Причина",
+    durationText: "1:05",
+    muted: false,
+    onAccept() {},
+    onDecline() {},
+    onCancel() {},
+    onHangUp() {},
+    onToggleMute() {},
+    onClose() {},
+    ...overrides,
+  };
+  return renderToStaticMarkup(<CallPanel {...props} />);
+}
+
+describe("CallPanel markup", () => {
+  it("renders incoming actions without mute or hangup", () => {
+    const html = render({ view: "incoming" });
+    expect(html).toContain('data-testid="call-incoming"');
+    expect(html).toContain('data-testid="call-accept"');
+    expect(html).toContain('data-testid="call-decline"');
+    expect(html).toContain("Звонит Имя");
+    expect(html).not.toContain('data-testid="call-mute"');
+    expect(html).not.toContain('data-testid="call-hangup"');
+  });
+
+  it("renders outgoing cancel without accept", () => {
+    const html = render({ view: "outgoing" });
+    expect(html).toContain('data-testid="call-outgoing"');
+    expect(html).toContain('data-testid="call-cancel"');
+    expect(html).not.toContain('data-testid="call-accept"');
+  });
+
+  it("renders connecting mute and hangup without a timer", () => {
+    const html = render({ view: "connecting" });
+    expect(html).toContain('data-testid="call-connecting"');
+    expect(html).toContain('data-testid="call-mute"');
+    expect(html).toContain('data-testid="call-hangup"');
+    expect(html).not.toContain('data-testid="call-timer"');
+  });
+
+  it.each([false, true])("renders active with mute state %s", (muted) => {
+    const html = render({ view: "active", durationText: "1:05", muted });
+    expect(html).toContain('data-testid="call-active"');
+    expect(html).toContain('data-testid="call-timer">1:05</div>');
+    expect(html).toContain('data-testid="call-mute"');
+    expect(html).toContain('data-testid="call-hangup"');
+    expect(html).toContain(`aria-pressed="${muted}"`);
+    expect(html).toContain(muted ? strings.ru.callUnmute : strings.ru.callMute);
+  });
+
+  it("renders ended text and close without hangup", () => {
+    const html = render({ view: "ended", text: "Причина звонка" });
+    expect(html).toContain('data-testid="call-ended"');
+    expect(html).toContain("Причина звонка");
+    expect(html).toContain('data-testid="call-close"');
+    expect(html).not.toContain('data-testid="call-hangup"');
+  });
+
+  it("renders a notice and close action", () => {
+    const html = render({ view: "notice", text: "Ошибка звонка" });
+    expect(html).toContain('data-testid="call-notice"');
+    expect(html).toContain("Ошибка звонка");
+    expect(html).toContain('data-testid="call-close"');
+  });
+
+  it("uses incoming text in all three languages", () => {
+    const translated = (language: Language) =>
+      render({ view: "incoming", t: strings[language] });
+    expect(translated("en")).toContain("is calling");
+    expect(translated("uk")).toContain("Дзвонить");
+    expect(translated("ru")).not.toContain("is calling");
+  });
+
+  it("does not autofocus any button", () => {
+    expect(render({ view: "active", muted: true })).not.toMatch(
+      /\sautofocus(?:\s|=|>)/iu,
+    );
+  });
+});

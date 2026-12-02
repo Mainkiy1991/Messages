@@ -67,7 +67,7 @@ import {
   type OutgoingFrame,
   type SocketState,
 } from "./websocket.js";
-import { CallMachine } from "./call-machine.js";
+import { CallMachine, type CallState } from "./call-machine.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 
 export type SendStatus = "sending" | "sent" | "delivered" | "read" | "error";
@@ -287,6 +287,7 @@ export class ChatController {
   private readonly connection: ChatConnection;
   readonly calls: CallMachine;
   readonly callMedia: CallMedia;
+  private readonly callListeners = new Set<(state: CallState) => void>();
   private readonly peerKeys = new Map<string, Uint8Array>();
   private readonly peerKeyRequests = new Map<string, Promise<Uint8Array>>();
   private arrivalOrder = 0;
@@ -446,7 +447,16 @@ export class ChatController {
       onSignal: (signal) => {
         void this.callMedia.handleSignal(signal);
       },
-      onChange: (state) => this.callMedia.handleStateChange(state),
+      onChange: (state) => {
+        this.callMedia.handleStateChange(state);
+        for (const listener of this.callListeners) {
+          try {
+            listener(state);
+          } catch {
+            // A UI listener must not interrupt call state processing.
+          }
+        }
+      },
     });
     this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
     this.connection.setSendingPaused(this.deferOutgoingUntilConversations);
@@ -454,6 +464,10 @@ export class ChatController {
 
   getSnapshot(): ChatControllerState {
     return this.state;
+  }
+  subscribeCalls(listener: (state: CallState) => void): () => void {
+    this.callListeners.add(listener);
+    return () => this.callListeners.delete(listener);
   }
   currentToken(): string | null {
     return this.connection.currentToken();
@@ -1929,6 +1943,7 @@ export class ChatController {
     this.stopped = true;
     this.calls.dispose();
     this.callMedia.dispose();
+    this.callListeners.clear();
     if (this.wakingTimer)
       (this.deps.clearTimer ?? globalThis.clearTimeout)(this.wakingTimer);
     this.wakingTimer = null;

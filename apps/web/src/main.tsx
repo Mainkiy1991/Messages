@@ -41,6 +41,9 @@ import {
   type ChatControllerState,
 } from "./lib/chat-controller.js";
 import { peerDisplay } from "./lib/peer-name.js";
+import { canStartCall, errorKey } from "./lib/call-view.js";
+import { CallLayer } from "./components/call-layer.js";
+import type { CallState } from "./lib/call-machine.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
   PresenceDot,
@@ -110,6 +113,11 @@ function App() {
   }, [language]);
   const [screen, setScreen] = useState<Screen>("loading");
   const [keys, setKeys] = useState<AccountKeys | null>(null);
+  const [callController, setCallController] = useState<ChatController | null>(
+    null,
+  );
+  const [callPhase, setCallPhase] = useState<CallState["phase"]>("idle");
+  const [callStartError, setCallStartError] = useState<string | null>(null);
   const [count, setCount] = useState<12 | 24>(12);
   const [phrase, setPhrase] = useState("");
   const [pin, setPin] = useState("");
@@ -1105,6 +1113,8 @@ function App() {
         onDeviceRevoked: async () => {
           controllerRef.current?.stop();
           controllerRef.current = null;
+          setCallController(null);
+          setCallPhase("idle");
           try {
             await clearSession();
           } finally {
@@ -1141,6 +1151,7 @@ function App() {
         },
       });
       controllerRef.current = controller;
+      setCallController(controller);
       controller.start();
       const historyPeer = (window.history.state as { chat?: unknown } | null)
         ?.chat;
@@ -1156,8 +1167,23 @@ function App() {
       cancelled = true;
       controllerRef.current?.stop();
       controllerRef.current = null;
+      setCallController(null);
+      setCallPhase("idle");
     };
   }, [keys, screen, userId]);
+
+  useEffect(() => {
+    setCallStartError(null);
+  }, [keys]);
+
+  useEffect(() => {
+    if (!callController) {
+      setCallPhase("idle");
+      return;
+    }
+    setCallPhase(callController.calls.getState().phase);
+    return callController.subscribeCalls((state) => setCallPhase(state.phase));
+  }, [callController]);
 
   async function sendMessage(event?: React.FormEvent) {
     event?.preventDefault();
@@ -2281,6 +2307,58 @@ function App() {
                         </button>
                       )}
                       <div className="conversation-menu">
+                        {!isSavedChat && (
+                          <button
+                            type="button"
+                            className="secondary conversation-menu-toggle call-button"
+                            data-testid="call-button"
+                            aria-label={
+                              socketState === "connected"
+                                ? t.callButton
+                                : t.callButtonOffline
+                            }
+                            title={
+                              socketState === "connected"
+                                ? t.callButton
+                                : t.callButtonOffline
+                            }
+                            disabled={
+                              !canStartCall({
+                                isSavedChat,
+                                connectionState: socketState,
+                                phase: callPhase,
+                              })
+                            }
+                            onClick={async () => {
+                              const controller = controllerRef.current;
+                              if (!controller) return;
+                              const result =
+                                await controller.callMedia.startCall(
+                                  activePeer,
+                                );
+                              if (controllerRef.current !== controller) return;
+                              if (!result.ok) {
+                                const key = errorKey(result.error);
+                                if (key) setCallStartError(key);
+                              }
+                            }}
+                          >
+                            <svg
+                              aria-hidden="true"
+                              focusable="false"
+                              viewBox="0 0 24 24"
+                              width="20"
+                              height="20"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.35 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.35 1.84.58 2.8.7A2 2 0 0 1 22 16.92z" />
+                            </svg>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="secondary conversation-menu-toggle"
@@ -2723,6 +2801,16 @@ function App() {
                 </button>
               </div>
             )}
+            <CallLayer
+              controller={callController}
+              t={t}
+              label={(peerId) =>
+                peerDisplay(peerId, chatState.contacts, chatState.peerProfiles)
+                  .label
+              }
+              startError={callStartError}
+              onClearStartError={() => setCallStartError(null)}
+            />
           </>
         )}
         {(screen === "login" || screen === "create" || screen === "verify") && (

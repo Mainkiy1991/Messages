@@ -1001,6 +1001,9 @@ select {
 .conversation-menu {
   position: relative;
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .conversation-menu-toggle {
   width: 38px;
@@ -1008,6 +1011,52 @@ select {
   padding: 0;
   font-size: 1.4rem;
   line-height: 1;
+}
+.call-button {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.call-panel {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - 16px));
+  z-index: 60;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
+  border-radius: 12px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 8px 28px color-mix(in srgb, CanvasText 18%, transparent);
+}
+.call-panel-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+.call-panel-timer {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.call-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.call-panel-actions button {
+  min-height: 40px;
+  min-width: 40px;
+}
+.call-audio {
+  display: none;
 }
 .conversation-menu-panel {
   position: absolute;
