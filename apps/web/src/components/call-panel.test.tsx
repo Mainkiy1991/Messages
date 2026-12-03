@@ -23,6 +23,28 @@ function render(overrides: Partial<CallPanelProps> = {}) {
 }
 
 describe("CallPanel markup", () => {
+  it("exposes an alertdialog only for the incoming call", () => {
+    const incoming = render({ view: "incoming" });
+    expect(incoming).toContain('role="alertdialog"');
+    expect(incoming).toContain(
+      `aria-label="${strings.ru.callIncoming("Имя")}"`,
+    );
+    expect(incoming).not.toContain('role="status"');
+
+    for (const view of [
+      "outgoing",
+      "connecting",
+      "active",
+      "ended",
+      "notice",
+    ] as const) {
+      const html = render({ view });
+      expect(html).toContain('role="status"');
+      expect(html).toContain('aria-live="polite"');
+      expect(html).not.toContain('role="alertdialog"');
+    }
+  });
+
   it("renders incoming actions without mute or hangup", () => {
     const html = render({ view: "incoming" });
     expect(html).toContain('data-testid="call-incoming"');

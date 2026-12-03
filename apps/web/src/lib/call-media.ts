@@ -92,7 +92,10 @@ export class CallMedia {
     return navigator.mediaDevices.getUserMedia(CALL_MIC_CONSTRAINTS);
   }
   private newSession(role: Session["role"], callId: string | null): Session {
-    this.muted = false;
+    if (this.muted) {
+      this.muted = false;
+      this.emit({ type: "muted", muted: false });
+    }
     const session: Session = {
       pc: null,
       stream: null,

@@ -493,6 +493,44 @@ describe("CallMedia", () => {
     expect(f.media.isMuted()).toBe(false);
     expect(f.stream.track.enabled).toBe(true);
   });
+  it("emits muted false when a new call clears a muted state", async () => {
+    const f = setup();
+    await f.media.startCall("bob");
+    const events: unknown[] = [];
+    f.media.subscribe((event) => events.push(event));
+    f.media.setMuted(true);
+    f.setState({
+      phase: "ended",
+      callId: "c1",
+      peerId: "bob",
+      reason: "completed",
+    });
+    f.setState({ phase: "idle" });
+    const beforeNewCall = events.length;
+    await f.media.startCall("bob");
+    expect(events.slice(beforeNewCall)).toEqual([
+      { type: "muted", muted: false },
+    ]);
+    expect(f.media.isMuted()).toBe(false);
+    expect(f.stream.track.enabled).toBe(true);
+  });
+  it("does not emit a muted event when a new call starts unmuted", async () => {
+    const f = setup();
+    await f.media.startCall("bob");
+    const events: unknown[] = [];
+    f.media.subscribe((event) => events.push(event));
+    f.setState({
+      phase: "ended",
+      callId: "c1",
+      peerId: "bob",
+      reason: "completed",
+    });
+    f.setState({ phase: "idle" });
+    await f.media.startCall("bob");
+    expect(
+      events.filter((event) => (event as { type?: string }).type === "muted"),
+    ).toEqual([]);
+  });
   it("clears ended sessions and permits another outgoing call", async () => {
     const f = setup();
     await f.media.startCall("bob");
