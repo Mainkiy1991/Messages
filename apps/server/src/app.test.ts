@@ -6331,10 +6331,10 @@ suite("server authentication (PostgreSQL)", () => {
     sendFrame(s, callFrame("invite", id, a.userId, 0));
     expect(await r).toMatchObject({ code: "self_call" });
   });
-  it("allows five invites per minute and answers rate_limited to the sixth", async () => {
+  it("allows thirty invites per minute and answers rate_limited to the thirty-first", async () => {
     const p = await callPair(),
       s = await sockets(p);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 31; i++) {
       const id = randomId();
       const r = nextFrame(i === 0 ? s.b : s.a, (f) =>
         i === 0 ? f.type === "call_signal" : f.type === "call_failed",
@@ -6342,7 +6342,7 @@ suite("server authentication (PostgreSQL)", () => {
       sendFrame(s.a, callFrame("invite", id, p.b.userId, i));
       const f = await r;
       if (i === 0) expect(f.type).toBe("call_signal");
-      else expect(f.code).toBe(i < 5 ? "already_in_call" : "rate_limited");
+      else expect(f.code).toBe(i < 30 ? "already_in_call" : "rate_limited");
     }
   });
   it("answers busy to a second caller while the callee is in a call", async () => {

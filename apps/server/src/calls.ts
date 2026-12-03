@@ -35,6 +35,8 @@ export type CallRegistryOptions = {
   timeWindowMs?: number;
 };
 
+export const CALL_MAX_INVITES_PER_MINUTE = 30;
+
 type Call = {
   callId: string;
   caller: string;
@@ -52,7 +54,8 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
   const now = options.now ?? Date.now;
   const ringingTimeoutMs = options.ringingTimeoutMs ?? 60_000;
   const maxActiveMs = options.maxActiveMs ?? 3 * 60 * 60 * 1000;
-  const maxInvitesPerMinute = options.maxInvitesPerMinute ?? 5;
+  const maxInvitesPerMinute =
+    options.maxInvitesPerMinute ?? CALL_MAX_INVITES_PER_MINUTE;
   const timeWindowMs = options.timeWindowMs ?? 60_000;
   const calls = new Map<string, Call>();
   const userCalls = new Map<string, string>();

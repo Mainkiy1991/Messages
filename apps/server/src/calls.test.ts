@@ -88,6 +88,14 @@ describe("call registry", () => {
     expect(invite(r, "call-2")).toEqual(ok([forward("bob")]));
   });
 
+  it("uses thirty invites per minute by default", () => {
+    const r = registry({ now: () => time });
+    expect(invite(r)).toEqual(ok([forward("bob")]));
+    for (let i = 0; i < 29; i++)
+      expect(invite(r)).toEqual(fail("invalid_state"));
+    expect(invite(r)).toEqual(fail("rate_limited"));
+  });
+
   it("lets only the callee accept or reject and only the caller cancel", () => {
     const r = registry();
     expect(signal(r, "accept", "outsider", "x", 1)).toEqual(
