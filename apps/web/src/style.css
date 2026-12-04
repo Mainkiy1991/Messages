@@ -1041,6 +1041,13 @@ select {
   white-space: nowrap;
   font-weight: 650;
 }
+
+.call-panel-text {
+  font-size: 14px;
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .call-panel-timer {
   margin-top: 4px;
   font-variant-numeric: tabular-nums;

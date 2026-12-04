@@ -17,6 +17,8 @@ function render(overrides: Partial<CallPanelProps> = {}) {
     onHangUp() {},
     onToggleMute() {},
     onClose() {},
+    onIpContinue() {},
+    onIpCancel() {},
     ...overrides,
   };
   return renderToStaticMarkup(<CallPanel {...props} />);
@@ -107,5 +109,53 @@ describe("CallPanel markup", () => {
     expect(render({ view: "active", muted: true })).not.toMatch(
       /\sautofocus(?:\s|=|>)/iu,
     );
+  });
+
+  it("renders the IP notice with its alert dialog and both actions", () => {
+    const html = render({ view: "ipNotice" });
+    expect(html).toContain('role="alertdialog"');
+    expect(html).toContain(`aria-label="${strings.ru.callIpTitle}"`);
+    expect(html).toContain('data-testid="call-ip-notice"');
+    expect(html).toContain(strings.ru.callIpTitle);
+    expect(html).toContain(strings.ru.callIpBody);
+    expect(html).toContain('data-testid="call-ip-continue"');
+    expect(html).toContain(strings.ru.callIpContinue);
+    expect(html).toContain('data-testid="call-ip-cancel"');
+    expect(html).toContain(strings.ru.cancel);
+    expect(html).not.toMatch(/data-testid="call-(?:hangup|accept|mute)"/u);
+    expect(html).not.toMatch(/\sautofocus(?:\s|=|>)/iu);
+  });
+
+  it("shows the incoming IP hint and preserves the call actions", () => {
+    const hinted = render({ view: "incoming", ipHint: true });
+    expect(hinted).toContain('data-testid="call-ip-hint"');
+    expect(hinted).toContain(strings.ru.callIpHintIncoming);
+    expect(hinted).toContain('data-testid="call-accept"');
+    expect(hinted).toContain('data-testid="call-decline"');
+  });
+
+  it("omits the incoming IP hint unless explicitly enabled", () => {
+    for (const ipHint of [undefined, false]) {
+      expect(render({ view: "incoming", ipHint })).not.toContain(
+        'data-testid="call-ip-hint"',
+      );
+    }
+  });
+
+  it("has translated IP notice keys in every supported language", () => {
+    for (const language of ["ru", "en", "uk"] as const) {
+      const t = strings[language];
+      expect(t.callIpTitle).toBeTruthy();
+      expect(t.callIpBody).toBeTruthy();
+      expect(t.callIpContinue).toBeTruthy();
+      expect(t.callIpHintIncoming).toBeTruthy();
+      expect(t.callIpBody).toContain(
+        language === "en" ? "IP address" : "IP-адрес",
+      );
+    }
+  });
+
+  it("does not autofocus controls in the IP notice", () => {
+    expect(render({ view: "ipNotice" })).not.toMatch(/\sautofocus(?:\s|=|>)/iu);
   });
 });

@@ -42,6 +42,10 @@ import {
 } from "./lib/chat-controller.js";
 import { peerDisplay } from "./lib/peer-name.js";
 import { canStartCall, errorKey } from "./lib/call-view.js";
+import {
+  hasSeenCallIpNotice,
+  markCallIpNoticeSeen,
+} from "./lib/call-ip-notice.js";
 import { CallLayer } from "./components/call-layer.js";
 import type { CallState } from "./lib/call-machine.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
@@ -118,6 +122,7 @@ function App() {
   );
   const [callPhase, setCallPhase] = useState<CallState["phase"]>("idle");
   const [callStartError, setCallStartError] = useState<string | null>(null);
+  const [callIpNoticePeer, setCallIpNoticePeer] = useState<string | null>(null);
   const [count, setCount] = useState<12 | 24>(12);
   const [phrase, setPhrase] = useState("");
   const [pin, setPin] = useState("");
@@ -1174,7 +1179,14 @@ function App() {
 
   useEffect(() => {
     setCallStartError(null);
+    setCallIpNoticePeer(null);
   }, [keys]);
+
+  useEffect(() => {
+    if (callIpNoticePeer !== null && callIpNoticePeer !== activePeer) {
+      setCallIpNoticePeer(null);
+    }
+  }, [activePeer, callIpNoticePeer]);
 
   useEffect(() => {
     if (!callController) {
@@ -1184,6 +1196,17 @@ function App() {
     setCallPhase(callController.calls.getState().phase);
     return callController.subscribeCalls((state) => setCallPhase(state.phase));
   }, [callController]);
+
+  async function startCallTo(peerId: string) {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = await controller.callMedia.startCall(peerId);
+    if (controllerRef.current !== controller) return;
+    if (!result.ok) {
+      const key = errorKey(result.error);
+      if (key) setCallStartError(key);
+    }
+  }
 
   async function sendMessage(event?: React.FormEvent) {
     event?.preventDefault();
@@ -2329,18 +2352,12 @@ function App() {
                                 phase: callPhase,
                               })
                             }
-                            onClick={async () => {
-                              const controller = controllerRef.current;
-                              if (!controller) return;
-                              const result =
-                                await controller.callMedia.startCall(
-                                  activePeer,
-                                );
-                              if (controllerRef.current !== controller) return;
-                              if (!result.ok) {
-                                const key = errorKey(result.error);
-                                if (key) setCallStartError(key);
+                            onClick={() => {
+                              if (!hasSeenCallIpNotice()) {
+                                setCallIpNoticePeer(activePeer);
+                                return;
                               }
+                              void startCallTo(activePeer);
                             }}
                           >
                             <svg
@@ -2810,6 +2827,14 @@ function App() {
               }
               startError={callStartError}
               onClearStartError={() => setCallStartError(null)}
+              ipNoticeOpen={callIpNoticePeer !== null}
+              onIpNoticeContinue={() => {
+                const peer = callIpNoticePeer;
+                setCallIpNoticePeer(null);
+                markCallIpNoticeSeen();
+                if (peer !== null) void startCallTo(peer);
+              }}
+              onIpNoticeCancel={() => setCallIpNoticePeer(null)}
             />
           </>
         )}

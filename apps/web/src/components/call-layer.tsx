@@ -9,6 +9,10 @@ import {
   formatCallDuration,
 } from "../lib/call-view.js";
 import { CallPanel, type CallPanelView } from "./call-panel.js";
+import {
+  hasSeenCallIpNotice,
+  markCallIpNoticeSeen,
+} from "../lib/call-ip-notice.js";
 
 export type CallLayerProps = {
   controller: ChatController | null;
@@ -16,6 +20,9 @@ export type CallLayerProps = {
   label(peerId: string): string;
   startError: string | null;
   onClearStartError(): void;
+  ipNoticeOpen: boolean;
+  onIpNoticeContinue(): void;
+  onIpNoticeCancel(): void;
 };
 
 const idle: CallState = { phase: "idle" };
@@ -26,15 +33,20 @@ export function CallLayer({
   label,
   startError,
   onClearStartError,
+  ipNoticeOpen,
+  onIpNoticeContinue,
+  onIpNoticeCancel,
 }: CallLayerProps) {
   const [callState, setCallState] = useState<CallState>(idle);
   const [muted, setMuted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [durationText, setDurationText] = useState("0:00");
+  const [ipHint, setIpHint] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const controllerRef = useRef(controller);
   const activeStartedRef = useRef<number | null>(null);
   const previousPhaseRef = useRef<CallState["phase"]>("idle");
+  const lastIncomingRef = useRef(false);
 
   useEffect(() => {
     controllerRef.current = controller;
@@ -82,6 +94,25 @@ export function CallLayer({
   }, [callState, onClearStartError]);
 
   useEffect(() => {
+    if (callState.phase === "incoming" && !lastIncomingRef.current) {
+      setIpHint(!hasSeenCallIpNotice());
+    } else if (callState.phase === "idle") {
+      setIpHint(false);
+    }
+    lastIncomingRef.current = callState.phase === "incoming";
+    if (callState.phase !== "idle" && ipNoticeOpen) onIpNoticeCancel();
+  }, [callState.phase, ipNoticeOpen, onIpNoticeCancel]);
+
+  useEffect(() => {
+    if (!ipNoticeOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onIpNoticeCancel();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [ipNoticeOpen, onIpNoticeCancel]);
+
+  useEffect(() => {
     if (callState.phase !== "active") {
       activeStartedRef.current = null;
       setDurationText("0:00");
@@ -121,7 +152,13 @@ export function CallLayer({
   const statePeer = callState.phase === "idle" ? "" : callState.peerId;
   const visiblePhase = callState.phase !== "idle";
   const view = (
-    visiblePhase ? callState.phase : notice || startError ? "notice" : null
+    callState.phase === "idle" && ipNoticeOpen
+      ? "ipNotice"
+      : visiblePhase
+        ? callState.phase
+        : notice || startError
+          ? "notice"
+          : null
   ) as CallPanelView | null;
   const text =
     callState.phase === "ended"
@@ -138,8 +175,12 @@ export function CallLayer({
           text={text}
           durationText={durationText}
           muted={muted}
+          ipHint={ipHint}
+          onIpContinue={onIpNoticeContinue}
+          onIpCancel={onIpNoticeCancel}
           onAccept={() => {
             if (!controller) return;
+            markCallIpNoticeSeen();
             void controller.callMedia.acceptCall().then((result) => {
               if (controllerRef.current !== controller) return;
               if (!result.ok) {

@@ -1,7 +1,13 @@
 import type { Strings } from "../i18n.js";
 
 export type CallPanelView =
-  "incoming" | "outgoing" | "connecting" | "active" | "ended" | "notice";
+  | "incoming"
+  | "outgoing"
+  | "connecting"
+  | "active"
+  | "ended"
+  | "notice"
+  | "ipNotice";
 
 export type CallPanelProps = {
   view: CallPanelView;
@@ -16,6 +22,9 @@ export type CallPanelProps = {
   onHangUp(): void;
   onToggleMute(): void;
   onClose(): void;
+  onIpContinue(): void;
+  onIpCancel(): void;
+  ipHint?: boolean;
 };
 
 export function CallPanel(props: CallPanelProps) {
@@ -42,15 +51,33 @@ export function CallPanel(props: CallPanelProps) {
     <section
       className="call-panel"
       data-testid="call-panel"
-      role={view === "incoming" ? "alertdialog" : "status"}
-      aria-live={view === "incoming" ? undefined : "polite"}
-      aria-label={view === "incoming" ? t.callIncoming(label) : undefined}
+      role={
+        view === "incoming" || view === "ipNotice" ? "alertdialog" : "status"
+      }
+      aria-live={
+        view === "incoming" || view === "ipNotice" ? undefined : "polite"
+      }
+      aria-label={
+        view === "incoming"
+          ? t.callIncoming(label)
+          : view === "ipNotice"
+            ? t.callIpTitle
+            : undefined
+      }
     >
       {view === "incoming" && (
         <>
           <div className="call-panel-title" data-testid="call-incoming">
             {t.callIncoming(label)}
           </div>
+          {props.ipHint === true && (
+            <p
+              className="call-panel-text call-ip-hint"
+              data-testid="call-ip-hint"
+            >
+              {t.callIpHintIncoming}
+            </p>
+          )}
           <div className="call-panel-actions">
             {button("call-accept", t.callAccept, props.onAccept, "primary")}
             {button("call-decline", t.callDecline, props.onDecline)}
@@ -123,6 +150,21 @@ export function CallPanel(props: CallPanelProps) {
             {button("call-close", t.callClose, props.onClose)}
           </div>
         </>
+      )}
+      {view === "ipNotice" && (
+        <div data-testid="call-ip-notice">
+          <div className="call-panel-title">{t.callIpTitle}</div>
+          <p className="call-panel-text">{t.callIpBody}</p>
+          <div className="call-panel-actions">
+            {button(
+              "call-ip-continue",
+              t.callIpContinue,
+              props.onIpContinue,
+              "primary",
+            )}
+            {button("call-ip-cancel", t.cancel, props.onIpCancel)}
+          </div>
+        </div>
       )}
     </section>
   );
