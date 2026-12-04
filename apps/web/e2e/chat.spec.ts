@@ -4886,7 +4886,10 @@ test.describe("real browser chat", () => {
       await openChat(a.page, alice.id);
       await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
       await expect(a.page.getByTestId("call-button")).toHaveCount(0);
-      await openChat(a.page, bob.id);
+      await chatWith(a.page, bob.id).click();
+      await expect(a.page.locator(".conversation-head")).toContainText(
+        bob.id.slice(-10),
+      );
       await expect(a.page.getByTestId("call-button")).toBeEnabled();
 
       await a.page.getByTestId("call-button").click();
