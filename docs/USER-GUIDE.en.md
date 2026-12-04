@@ -105,7 +105,8 @@ Nothing is guaranteed when deleting a chat.
 - You can call someone only after you have exchanged messages (at least one in each direction).
 - Your browser will ask for microphone access. If you denied it, allow access in the browser’s site settings.
 - Calls connect directly between devices. Call audio and setup data are encrypted; the server cannot hear them and does not store call history.
-- With a direct connection, the other person can see your IP address (and you can see theirs); it roughly reveals the network and city. The app warns you once on each device.
+- With a direct connection, the other person can see your IP address (and you can see theirs); it roughly reveals the network and city. The app reminds you on the call screen every time you call.
+- A call opens full-screen. The **Minimize** button (the arrow at the top left) turns it into a strip at the top; select the strip to expand the call again.
 - Calls work while the tab is open: there are no call notifications when the site is closed, and missed calls are visible only while the tab remains open.
 - Some networks (including some mobile carriers and corporate networks) may fail to connect; a message appears after about 30 seconds.
 - On phones, browser audio usually plays through the speakerphone. Use headphones for a private conversation.

@@ -3,18 +3,13 @@ import type { Strings } from "../i18n.js";
 import type { ChatController } from "../lib/chat-controller.js";
 import type { CallState } from "../lib/call-machine.js";
 import {
+  callPanelMode,
   callTabTitle,
   endReasonKey,
   errorKey,
   formatCallDuration,
-  ipNoticeShouldCancel,
-  ipNoticeVisible,
 } from "../lib/call-view.js";
 import { CallPanel, type CallPanelView } from "./call-panel.js";
-import {
-  hasSeenCallIpNotice,
-  markCallIpNoticeSeen,
-} from "../lib/call-ip-notice.js";
 
 export type CallLayerProps = {
   controller: ChatController | null;
@@ -22,9 +17,6 @@ export type CallLayerProps = {
   label(peerId: string): string;
   startError: string | null;
   onClearStartError(): void;
-  ipNoticeOpen: boolean;
-  onIpNoticeContinue(): void;
-  onIpNoticeCancel(): void;
 };
 
 const idle: CallState = { phase: "idle" };
@@ -35,20 +27,16 @@ export function CallLayer({
   label,
   startError,
   onClearStartError,
-  ipNoticeOpen,
-  onIpNoticeContinue,
-  onIpNoticeCancel,
 }: CallLayerProps) {
   const [callState, setCallState] = useState<CallState>(idle);
   const [muted, setMuted] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [durationText, setDurationText] = useState("0:00");
-  const [ipHint, setIpHint] = useState(false);
+  const [minimized, setMinimized] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const controllerRef = useRef(controller);
   const activeStartedRef = useRef<number | null>(null);
   const previousPhaseRef = useRef<CallState["phase"]>("idle");
-  const lastIncomingRef = useRef(false);
 
   useEffect(() => {
     controllerRef.current = controller;
@@ -57,6 +45,7 @@ export function CallLayer({
       setMuted(false);
       setNotice(null);
       previousPhaseRef.current = "idle";
+      setMinimized(false);
       return;
     }
 
@@ -93,26 +82,9 @@ export function CallLayer({
       onClearStartError();
     }
     previousPhaseRef.current = callState.phase;
+    if (["outgoing", "incoming", "idle", "ended"].includes(callState.phase))
+      setMinimized(false);
   }, [callState, onClearStartError]);
-
-  useEffect(() => {
-    if (callState.phase === "incoming" && !lastIncomingRef.current) {
-      setIpHint(!hasSeenCallIpNotice());
-    } else if (callState.phase === "idle") {
-      setIpHint(false);
-    }
-    lastIncomingRef.current = callState.phase === "incoming";
-    if (ipNoticeShouldCancel(callState.phase, ipNoticeOpen)) onIpNoticeCancel();
-  }, [callState.phase, ipNoticeOpen, onIpNoticeCancel]);
-
-  useEffect(() => {
-    if (!ipNoticeOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onIpNoticeCancel();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [ipNoticeOpen, onIpNoticeCancel]);
 
   useEffect(() => {
     if (callState.phase !== "active") {
@@ -154,13 +126,7 @@ export function CallLayer({
   const statePeer = callState.phase === "idle" ? "" : callState.peerId;
   const visiblePhase = callState.phase !== "idle";
   const view = (
-    ipNoticeVisible(callState.phase, ipNoticeOpen)
-      ? "ipNotice"
-      : visiblePhase
-        ? callState.phase
-        : notice || startError
-          ? "notice"
-          : null
+    visiblePhase ? callState.phase : notice || startError ? "notice" : null
   ) as CallPanelView | null;
   const text =
     callState.phase === "ended"
@@ -172,17 +138,16 @@ export function CallLayer({
       {view && (
         <CallPanel
           view={view}
+          mode={callPanelMode(callState.phase, minimized)}
           t={t}
           label={statePeer ? label(statePeer) : ""}
           text={text}
           durationText={durationText}
           muted={muted}
-          ipHint={ipHint}
-          onIpContinue={onIpNoticeContinue}
-          onIpCancel={onIpNoticeCancel}
+          onMinimize={() => setMinimized(true)}
+          onExpand={() => setMinimized(false)}
           onAccept={() => {
             if (!controller) return;
-            markCallIpNoticeSeen();
             void controller.callMedia.acceptCall().then((result) => {
               if (controllerRef.current !== controller) return;
               if (!result.ok) {
