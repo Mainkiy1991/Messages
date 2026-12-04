@@ -7,6 +7,8 @@ import {
   endReasonKey,
   errorKey,
   formatCallDuration,
+  ipNoticeShouldCancel,
+  ipNoticeVisible,
 } from "../lib/call-view.js";
 import { CallPanel, type CallPanelView } from "./call-panel.js";
 import {
@@ -100,7 +102,7 @@ export function CallLayer({
       setIpHint(false);
     }
     lastIncomingRef.current = callState.phase === "incoming";
-    if (callState.phase !== "idle" && ipNoticeOpen) onIpNoticeCancel();
+    if (ipNoticeShouldCancel(callState.phase, ipNoticeOpen)) onIpNoticeCancel();
   }, [callState.phase, ipNoticeOpen, onIpNoticeCancel]);
 
   useEffect(() => {
@@ -152,7 +154,7 @@ export function CallLayer({
   const statePeer = callState.phase === "idle" ? "" : callState.peerId;
   const visiblePhase = callState.phase !== "idle";
   const view = (
-    callState.phase === "idle" && ipNoticeOpen
+    ipNoticeVisible(callState.phase, ipNoticeOpen)
       ? "ipNotice"
       : visiblePhase
         ? callState.phase
