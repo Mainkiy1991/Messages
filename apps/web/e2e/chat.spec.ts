@@ -4483,11 +4483,30 @@ test.describe("real browser chat", () => {
     await alice.page.setViewportSize({ width: 360, height: 640 });
     await startNewChatById(alice.page);
     const idField = alice.page.getByTestId("peer-id-input");
+    await alice.page.evaluate(() => {
+      const w = window as unknown as { __enterDefaultPrevented?: boolean };
+      w.__enterDefaultPrevented = undefined;
+      document.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key === "Enter")
+            w.__enterDefaultPrevented = event.defaultPrevented;
+        },
+        { once: true },
+      );
+    });
     await idField.fill(bobAccount.id);
     await idField.press("Enter");
-    expect(await idField.inputValue()).not.toMatch(/[\r\n]/u);
     await expect(alice.page.getByTestId("new-chat-screen")).toHaveCount(0);
     await expect(alice.page.locator(".conversation-head")).toBeVisible();
+    // Enter was canceled, so the input could not receive a line break.
+    expect(
+      await alice.page.evaluate(
+        () =>
+          (window as unknown as { __enterDefaultPrevented?: boolean })
+            .__enterDefaultPrevented,
+      ),
+    ).toBe(true);
   });
 
   test("phone keyboard line break submits the new chat ID", async ({
