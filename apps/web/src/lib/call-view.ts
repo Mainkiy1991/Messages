@@ -95,6 +95,20 @@ export function canStartCall(input: {
   );
 }
 
+export function ipNoticeVisible(
+  phase: CallState["phase"],
+  open: boolean,
+): boolean {
+  return open && (phase === "idle" || phase === "ended");
+}
+
+export function ipNoticeShouldCancel(
+  phase: CallState["phase"],
+  open: boolean,
+): boolean {
+  return open && phase !== "idle" && phase !== "ended";
+}
+
 export function callTabTitle(input: {
   state: CallState;
   label: string;

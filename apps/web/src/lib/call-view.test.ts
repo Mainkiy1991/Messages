@@ -8,6 +8,8 @@ import {
   endReasonKey,
   errorKey,
   formatCallDuration,
+  ipNoticeShouldCancel,
+  ipNoticeVisible,
 } from "./call-view.js";
 
 describe("call view helpers", () => {
@@ -100,6 +102,36 @@ describe("call view helpers", () => {
           phase,
         }),
       ).toBe(false);
+  });
+
+  it("shows the IP notice only when no call is running", () => {
+    expect(ipNoticeVisible("idle", true)).toBe(true);
+    expect(ipNoticeVisible("ended", true)).toBe(true);
+    expect(ipNoticeVisible("outgoing", true)).toBe(false);
+    expect(ipNoticeVisible("incoming", true)).toBe(false);
+    expect(ipNoticeVisible("connecting", true)).toBe(false);
+    expect(ipNoticeVisible("active", true)).toBe(false);
+    expect(ipNoticeVisible("idle", false)).toBe(false);
+    expect(ipNoticeVisible("ended", false)).toBe(false);
+  });
+
+  it("cancels the IP notice only while a call is running", () => {
+    expect(ipNoticeShouldCancel("outgoing", true)).toBe(true);
+    expect(ipNoticeShouldCancel("incoming", true)).toBe(true);
+    expect(ipNoticeShouldCancel("connecting", true)).toBe(true);
+    expect(ipNoticeShouldCancel("active", true)).toBe(true);
+    expect(ipNoticeShouldCancel("idle", true)).toBe(false);
+    expect(ipNoticeShouldCancel("ended", true)).toBe(false);
+    for (const phase of [
+      "idle",
+      "outgoing",
+      "incoming",
+      "connecting",
+      "active",
+      "ended",
+    ] as const) {
+      expect(ipNoticeShouldCancel(phase, false)).toBe(false);
+    }
   });
 
   it("shows an incoming call in the tab title and restores the base title otherwise", () => {

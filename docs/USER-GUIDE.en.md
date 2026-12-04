@@ -37,7 +37,7 @@ You can copy the contact's full ID from **“⋯” → “Copy ID”** and shar
 - Set your name and “About” in **Profile → My profile**.
 - People you chat with can see them after you take the first step toward them: create a chat, send a message, or add them to contacts.
 - A profile name is only a label and does not verify identity.
-- The chat header shows the “not in contacts” mark and the ID suffix (the last 10 characters). The card for a person who is not in your contacts shows “Not in contacts,” the full ID, “Profile name,” and “About”; the chat list has no mark.
+- The chat header shows the “not in contacts” mark and the ID suffix (the last 10 characters). The card for a person who is not in your contacts shows “Not in your contacts,” the full ID, “Profile name,” and “About”; the chat list has no mark.
 - Your address book name for a contact always takes priority.
 - Profile access you have granted cannot be revoked.
 
@@ -99,6 +99,18 @@ Nothing is guaranteed when deleting a chat.
 - A tab of the other person without a connection shows the stub after it reconnects or the page is reloaded. Clients that did not reload the page (F5) show "could not decrypt the message".
 - Unsent messages cannot be deleted.
 
+## Calls
+
+- One-to-one voice calls. The phone button is in the chat header; it is not available in Saved messages.
+- You can call someone only after you have exchanged messages (at least one in each direction).
+- Your browser will ask for microphone access. If you denied it, allow access in the browser’s site settings.
+- Calls connect directly between devices. Call audio and setup data are encrypted; the server cannot hear them and does not store call history.
+- With a direct connection, the other person can see your IP address (and you can see theirs); it roughly reveals the network and city. The app warns you once on each device.
+- Calls work while the tab is open: there are no call notifications when the site is closed, and missed calls are visible only while the tab remains open.
+- Some networks (including some mobile carriers and corporate networks) may fail to connect; a message appears after about 30 seconds.
+- On phones, browser audio usually plays through the speakerphone. Use headphones for a private conversation.
+- Only one call at a time, up to 30 calls per minute; there are no video calls.
+
 ## PIN (optional)
 
 The PIN encrypts the local keys on this device. It is never sent to the server: the server does not know it and cannot check it.
@@ -126,4 +138,4 @@ The interface language is detected automatically from your browser settings. To 
 - There has been no independent security audit. The project is in the testing stage.
 - No forward secrecy: if the seed phrase leaks, past conversations can be read too.
 - The server is hosted on a free hosting plan. After downtime, the first sign-in may take up to a minute.
-- Only text one-to-one messages and web-only for now. No groups, files, calls, or mobile apps.
+- For now, only one-to-one text messages, one-to-one voice calls, and the web version are available. There are no groups, files, video calls, or mobile apps.
