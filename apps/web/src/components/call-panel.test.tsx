@@ -1,11 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { strings, type Language } from "../i18n.js";
+import { CALL_END_REASONS } from "../lib/call-view.js";
 import { CallPanel, type CallPanelProps } from "./call-panel.js";
 
 function render(overrides: Partial<CallPanelProps> = {}) {
   const props: CallPanelProps = {
     view: "incoming",
+    mode: "window",
     t: strings.ru,
     label: "Имя",
     text: "Причина",
@@ -17,23 +19,131 @@ function render(overrides: Partial<CallPanelProps> = {}) {
     onHangUp() {},
     onToggleMute() {},
     onClose() {},
-    onIpContinue() {},
-    onIpCancel() {},
+    onMinimize() {},
+    onExpand() {},
     ...overrides,
   };
   return renderToStaticMarkup(<CallPanel {...props} />);
 }
 
 describe("CallPanel markup", () => {
-  it("exposes an alertdialog only for the incoming call", () => {
-    const incoming = render({ view: "incoming" });
-    expect(incoming).toContain('role="alertdialog"');
-    expect(incoming).toContain(
-      `aria-label="${strings.ru.callIncoming("Имя")}"`,
+  it("renders incoming as a full window with IP hint and red/green actions", () => {
+    const html = render();
+    expect(html).toContain('data-mode="window"');
+    expect(html).toContain(
+      `role="alertdialog" aria-label="${strings.ru.callIncoming("Имя")}"`,
     );
-    expect(incoming).not.toContain('role="status"');
+    expect(html).toContain('data-testid="call-avatar">И</div>');
+    expect(html).toContain('data-testid="call-name">Имя</div>');
+    expect(html).toContain(
+      `data-testid="call-incoming">${strings.ru.callStatusIncoming}</div>`,
+    );
+    expect(html).toContain(
+      `data-testid="call-ip-hint">${strings.ru.callIpHint}</p>`,
+    );
+    expect(html).toMatch(
+      /class="call-round call-round-end" data-testid="call-decline"/u,
+    );
+    expect(html).toMatch(
+      /class="call-round call-round-accept" data-testid="call-accept"/u,
+    );
+    expect(html).not.toMatch(/data-testid="call-(?:minimize|mute|hangup)"/u);
+  });
 
+  it("renders outgoing and connecting status, hint, minimize and controls", () => {
+    const outgoing = render({ view: "outgoing" });
+    expect(outgoing).toContain(
+      `data-testid="call-outgoing">${strings.ru.callStatusOutgoing}</div>`,
+    );
+    expect(outgoing).toContain('data-testid="call-ip-hint"');
+    expect(outgoing).toContain('data-testid="call-minimize"');
+    expect(outgoing).toMatch(
+      /class="call-round call-round-end" data-testid="call-cancel"/u,
+    );
+    expect(outgoing).not.toContain('data-testid="call-accept"');
+
+    const connecting = render({ view: "connecting" });
+    expect(connecting).toContain(
+      `data-testid="call-connecting">${strings.ru.callStatusConnecting}</div>`,
+    );
+    expect(connecting).toContain('data-testid="call-ip-hint"');
+    expect(connecting).toContain('data-testid="call-minimize"');
+    expect(connecting).toContain('data-testid="call-mute"');
+    expect(connecting).toMatch(
+      /class="call-round call-round-end" data-testid="call-hangup"/u,
+    );
+  });
+
+  it.each([false, true])(
+    "renders active mute state %s and timer without IP hint",
+    (muted) => {
+      const html = render({ view: "active", durationText: "1:05", muted });
+      expect(html).toContain('data-testid="call-active"');
+      expect(html).toContain('data-testid="call-timer">1:05</span>');
+      expect(html).not.toContain('data-testid="call-ip-hint"');
+      expect(html).toContain(`aria-pressed="${muted}"`);
+      const muteButton = html.match(
+        /<button\b[^>]*data-testid="call-mute"[^>]*>/u,
+      )?.[0];
+      expect(muteButton).toContain(
+        `class="call-round call-round-mute${muted ? " is-muted" : ""}"`,
+      );
+      expect(html).toContain(
+        muted ? strings.ru.callUnmute : strings.ru.callMute,
+      );
+      expect(html).toContain('data-testid="call-hangup"');
+    },
+  );
+
+  it("shows complete ended and notice text, and omits an empty notice identity", () => {
+    for (const language of ["en", "uk"] as const) {
+      const t = strings[language];
+      const longest = CALL_END_REASONS.map(
+        (reason) => t[`callEnd_${reason}`],
+      ).sort((a, b) => b.length - a.length)[0];
+      for (const view of ["ended", "notice"] as const) {
+        const html = render({
+          view,
+          t,
+          text: longest,
+          label: view === "notice" ? "" : "Name",
+        });
+        expect(html).toContain(`data-testid="call-${view}">${longest}</div>`);
+        expect(html).toContain('data-testid="call-close"');
+        expect(html).not.toContain('data-testid="call-ip-hint"');
+        expect(html).not.toContain("ellipsis");
+        expect(html).not.toContain("call-panel-title");
+        if (view === "notice") {
+          expect(html).not.toContain('data-testid="call-avatar"');
+          expect(html).not.toContain('data-testid="call-name"');
+        }
+      }
+    }
+  });
+
+  it("renders minimized active and outgoing strips with expand and actions", () => {
+    const active = render({ view: "active", mode: "strip" });
+    expect(active).toContain('data-mode="strip"');
+    expect(active).toContain('role="status"');
+    expect(active).toContain(
+      `data-testid="call-expand" aria-label="${strings.ru.callExpand}"`,
+    );
+    expect(active).toContain(strings.ru.callActive("Имя"));
+    expect(active).toContain('data-testid="call-timer"');
+    expect(active).toContain('data-testid="call-mute"');
+    expect(active).toContain('data-testid="call-hangup"');
+    expect(active).not.toContain('data-testid="call-minimize"');
+    expect(active).not.toContain('data-testid="call-ip-hint"');
+    expect(active).not.toContain('data-testid="call-avatar"');
+    const outgoing = render({ view: "outgoing", mode: "strip" });
+    expect(outgoing).toContain(strings.ru.callOutgoing("Имя"));
+    expect(outgoing).toContain('data-testid="call-cancel"');
+    expect(outgoing).not.toContain('data-testid="call-hangup"');
+  });
+
+  it("uses dialog roles for all window views and status for strips", () => {
     for (const view of [
+      "incoming",
       "outgoing",
       "connecting",
       "active",
@@ -41,121 +151,65 @@ describe("CallPanel markup", () => {
       "notice",
     ] as const) {
       const html = render({ view });
-      expect(html).toContain('role="status"');
-      expect(html).toContain('aria-live="polite"');
-      expect(html).not.toContain('role="alertdialog"');
+      expect(html).toContain(
+        view === "incoming" ? 'role="alertdialog"' : 'role="dialog"',
+      );
+      expect(html.match(/role="alertdialog"/gu) ?? []).toHaveLength(
+        view === "incoming" ? 1 : 0,
+      );
     }
-  });
-
-  it("renders incoming actions without mute or hangup", () => {
-    const html = render({ view: "incoming" });
-    expect(html).toContain('data-testid="call-incoming"');
-    expect(html).toContain('data-testid="call-accept"');
-    expect(html).toContain('data-testid="call-decline"');
-    expect(html).toContain("Звонит Имя");
-    expect(html).not.toContain('data-testid="call-mute"');
-    expect(html).not.toContain('data-testid="call-hangup"');
-  });
-
-  it("renders outgoing cancel without accept", () => {
-    const html = render({ view: "outgoing" });
-    expect(html).toContain('data-testid="call-outgoing"');
-    expect(html).toContain('data-testid="call-cancel"');
-    expect(html).not.toContain('data-testid="call-accept"');
-  });
-
-  it("renders connecting mute and hangup without a timer", () => {
-    const html = render({ view: "connecting" });
-    expect(html).toContain('data-testid="call-connecting"');
-    expect(html).toContain('data-testid="call-mute"');
-    expect(html).toContain('data-testid="call-hangup"');
-    expect(html).not.toContain('data-testid="call-timer"');
-  });
-
-  it.each([false, true])("renders active with mute state %s", (muted) => {
-    const html = render({ view: "active", durationText: "1:05", muted });
-    expect(html).toContain('data-testid="call-active"');
-    expect(html).toContain('data-testid="call-timer">1:05</div>');
-    expect(html).toContain('data-testid="call-mute"');
-    expect(html).toContain('data-testid="call-hangup"');
-    expect(html).toContain(`aria-pressed="${muted}"`);
-    expect(html).toContain(muted ? strings.ru.callUnmute : strings.ru.callMute);
-  });
-
-  it("renders ended text and close without hangup", () => {
-    const html = render({ view: "ended", text: "Причина звонка" });
-    expect(html).toContain('data-testid="call-ended"');
-    expect(html).toContain("Причина звонка");
-    expect(html).toContain('data-testid="call-close"');
-    expect(html).not.toContain('data-testid="call-hangup"');
-  });
-
-  it("renders a notice and close action", () => {
-    const html = render({ view: "notice", text: "Ошибка звонка" });
-    expect(html).toContain('data-testid="call-notice"');
-    expect(html).toContain("Ошибка звонка");
-    expect(html).toContain('data-testid="call-close"');
-  });
-
-  it("uses incoming text in all three languages", () => {
-    const translated = (language: Language) =>
-      render({ view: "incoming", t: strings[language] });
-    expect(translated("en")).toContain("is calling");
-    expect(translated("uk")).toContain("Дзвонить");
-    expect(translated("ru")).not.toContain("is calling");
-  });
-
-  it("does not autofocus any button", () => {
-    expect(render({ view: "active", muted: true })).not.toMatch(
-      /\sautofocus(?:\s|=|>)/iu,
+    expect(render({ view: "active", mode: "strip" })).toContain(
+      'role="status"',
     );
   });
 
-  it("renders the IP notice with its alert dialog and both actions", () => {
-    const html = render({ view: "ipNotice" });
-    expect(html).toContain('role="alertdialog"');
-    expect(html).toContain(`aria-label="${strings.ru.callIpTitle}"`);
-    expect(html).toContain('data-testid="call-ip-notice"');
-    expect(html).toContain(strings.ru.callIpTitle);
-    expect(html).toContain(strings.ru.callIpBody);
-    expect(html).toContain('data-testid="call-ip-continue"');
-    expect(html).toContain(strings.ru.callIpContinue);
-    expect(html).toContain('data-testid="call-ip-cancel"');
-    expect(html).toContain(strings.ru.cancel);
-    expect(html).not.toMatch(/data-testid="call-(?:hangup|accept|mute)"/u);
-    expect(html).not.toMatch(/\sautofocus(?:\s|=|>)/iu);
-  });
-
-  it("shows the incoming IP hint and preserves the call actions", () => {
-    const hinted = render({ view: "incoming", ipHint: true });
-    expect(hinted).toContain('data-testid="call-ip-hint"');
-    expect(hinted).toContain(strings.ru.callIpHintIncoming);
-    expect(hinted).toContain('data-testid="call-accept"');
-    expect(hinted).toContain('data-testid="call-decline"');
-  });
-
-  it("omits the incoming IP hint unless explicitly enabled", () => {
-    for (const ipHint of [undefined, false]) {
-      expect(render({ view: "incoming", ipHint })).not.toContain(
-        'data-testid="call-ip-hint"',
-      );
-    }
-  });
-
-  it("has translated IP notice keys in every supported language", () => {
+  it("keeps the new keys translated and removes the old IP dialog keys", () => {
     for (const language of ["ru", "en", "uk"] as const) {
       const t = strings[language];
-      expect(t.callIpTitle).toBeTruthy();
-      expect(t.callIpBody).toBeTruthy();
-      expect(t.callIpContinue).toBeTruthy();
-      expect(t.callIpHintIncoming).toBeTruthy();
-      expect(t.callIpBody).toContain(
+      for (const key of [
+        "callStatusIncoming",
+        "callStatusOutgoing",
+        "callStatusConnecting",
+        "callMinimize",
+        "callExpand",
+        "callIpHint",
+      ] as const)
+        expect(t[key]).toBeTruthy();
+      expect(t.callIpHint).toContain(
         language === "en" ? "IP address" : "IP-адрес",
       );
+      for (const key of [
+        "callIpTitle",
+        "callIpBody",
+        "callIpContinue",
+        "callIpHintIncoming",
+      ])
+        expect(Object.keys(t)).not.toContain(key);
     }
   });
 
-  it("does not autofocus controls in the IP notice", () => {
-    expect(render({ view: "ipNotice" })).not.toMatch(/\sautofocus(?:\s|=|>)/iu);
+  it("does not autofocus any button in any view or mode", () => {
+    for (const language of [
+      "ru",
+      "en",
+      "uk",
+    ] as const satisfies readonly Language[]) {
+      for (const view of [
+        "incoming",
+        "outgoing",
+        "connecting",
+        "active",
+        "ended",
+        "notice",
+      ] as const) {
+        expect(render({ view, t: strings[language] })).not.toMatch(
+          /\sautofocus(?:\s|=|>)/iu,
+        );
+        if (["outgoing", "connecting", "active"].includes(view))
+          expect(
+            render({ view, mode: "strip", t: strings[language] }),
+          ).not.toMatch(/\sautofocus(?:\s|=|>)/iu);
+      }
+    }
   });
 });

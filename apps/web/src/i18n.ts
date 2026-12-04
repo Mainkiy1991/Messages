@@ -14,12 +14,13 @@ export const languageStorageKey = "messages-lang";
 
 export const strings = {
   ru: {
-    callIpTitle: "Звонок идёт напрямую",
-    callIpBody:
-      "Чтобы звонок соединился напрямую, собеседник сможет увидеть ваш IP-адрес: по нему примерно определяются ваша сеть и город. Звук и служебные данные звонка зашифрованы, сервер их не слышит. Это сообщение показывается один раз.",
-    callIpContinue: "Позвонить",
-    callIpHintIncoming:
-      "Если вы примете звонок, собеседник увидит ваш IP-адрес (по нему примерно определяются сеть и город).",
+    callStatusIncoming: "Входящий звонок",
+    callStatusOutgoing: "Звоним…",
+    callStatusConnecting: "Соединяем…",
+    callMinimize: "Свернуть",
+    callExpand: "Развернуть",
+    callIpHint:
+      "Звонок идёт напрямую: собеседник увидит ваш IP-адрес (по нему примерно определяются сеть и город).",
     title: "Messages",
     callButton: "Позвонить",
     callButtonOffline: "Звонок недоступен",
@@ -314,12 +315,13 @@ export const strings = {
       "Без PIN продолжить текущую сессию невозможно. Чтобы снова получить доступ к чатам, необходимо войти в аккаунт с помощью сид-фразы (12 или 24 слова).\n\nУбедитесь, что у вас есть доступ к сид-фразе, прежде чем продолжить. Все сообщения останутся на сервере и будут восстановлены после повторного входа.\n\nЗавершить текущую сессию?",
   },
   en: {
-    callIpTitle: "Calls connect directly",
-    callIpBody:
-      "To connect the call directly, the other person can see your IP address, which roughly reveals your network and city. Call audio and call setup data are encrypted, and the server cannot hear them. This message is shown once.",
-    callIpContinue: "Call",
-    callIpHintIncoming:
-      "If you answer, the caller will see your IP address, which roughly reveals your network and city.",
+    callStatusIncoming: "Incoming call",
+    callStatusOutgoing: "Calling…",
+    callStatusConnecting: "Connecting…",
+    callMinimize: "Minimize",
+    callExpand: "Expand",
+    callIpHint:
+      "The call connects directly: the other person will see your IP address, which roughly reveals your network and city.",
     title: "Messages",
     callButton: "Call",
     callButtonOffline: "Calling is unavailable",
@@ -614,12 +616,13 @@ export const strings = {
       "You cannot continue this session without your PIN. To access your chats again, sign in to your account with your seed phrase (12 or 24 words).\n\nMake sure you have access to your seed phrase before continuing. All messages will remain on the server and will be restored after you sign in again.\n\nEnd the current session?",
   },
   uk: {
-    callIpTitle: "Дзвінок іде напряму",
-    callIpBody:
-      "Щоб дзвінок з’єднався напряму, співрозмовник зможе побачити вашу IP-адресу: за нею приблизно визначаються ваша мережа й місто. Звук і службові дані дзвінка зашифровані, сервер їх не чує. Це повідомлення показується один раз.",
-    callIpContinue: "Подзвонити",
-    callIpHintIncoming:
-      "Якщо ви приймете дзвінок, співрозмовник побачить вашу IP-адресу (за нею приблизно визначаються мережа й місто).",
+    callStatusIncoming: "Вхідний дзвінок",
+    callStatusOutgoing: "Дзвонимо…",
+    callStatusConnecting: "З’єднуємо…",
+    callMinimize: "Згорнути",
+    callExpand: "Розгорнути",
+    callIpHint:
+      "Дзвінок іде напряму: співрозмовник побачить вашу IP-адресу (за нею приблизно визначаються мережа й місто).",
     title: "Messages",
     callButton: "Подзвонити",
     callButtonOffline: "Дзвінок недоступний",

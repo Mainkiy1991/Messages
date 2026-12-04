@@ -1,5 +1,8 @@
 import type { CallEndReason, CallState } from "./call-machine.js";
 
+export type CallPanelViewName =
+  "incoming" | "outgoing" | "connecting" | "active" | "ended" | "notice";
+
 export const CALL_END_REASONS = [
   "completed",
   "cancelled",
@@ -95,18 +98,24 @@ export function canStartCall(input: {
   );
 }
 
-export function ipNoticeVisible(
-  phase: CallState["phase"],
-  open: boolean,
-): boolean {
-  return open && (phase === "idle" || phase === "ended");
+export function callAvatarInitial(label: string): string {
+  const first = Array.from(label.trim())[0];
+  return first ? first.toLocaleUpperCase() : "?";
 }
 
-export function ipNoticeShouldCancel(
+export function canMinimizeCall(phase: CallState["phase"]): boolean {
+  return phase === "outgoing" || phase === "connecting" || phase === "active";
+}
+
+export function callPanelMode(
   phase: CallState["phase"],
-  open: boolean,
-): boolean {
-  return open && phase !== "idle" && phase !== "ended";
+  minimized: boolean,
+): "window" | "strip" {
+  return minimized && canMinimizeCall(phase) ? "strip" : "window";
+}
+
+export function showsIpHint(view: CallPanelViewName): boolean {
+  return view === "incoming" || view === "outgoing" || view === "connecting";
 }
 
 export function callTabTitle(input: {

@@ -3,13 +3,15 @@ import { strings } from "../i18n.js";
 import type { CallState } from "./call-machine.js";
 import {
   CALL_END_REASONS,
+  callAvatarInitial,
+  callPanelMode,
   canStartCall,
+  canMinimizeCall,
   callTabTitle,
   endReasonKey,
   errorKey,
   formatCallDuration,
-  ipNoticeShouldCancel,
-  ipNoticeVisible,
+  showsIpHint,
 } from "./call-view.js";
 
 describe("call view helpers", () => {
@@ -104,34 +106,35 @@ describe("call view helpers", () => {
       ).toBe(false);
   });
 
-  it("shows the IP notice only when no call is running", () => {
-    expect(ipNoticeVisible("idle", true)).toBe(true);
-    expect(ipNoticeVisible("ended", true)).toBe(true);
-    expect(ipNoticeVisible("outgoing", true)).toBe(false);
-    expect(ipNoticeVisible("incoming", true)).toBe(false);
-    expect(ipNoticeVisible("connecting", true)).toBe(false);
-    expect(ipNoticeVisible("active", true)).toBe(false);
-    expect(ipNoticeVisible("idle", false)).toBe(false);
-    expect(ipNoticeVisible("ended", false)).toBe(false);
+  it("gets a locale uppercase initial by Unicode code point", () => {
+    expect(callAvatarInitial("Ярослав")).toBe("Я");
+    expect(callAvatarInitial("alice")).toBe("A");
+    expect(callAvatarInitial("  bob")).toBe("B");
+    expect(callAvatarInitial("")).toBe("?");
+    expect(callAvatarInitial("   ")).toBe("?");
+    expect(callAvatarInitial("😀x")).toBe("😀");
   });
 
-  it("cancels the IP notice only while a call is running", () => {
-    expect(ipNoticeShouldCancel("outgoing", true)).toBe(true);
-    expect(ipNoticeShouldCancel("incoming", true)).toBe(true);
-    expect(ipNoticeShouldCancel("connecting", true)).toBe(true);
-    expect(ipNoticeShouldCancel("active", true)).toBe(true);
-    expect(ipNoticeShouldCancel("idle", true)).toBe(false);
-    expect(ipNoticeShouldCancel("ended", true)).toBe(false);
-    for (const phase of [
-      "idle",
-      "outgoing",
-      "incoming",
-      "connecting",
-      "active",
-      "ended",
-    ] as const) {
-      expect(ipNoticeShouldCancel(phase, false)).toBe(false);
-    }
+  it("allows minimizing only calls in progress", () => {
+    for (const phase of ["outgoing", "connecting", "active"] as const)
+      expect(canMinimizeCall(phase)).toBe(true);
+    for (const phase of ["idle", "incoming", "ended"] as const)
+      expect(canMinimizeCall(phase)).toBe(false);
+  });
+
+  it("chooses strip mode only when a running call was minimized", () => {
+    expect(callPanelMode("active", true)).toBe("strip");
+    expect(callPanelMode("active", false)).toBe("window");
+    expect(callPanelMode("incoming", true)).toBe("window");
+    expect(callPanelMode("ended", true)).toBe("window");
+    expect(callPanelMode("outgoing", true)).toBe("strip");
+  });
+
+  it("shows the IP hint before and during connection setup", () => {
+    for (const view of ["incoming", "outgoing", "connecting"] as const)
+      expect(showsIpHint(view)).toBe(true);
+    for (const view of ["active", "ended", "notice"] as const)
+      expect(showsIpHint(view)).toBe(false);
   });
 
   it("shows an incoming call in the tab title and restores the base title otherwise", () => {
