@@ -4859,7 +4859,10 @@ test.describe("real browser chat", () => {
           .locator(".message-list .message-text")
           .filter({ hasText: startsWithText("Hello Bob") }),
       ).toBeVisible();
-      await openChat(a.page, bob.id);
+      await chatWith(a.page, bob.id).click();
+      await expect(a.page.locator(".conversation-head")).toContainText(
+        bob.id.slice(-10),
+      );
     }
 
     function panel(page: Page) {
