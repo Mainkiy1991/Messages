@@ -4837,4 +4837,300 @@ test.describe("real browser chat", () => {
     await first.page.getByTestId("contacts-back").click();
     await expect(secondChat).toHaveText(startsWithText(bob.id.slice(-10)));
   });
+
+  test.describe("voice calls", () => {
+    async function mutualChat(
+      a: User,
+      b: User,
+      alice: { id: string },
+      bob: { id: string },
+    ): Promise<void> {
+      await openChat(a.page, bob.id);
+      await send(a.page, "Hello Bob");
+      await openChat(b.page, alice.id);
+      await send(b.page, "Hello Alice");
+      await expect(
+        a.page
+          .locator(".message-list .message-text")
+          .filter({ hasText: startsWithText("Hello Alice") }),
+      ).toBeVisible();
+      await expect(
+        b.page
+          .locator(".message-list .message-text")
+          .filter({ hasText: startsWithText("Hello Bob") }),
+      ).toBeVisible();
+      await chatWith(a.page, bob.id).click();
+      await expect(a.page.locator(".conversation-head")).toContainText(
+        bob.id.slice(-10),
+      );
+    }
+
+    function panel(page: Page) {
+      return page.getByTestId("call-panel");
+    }
+
+    async function audioTracks(page: Page): Promise<number> {
+      return page.evaluate(() => {
+        const el = document.querySelector(
+          '[data-testid="call-audio"]',
+        ) as HTMLAudioElement | null;
+        const stream = el?.srcObject as MediaStream | null;
+        return stream ? stream.getAudioTracks().length : 0;
+      });
+    }
+
+    test("call button rules, decline and cancel", async ({ browser }) => {
+      const a = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await startNewChatById(a.page);
+      await a.page.getByTestId("peer-id-input").fill(alice.id);
+      await a.page.getByTestId("new-chat").click();
+      await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
+      await expect(a.page.getByTestId("call-button")).toHaveCount(0);
+      await chatWith(a.page, bob.id).click();
+      await expect(a.page.locator(".conversation-head")).toContainText(
+        bob.id.slice(-10),
+      );
+      await expect(a.page.getByTestId("call-button")).toBeEnabled();
+
+      await a.page.getByTestId("call-button").click();
+      const aPanel = panel(a.page);
+      const bPanel = panel(b.page);
+      await expect(aPanel.getByTestId("call-outgoing")).toHaveText(
+        strings.en.callStatusOutgoing,
+      );
+      await expect(aPanel.getByTestId("call-ip-hint")).toBeVisible();
+      await expect(aPanel.getByTestId("call-minimize")).toBeVisible();
+      await expect(aPanel.getByTestId("call-cancel")).toBeVisible();
+      await expect(bPanel.getByTestId("call-incoming")).toHaveText(
+        strings.en.callStatusIncoming,
+      );
+      await expect(bPanel.getByTestId("call-name")).toHaveText(
+        alice.id.slice(-10),
+      );
+      await expect(bPanel.getByTestId("call-avatar")).toHaveText(
+        alice.id.slice(-10)[0]!.toUpperCase(),
+      );
+      await expect(bPanel.getByTestId("call-ip-hint")).toBeVisible();
+      await expect(bPanel.getByTestId("call-accept")).toBeVisible();
+      await expect(bPanel.getByTestId("call-decline")).toBeVisible();
+      await expect(b.page).toHaveTitle(/^📞/u);
+      await bPanel.getByTestId("call-decline").click();
+      await expect(aPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_rejected,
+      );
+      await expect(aPanel.getByTestId("call-ip-hint")).toHaveCount(0);
+      await expect(bPanel).toHaveCount(0);
+      await aPanel.getByTestId("call-close").click();
+      await expect(aPanel).toHaveCount(0);
+      await expect(a.page.getByTestId("call-button")).toBeEnabled();
+
+      await a.page.getByTestId("call-button").click();
+      await expect(bPanel.getByTestId("call-incoming")).toBeVisible();
+      await aPanel.getByTestId("call-cancel").click();
+      await expect(bPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_cancelled,
+      );
+      await expect(aPanel).toHaveCount(0);
+      await bPanel.getByTestId("call-close").click();
+    });
+
+    test("full call, minimize, mute, hang up and a second call without stale mute", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await a.page.getByTestId("call-button").click();
+      await panel(b.page).getByTestId("call-accept").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      for (const page of [a.page, b.page]) {
+        await expect(panel(page).getByTestId("call-timer")).toHaveText(
+          /^\d+:\d{2}$/u,
+        );
+        await expect(panel(page).getByTestId("call-ip-hint")).toHaveCount(0);
+      }
+      await expect
+        .poll(() => audioTracks(b.page), { timeout: 15_000 })
+        .toBeGreaterThan(0);
+      await expect
+        .poll(() => audioTracks(a.page), { timeout: 15_000 })
+        .toBeGreaterThan(0);
+      await expect(a.page.getByTestId("call-button")).toBeDisabled();
+
+      const aPanel = panel(a.page);
+      await aPanel.getByTestId("call-minimize").click();
+      await expect(aPanel).toHaveAttribute("data-mode", "strip");
+      await expect(aPanel.getByTestId("call-expand")).toBeVisible();
+      await expect(aPanel.getByTestId("call-minimize")).toHaveCount(0);
+      await expect(a.page.locator(".conversation-head")).toBeVisible();
+      await aPanel.getByTestId("call-expand").click();
+      await expect(aPanel).toHaveAttribute("data-mode", "window");
+
+      const mute = aPanel.getByTestId("call-mute");
+      await mute.click();
+      await expect(mute).toHaveAttribute("aria-pressed", "true");
+      await expect(mute).toHaveAttribute("aria-label", strings.en.callUnmute);
+      await mute.click();
+      await expect(mute).toHaveAttribute("aria-pressed", "false");
+      await expect(mute).toHaveAttribute("aria-label", strings.en.callMute);
+      await mute.click();
+      await expect(mute).toHaveAttribute("aria-pressed", "true");
+
+      await aPanel.getByTestId("call-hangup").click();
+      const bPanel = panel(b.page);
+      await expect(bPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_completed,
+      );
+      await expect(aPanel).toHaveCount(0);
+      await bPanel.getByTestId("call-close").click();
+
+      await expect(a.page.getByTestId("call-button")).toBeEnabled();
+      await a.page.getByTestId("call-button").click();
+      await panel(b.page).getByTestId("call-accept").click();
+      await expect(aPanel.getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(aPanel.getByTestId("call-mute")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      await expect(aPanel.getByTestId("call-mute")).toHaveAttribute(
+        "aria-label",
+        strings.en.callMute,
+      );
+      await panel(b.page).getByTestId("call-hangup").click();
+      await expect(aPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_completed,
+      );
+      await aPanel.getByTestId("call-close").click();
+    });
+
+    test("call window at 360px, errors and denied microphone", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, {
+        viewport: { width: 360, height: 640 },
+      });
+      const bob = await createAccount(b.page);
+      const c = await openUser(browser, {
+        viewport: { width: 360, height: 640 },
+      });
+      const carol = await createAccount(c.page);
+      void carol;
+      await mutualChat(a, b, alice, bob);
+
+      await a.page.getByTestId("call-button").click();
+      const bPanel = panel(b.page);
+      await expect(bPanel.getByTestId("call-incoming")).toBeVisible();
+      const panelBox = await bPanel.boundingBox();
+      expect(panelBox).not.toBeNull();
+      expect(panelBox!.x).toBeGreaterThanOrEqual(-1);
+      expect(panelBox!.x + panelBox!.width).toBeLessThanOrEqual(361);
+      expect(panelBox!.y).toBeGreaterThanOrEqual(-1);
+      expect(panelBox!.y + panelBox!.height).toBeLessThanOrEqual(641);
+      expect(
+        await bPanel.evaluate((element) => {
+          const style = getComputedStyle(element);
+          const box = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          );
+          return {
+            position: style.position,
+            zIndex: style.zIndex,
+            hitInside: Boolean(hit && element.contains(hit)),
+          };
+        }),
+      ).toEqual({ position: "fixed", zIndex: "60", hitInside: true });
+      for (const testId of ["call-ip-hint", "call-accept", "call-decline"]) {
+        const box = await bPanel.getByTestId(testId).boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(-1);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(361);
+      }
+      await bPanel.getByTestId("call-decline").click();
+      const aPanel = panel(a.page);
+      await expect(aPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_rejected,
+      );
+      await aPanel.getByTestId("call-close").click();
+
+      await b.page.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = () =>
+          Promise.reject(new DOMException("denied", "NotAllowedError"));
+      });
+      await a.page.getByTestId("call-button").click();
+      await bPanel.getByTestId("call-accept").click();
+      const bNotice = bPanel.getByTestId("call-notice");
+      await expect(bNotice).toHaveText(strings.en.callErr_micDenied);
+      const noticeBox = await bNotice.boundingBox();
+      expect(noticeBox).not.toBeNull();
+      expect(noticeBox!.x).toBeGreaterThanOrEqual(-1);
+      expect(noticeBox!.x + noticeBox!.width).toBeLessThanOrEqual(361);
+      await expect
+        .poll(() =>
+          bNotice.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        )
+        .toBe(true);
+      await expect(bPanel.getByTestId("call-ip-hint")).toHaveCount(0);
+      await expect(aPanel.getByTestId("call-ended")).toHaveText(
+        strings.en.callEnd_rejected,
+      );
+      await bPanel.getByTestId("call-close").click();
+      await aPanel.getByTestId("call-close").click();
+
+      await a.page.evaluate(() => {
+        navigator.mediaDevices.getUserMedia = () =>
+          Promise.reject(new DOMException("denied", "NotAllowedError"));
+      });
+      await a.page.getByTestId("call-button").click();
+      await expect(aPanel.getByTestId("call-notice")).toHaveText(
+        strings.en.callErr_micDenied,
+      );
+      await expect(bPanel).toHaveCount(0);
+      await aPanel.getByTestId("call-close").click();
+      await expect(aPanel).toHaveCount(0);
+
+      await openChat(c.page, alice.id);
+      await expect(c.page.getByTestId("call-button")).toBeVisible();
+      await c.page.getByTestId("call-button").click();
+      const cPanel = panel(c.page);
+      const cEnded = cPanel.getByTestId("call-ended");
+      await expect(cEnded).toHaveText(strings.en.callEnd_not_allowed);
+      const endedBox = await cEnded.boundingBox();
+      expect(endedBox).not.toBeNull();
+      expect(endedBox!.x).toBeGreaterThanOrEqual(-1);
+      expect(endedBox!.x + endedBox!.width).toBeLessThanOrEqual(361);
+      await expect
+        .poll(() =>
+          cEnded.evaluate(
+            (element) => element.scrollWidth <= element.clientWidth,
+          ),
+        )
+        .toBe(true);
+      await expect(aPanel).toHaveCount(0);
+      await cPanel.getByTestId("call-close").click();
+    });
+  });
 });

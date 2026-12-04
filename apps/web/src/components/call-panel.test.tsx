@@ -163,6 +163,52 @@ describe("CallPanel markup", () => {
     );
   });
 
+  it("names the mute button by its state in window and strip modes", () => {
+    for (const mode of ["window", "strip"] as const) {
+      for (const muted of [true, false]) {
+        const html = render({ view: "active", mode, muted, t: strings.en });
+        const muteButton = html.match(
+          /<button\b[^>]*data-testid="call-mute"[^>]*>/u,
+        )?.[0];
+        expect(muteButton).toContain(
+          `aria-label="${muted ? strings.en.callUnmute : strings.en.callMute}"`,
+        );
+      }
+    }
+  });
+
+  it("draws the end buttons with the lowered handset and the accept button with the raised handset", () => {
+    const button = (html: string, testId: string) =>
+      html.match(
+        new RegExp(
+          `<button\\b(?=[^>]*data-testid="${testId}")[\\s\\S]*?<\\/button>`,
+          "u",
+        ),
+      )?.[0];
+    for (const [view, testId] of [
+      ["incoming", "call-decline"],
+      ["outgoing", "call-cancel"],
+      ["connecting", "call-hangup"],
+    ] as const) {
+      expect(button(render({ view }), testId)).toContain(
+        'transform="rotate(135 12 12)"',
+      );
+    }
+    expect(button(render({ view: "incoming" }), "call-accept")).not.toContain(
+      'transform="rotate(135 12 12)"',
+    );
+  });
+
+  it("keeps the microphone out of the outgoing strip", () => {
+    const outgoing = render({ view: "outgoing", mode: "strip" });
+    expect(outgoing).not.toContain('data-testid="call-mute"');
+    expect(outgoing).toContain('data-testid="call-cancel"');
+    expect(outgoing).toContain('data-testid="call-expand"');
+    for (const view of ["connecting", "active"] as const)
+      expect(render({ view, mode: "strip" })).toContain(
+        'data-testid="call-mute"',
+      );
+  });
   it("keeps the new keys translated and removes the old IP dialog keys", () => {
     for (const language of ["ru", "en", "uk"] as const) {
       const t = strings[language];
