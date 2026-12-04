@@ -4886,7 +4886,9 @@ test.describe("real browser chat", () => {
       const bob = await createAccount(b.page);
       await mutualChat(a, b, alice, bob);
 
-      await openChat(a.page, alice.id);
+      await startNewChatById(a.page);
+      await a.page.getByTestId("peer-id-input").fill(alice.id);
+      await a.page.getByTestId("new-chat").click();
       await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
       await expect(a.page.getByTestId("call-button")).toHaveCount(0);
       await chatWith(a.page, bob.id).click();
