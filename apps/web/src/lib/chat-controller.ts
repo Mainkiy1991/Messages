@@ -2442,6 +2442,11 @@ export class ChatController {
     return { ok: true };
   }
 
+  async runAuthorized<T>(fn: (token: string) => Promise<T>): Promise<T> {
+    const session = await this.connection.ensureSession();
+    return this.withFreshSession(session.token, fn);
+  }
+
   async listDevices(): Promise<ListDevicesResult> {
     if (this.devicesOperationBusy) return { ok: false, error: "busy" };
     this.devicesOperationBusy = true;

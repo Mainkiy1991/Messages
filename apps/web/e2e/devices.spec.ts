@@ -85,6 +85,22 @@ test.describe.serial("devices", () => {
     await signIn(second.page, sharedPhrase);
 
     await openDevices(first.page);
+    await first.page.getByTestId("profile-back").click();
+    await expect(first.page.getByTestId("profile-notifications")).toBeVisible();
+    await first.page.getByTestId("profile-notifications").click();
+    await expect(first.page.getByTestId("notifications-screen")).toBeVisible();
+    const notificationState = first.page.getByTestId("notifications-state");
+    await expect(notificationState).toBeVisible();
+    await expect(notificationState).toContainText(
+      "Notifications are currently unavailable because they are turned off on the server.",
+    );
+    await expect(first.page.getByTestId("notifications-enable")).toHaveCount(0);
+    await expect(first.page.getByTestId("notifications-disable")).toHaveCount(
+      0,
+    );
+    await first.page.getByTestId("profile-back").click();
+    await expect(first.page.getByTestId("profile-notifications")).toBeVisible();
+    await first.page.getByTestId("profile-devices").click();
     await expect(first.page.getByTestId("device-row")).toHaveCount(2);
     await expect(first.page.getByTestId("device-current")).toBeVisible();
     await expect(

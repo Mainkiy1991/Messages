@@ -14,6 +14,30 @@ export const languageStorageKey = "messages-lang";
 
 export const strings = {
   ru: {
+    notificationsTitle: "Уведомления",
+    notificationsBrowserTitle: "В браузере",
+    notificationsIntro:
+      "Когда сайт закрыт или вкладка не на экране, на устройство приходит уведомление «Новое сообщение». В нём нет имени и текста сообщения.",
+    notificationsLoading: "Проверяем…",
+    notificationsStateOn: "Уведомления включены на этом устройстве.",
+    notificationsStateOff: "Уведомления на этом устройстве выключены.",
+    notificationsEnable: "Включить",
+    notificationsDisable: "Отключить",
+    notificationsUnsupported: "Этот браузер не поддерживает уведомления.",
+    notificationsServerOff:
+      "Уведомления сейчас недоступны: они выключены на сервере.",
+    notificationsHomeScreen:
+      "На iPhone и iPad уведомления работают только у сайта, добавленного на главный экран. Откройте сайт в Safari, нажмите «Поделиться», выберите «На экран “Домой”», затем откройте приложение с главного экрана и вернитесь сюда.",
+    notificationsDenied:
+      "Уведомления запрещены в настройках браузера. Разрешите их для этого сайта (значок рядом с адресом), затем вернитесь сюда.",
+    notificationsDismissed:
+      "Разрешение не получено. Нажмите «Включить» ещё раз и разрешите уведомления.",
+    notificationsFailed:
+      "Не удалось включить уведомления. Проверьте соединение и попробуйте ещё раз.",
+    notificationsUnavailable:
+      "Сейчас включить уведомления нельзя: они выключены на сервере.",
+    notificationsNote:
+      "Доставку гарантирует служба вашего браузера (Google, Mozilla, Apple или Microsoft): уведомления могут приходить с задержкой или не приходить. Эта служба видит, что уведомление отправлено, и когда, но не видит текст сообщений.",
     callStatusIncoming: "Входящий звонок",
     callStatusOutgoing: "Звоним…",
     callStatusConnecting: "Соединяем…",
@@ -315,6 +339,30 @@ export const strings = {
       "Без PIN продолжить текущую сессию невозможно. Чтобы снова получить доступ к чатам, необходимо войти в аккаунт с помощью сид-фразы (12 или 24 слова).\n\nУбедитесь, что у вас есть доступ к сид-фразе, прежде чем продолжить. Все сообщения останутся на сервере и будут восстановлены после повторного входа.\n\nЗавершить текущую сессию?",
   },
   en: {
+    notificationsTitle: "Notifications",
+    notificationsBrowserTitle: "In this browser",
+    notificationsIntro:
+      "When the site is closed or its tab is out of view, your device may show a “New message” notification. It contains no sender name or message text.",
+    notificationsLoading: "Checking…",
+    notificationsStateOn: "Notifications are on for this device.",
+    notificationsStateOff: "Notifications are off for this device.",
+    notificationsEnable: "Enable",
+    notificationsDisable: "Turn off",
+    notificationsUnsupported: "This browser does not support notifications.",
+    notificationsServerOff:
+      "Notifications are currently unavailable because they are turned off on the server.",
+    notificationsHomeScreen:
+      "On iPhone and iPad, notifications work only for a site added to the Home Screen. Open the site in Safari, tap Share, choose “Add to Home Screen”, then open it from the Home Screen and return here.",
+    notificationsDenied:
+      "Notifications are blocked in your browser settings. Allow them for this site using the icon next to the address, then return here.",
+    notificationsDismissed:
+      "Permission was not granted. Tap “Enable” again and allow notifications.",
+    notificationsFailed:
+      "Could not enable notifications. Check your connection and try again.",
+    notificationsUnavailable:
+      "Notifications cannot be enabled right now because they are turned off on the server.",
+    notificationsNote:
+      "Delivery depends on your browser service (Google, Mozilla, Apple, or Microsoft). Notifications may be delayed or may not arrive. The service can see that a notification was sent and when, but it cannot see message text.",
     callStatusIncoming: "Incoming call",
     callStatusOutgoing: "Calling…",
     callStatusConnecting: "Connecting…",
@@ -616,6 +664,30 @@ export const strings = {
       "You cannot continue this session without your PIN. To access your chats again, sign in to your account with your seed phrase (12 or 24 words).\n\nMake sure you have access to your seed phrase before continuing. All messages will remain on the server and will be restored after you sign in again.\n\nEnd the current session?",
   },
   uk: {
+    notificationsTitle: "Сповіщення",
+    notificationsBrowserTitle: "У браузері",
+    notificationsIntro:
+      "Коли сайт закритий або його вкладка не на екрані, на пристрої може з’явитися сповіщення «Нове повідомлення». У ньому немає імені відправника й тексту повідомлення.",
+    notificationsLoading: "Перевіряємо…",
+    notificationsStateOn: "Сповіщення ввімкнені на цьому пристрої.",
+    notificationsStateOff: "Сповіщення вимкнені на цьому пристрої.",
+    notificationsEnable: "Увімкнути",
+    notificationsDisable: "Вимкнути",
+    notificationsUnsupported: "Цей браузер не підтримує сповіщення.",
+    notificationsServerOff:
+      "Сповіщення зараз недоступні: їх вимкнено на сервері.",
+    notificationsHomeScreen:
+      "На iPhone та iPad сповіщення працюють лише для сайту, доданого на головний екран. Відкрийте сайт у Safari, натисніть «Поділитися», виберіть «На початковий екран», потім відкрийте сайт із головного екрана й поверніться сюди.",
+    notificationsDenied:
+      "Сповіщення заборонені в налаштуваннях браузера. Дозвольте їх для цього сайту (значок біля адреси), а потім поверніться сюди.",
+    notificationsDismissed:
+      "Дозвіл не надано. Натисніть «Увімкнути» ще раз і дозвольте сповіщення.",
+    notificationsFailed:
+      "Не вдалося ввімкнути сповіщення. Перевірте з’єднання та спробуйте ще раз.",
+    notificationsUnavailable:
+      "Зараз не можна ввімкнути сповіщення: їх вимкнено на сервері.",
+    notificationsNote:
+      "Доставку забезпечує служба вашого браузера (Google, Mozilla, Apple або Microsoft): сповіщення можуть приходити із затримкою або не приходити. Ця служба бачить, що сповіщення надіслано і коли, але не бачить тексту повідомлень.",
     callStatusIncoming: "Вхідний дзвінок",
     callStatusOutgoing: "Дзвонимо…",
     callStatusConnecting: "З’єднуємо…",

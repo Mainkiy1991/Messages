@@ -87,6 +87,8 @@ export type PushStatus = {
 export type PushEnableResult =
   "enabled" | "denied" | "dismissed" | "unavailable" | "failed";
 
+export type PushClient = ReturnType<typeof createPushClient>;
+
 type PushClientDependencies = {
   support(): PushSupport;
   permission(): NotificationPermission;

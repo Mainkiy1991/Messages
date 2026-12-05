@@ -7382,4 +7382,23 @@ describe("ChatController profiles", () => {
       controller.stop();
     }
   });
+  it("runs authorized requests with the current session token", async () => {
+    const f = makeController({ initialSession: session("current-token") });
+    await expect(
+      f.controller.runAuthorized(async (token) => token),
+    ).resolves.toBe("current-token");
+  });
+
+  it("retries an authorized request with a refreshed session after a 401", async () => {
+    const tokens: string[] = [];
+    const f = makeController({ initialSession: session("old-token") });
+    const result = await f.controller.runAuthorized(async (token) => {
+      tokens.push(token);
+      if (tokens.length === 1) throw new ApiError(401, "unauthorized");
+      return token;
+    });
+    expect(tokens).toEqual(["old-token", "token-1"]);
+    expect(result).toBe("token-1");
+    expect(f.getLoginCount()).toBe(1);
+  });
 });

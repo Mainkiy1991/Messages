@@ -93,6 +93,11 @@ import {
 import "./style.css";
 import { registerDeviceWithRetry, type SignInError } from "./lib/sign-in.js";
 import { registerServiceWorker } from "./lib/service-worker.js";
+import {
+  clearPushSubscriptionLocal,
+  refreshPushLanguage,
+} from "./lib/push-browser.js";
+import { NotificationsView } from "./components/notifications-screen.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -108,6 +113,8 @@ function App() {
       typeof navigator === "undefined" ? [] : navigator.languages,
     ),
   );
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const t = strings[language];
   useEffect(() => {
     document.documentElement.lang = language;
@@ -192,7 +199,14 @@ function App() {
   const [profileChatOpened, setProfileChatOpened] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [profileView, setProfileViewState] = useState<
-    "root" | "id" | "contacts" | "devices" | "pin" | "language" | "me"
+    | "root"
+    | "id"
+    | "contacts"
+    | "devices"
+    | "pin"
+    | "language"
+    | "notifications"
+    | "me"
   >("root");
   const profileViewRef = useRef(profileView);
   const changeProfileView = (view: typeof profileView) => {
@@ -472,6 +486,8 @@ function App() {
   function changeLanguage(next: Language) {
     setLanguage(next);
     saveLanguagePreference(next);
+    if (controllerRef.current)
+      void refreshPushLanguage(controllerRef.current, next);
   }
   function showAuthScreen(next: "welcome" | "create" | "verify" | "login") {
     setRegistrationError(null);
@@ -481,6 +497,7 @@ function App() {
 
   async function enter(mnemonic: string) {
     if (registrationBusyRef.current) return;
+    void clearPushSubscriptionLocal();
     registrationBusyRef.current = true;
     setRegistrationBusy(true);
     setRegistrationError(null);
@@ -772,6 +789,7 @@ function App() {
   }
 
   async function confirmLogout() {
+    await clearPushSubscriptionLocal();
     await controllerRef.current?.logout();
     controllerRef.current = null;
     await clearSession();
@@ -1114,6 +1132,7 @@ function App() {
         onDeviceRevoked: async () => {
           controllerRef.current?.stop();
           controllerRef.current = null;
+          await clearPushSubscriptionLocal();
           setCallController(null);
           setCallPhase("idle");
           try {
@@ -1154,6 +1173,7 @@ function App() {
       controllerRef.current = controller;
       setCallController(controller);
       controller.start();
+      void refreshPushLanguage(controller, languageRef.current);
       const historyPeer = (window.history.state as { chat?: unknown } | null)
         ?.chat;
       if (
@@ -1709,11 +1729,13 @@ function App() {
                           ? t.userId
                           : profileView === "devices"
                             ? t.devicesTitle
-                            : profileView === "pin"
-                              ? t.pinTitle
-                              : profileView === "language"
-                                ? t.language
-                                : t.contactsTitle}
+                            : profileView === "notifications"
+                              ? t.notificationsTitle
+                              : profileView === "pin"
+                                ? t.pinTitle
+                                : profileView === "language"
+                                  ? t.language
+                                  : t.contactsTitle}
                   </h2>
                 </header>
                 <div className="profile-window-body">
@@ -1757,6 +1779,13 @@ function App() {
                           }}
                         >
                           {t.pinTitle}
+                        </button>
+                        <button
+                          className="secondary profile-item"
+                          data-testid="profile-notifications"
+                          onClick={() => changeProfileView("notifications")}
+                        >
+                          {t.notificationsTitle}
                         </button>
                         <button
                           className="secondary profile-item"
@@ -1937,6 +1966,14 @@ function App() {
                         )}
                       </div>
                     )}
+                    {profileView === "notifications" &&
+                      controllerRef.current && (
+                        <NotificationsView
+                          controller={controllerRef.current}
+                          strings={t}
+                          language={language}
+                        />
+                      )}
                     {profileView === "devices" && controllerRef.current && (
                       <DevicesPanel
                         controller={controllerRef.current}

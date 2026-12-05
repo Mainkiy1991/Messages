@@ -132,6 +132,14 @@ Tap **Sign out** in Profile. The app asks you to enter this account's seed phras
 
 The interface language is detected automatically from your browser settings. To change it manually, open **Language** and select Russian, English, or Ukrainian. Your choice is saved in the browser.
 
+## Notifications
+
+Open **Profile → Notifications** and tap **Enable**. Your device receives only a **“New message”** notification, with no sender name or message text. To turn notifications off, return to this screen and tap **Turn off**.
+
+On iPhone and iPad (iOS 16.4 or later), first add the site to your Home Screen: open it in Safari, tap **Share → Add to Home Screen**, then launch it from the Home Screen.
+
+Delivery depends on the browser service, so notifications may be delayed or may not arrive. Push cannot be enabled in a browser whose service is unknown. The service can see that a notification was sent and when, but not its message text. A notification does not disappear when you read the message on another device. No notification arrives while the tab is visible.
+
 ## Honest limitations
 
 - The server can see who messages whom and when, as well as message length, but not message contents.
