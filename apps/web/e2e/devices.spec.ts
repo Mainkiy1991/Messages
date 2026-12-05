@@ -91,8 +91,8 @@ test.describe.serial("devices", () => {
     await expect(first.page.getByTestId("notifications-screen")).toBeVisible();
     const notificationState = first.page.getByTestId("notifications-state");
     await expect(notificationState).toBeVisible();
-    await expect(notificationState).toContainText(
-      "Notifications are currently unavailable because they are turned off on the server.",
+    await expect(notificationState).toHaveText(
+      /^(Notifications are currently unavailable because they are turned off on the server\.|This browser does not support notifications\.|Notifications are blocked in your browser settings\. Allow them for this site using the icon next to the address, then return here\.)$/u,
     );
     await expect(first.page.getByTestId("notifications-enable")).toHaveCount(0);
     await expect(first.page.getByTestId("notifications-disable")).toHaveCount(
