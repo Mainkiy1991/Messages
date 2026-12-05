@@ -66,6 +66,7 @@ test("registers a minimal service worker", async ({ page, request }) => {
   expect(response.status()).toBe(200);
   expect(response.headers()["content-type"]).toMatch(/javascript/);
   const source = await response.text();
-  expect(source).not.toMatch(/\.addEventListener\s*\(\s*["']fetch["']/);
+  expect(source).not.toMatch(/addEventListener\s*\(\s*["']fetch["']/);
+  expect(source).not.toMatch(/\bonfetch\b/);
   expect(source).not.toMatch(/\bcaches\b/);
 });

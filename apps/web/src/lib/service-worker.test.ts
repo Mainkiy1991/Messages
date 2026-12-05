@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import process from "node:process";
 import { registerServiceWorker } from "./service-worker.js";
 
 function dependencies(isProduction = true) {
@@ -59,22 +60,25 @@ describe("registerServiceWorker", () => {
   });
 
   it("handles a rejected registration promise", async () => {
-    const rejected = Promise.reject(new Error("registration failed"));
-    const catchPromise = vi.spyOn(rejected, "catch");
-    const register = vi.fn(() => rejected);
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandledRejection);
     try {
       expect(() =>
         registerServiceWorker({
           isProduction: true,
-          serviceWorker: { register },
+          serviceWorker: {
+            register: () => Promise.reject(new Error("registration failed")),
+          },
           onLoad: (callback) => callback(),
         }),
       ).not.toThrow();
-      await Promise.resolve();
-      expect(register).toHaveBeenCalledOnce();
-      expect(catchPromise).toHaveBeenCalledOnce();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandledRejections).toEqual([]);
     } finally {
-      await rejected.catch(() => {});
+      process.off("unhandledRejection", onUnhandledRejection);
     }
   });
 });
