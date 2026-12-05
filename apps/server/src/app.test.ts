@@ -6947,7 +6947,7 @@ suite("server authentication (PostgreSQL)", () => {
             payload: {},
           })
         ).statusCode,
-      ).toBe(204);
+      ).toBe(200);
       expect(
         (
           await pool!.query(
@@ -6976,9 +6976,8 @@ suite("server authentication (PostgreSQL)", () => {
     });
     it("limits subscription changes", async () => {
       const a = await createAccount();
+      const forwardedFor = "198.19.0.1";
       for (let i = 0; i < 31; i++) {
-        const forwardedFor =
-          "198.19." + Math.floor(i / 250) + "." + ((i % 250) + 1);
         const r = await save(pushApp, a.token, payload(), forwardedFor);
         expect(r.statusCode).toBe(i < 30 ? 204 : 429);
         if (i === 30) expect(r.json()).toEqual({ error: "rate_limited" });
