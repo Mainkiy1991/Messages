@@ -92,6 +92,7 @@ import {
 } from "./lib/long-press.js";
 import "./style.css";
 import { registerDeviceWithRetry, type SignInError } from "./lib/sign-in.js";
+import { registerServiceWorker } from "./lib/service-worker.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -2851,3 +2852,4 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </React.StrictMode>,
 );
+registerServiceWorker();
