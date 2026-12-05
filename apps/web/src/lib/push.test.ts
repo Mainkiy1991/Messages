@@ -106,6 +106,13 @@ describe("getPushSupport", () => {
       }),
     ).toBe("needs_home_screen");
   });
+  it("treats a desktop Mac without touch as a normal browser", () => {
+    const desktopMac = { ...supportedEnv, userAgent: "Macintosh" };
+    expect(getPushSupport(desktopMac)).toBe("supported");
+    expect(getPushSupport({ ...desktopMac, maxTouchPoints: 1 })).toBe(
+      "supported",
+    );
+  });
 });
 
 describe("urlBase64ToUint8Array", () => {
@@ -233,6 +240,20 @@ describe("enable push", () => {
     expect(await client.enable("en")).toBe("dismissed");
     expect(subscribe).not.toHaveBeenCalled();
   });
+  it("returns unavailable when the server config has no public key", async () => {
+    const { client, requestPermission, subscribe, put } = makeDeps({
+      api: {
+        getConfig: async () => ({ enabled: true }),
+        put: vi.fn(),
+        remove: vi.fn(),
+      },
+      permission: () => "default",
+    });
+    expect(await client.enable("en")).toBe("unavailable");
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
   it("returns unavailable without asking when the server has push disabled", async () => {
     const { client, requestPermission } = makeDeps({
       api: {
@@ -270,6 +291,38 @@ describe("enable push", () => {
     expect(await client.enable("uk")).toBe("enabled");
     expect(subscribe).not.toHaveBeenCalled();
     expect(put).toHaveBeenCalledOnce();
+  });
+  it("replaces an existing subscription whose key has a different length", async () => {
+    const old = makeSubscription({
+      applicationServerKey: keyBytes.slice(0, -1).buffer,
+    });
+    const created = makeSubscription();
+    const subscribe = vi.fn(async () => created);
+    const registration = async () => ({
+      pushManager: { getSubscription: async () => old, subscribe },
+    });
+    const { client, put } = makeDeps({ registration });
+    expect(await client.enable("en")).toBe("enabled");
+    expect(old.unsubscribe).toHaveBeenCalledOnce();
+    expect(subscribe).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledWith({
+      endpoint: "https://push.example/subscription",
+      keys: { p256dh: "p256dh-key", auth: "auth-key" },
+      lang: "en",
+    });
+  });
+  it("unsubscribes a new subscription that has no keys", async () => {
+    const created = makeSubscription(undefined, {
+      endpoint: "https://push.example/subscription",
+    });
+    const subscribe = vi.fn(async () => created);
+    const registration = async () => ({
+      pushManager: { getSubscription: async () => null, subscribe },
+    });
+    const { client, put } = makeDeps({ registration });
+    expect(await client.enable("en")).toBe("failed");
+    expect(created.unsubscribe).toHaveBeenCalledOnce();
+    expect(put).not.toHaveBeenCalled();
   });
   it("replaces an existing subscription made with another key", async () => {
     const old = makeSubscription({
