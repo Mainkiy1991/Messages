@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import mainSource from "./main.tsx?raw";
+
+function before(source: string, start: string, end: string) {
+  const from = source.indexOf(start);
+  if (from < 0) throw new Error("Missing source marker: " + start);
+  const to = source.indexOf(end, from + start.length);
+  return source.slice(from, to < 0 ? source.length : to);
+}
+describe("main push wiring", () => {
+  it("clears the local push subscription on logout", () => {
+    const body = before(
+      mainSource,
+      "async function confirmLogout()",
+      "\n  function ",
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeLessThan(
+      body.indexOf("controllerRef.current?.logout()"),
+    );
+  });
+  it("clears the local push subscription when the device is revoked", () => {
+    const body = before(
+      mainSource,
+      "onDeviceRevoked: async () => {",
+      "\n        },",
+    );
+    expect(body.indexOf("controllerRef.current = null")).toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeGreaterThan(
+      body.indexOf("controllerRef.current = null"),
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeLessThan(
+      body.indexOf("clearSession()"),
+    );
+  });
+  it("clears the local push subscription when entering with a seed phrase", () => {
+    const body = before(
+      mainSource,
+      "async function enter(mnemonic: string)",
+      "\n  function ",
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeGreaterThan(
+      body.indexOf("registrationBusyRef.current) return"),
+    );
+    expect(body.indexOf("clearPushSubscriptionLocal()")).toBeLessThan(
+      body.indexOf("registerDeviceWithRetry"),
+    );
+  });
+  it("refreshes the push language on language change and on startup", () => {
+    const change = before(
+      mainSource,
+      "function changeLanguage(next: Language)",
+      "\n  function ",
+    );
+    expect(change).toContain("refreshPushLanguage");
+    const start = before(
+      mainSource,
+      "controller.start();",
+      "const historyPeer",
+    );
+    expect(start).toContain("refreshPushLanguage");
+  });
+});
