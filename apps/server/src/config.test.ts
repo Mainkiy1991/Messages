@@ -193,4 +193,43 @@ describe("loadConfig", () => {
         }).VAPID?.subject,
       ).toBe(subject);
   });
+  it("treats empty VAPID variables as unset", () => {
+    expect(
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: " \n",
+        VAPID_PRIVATE_KEY: "\t",
+        VAPID_SUBJECT: "  ",
+      }).VAPID,
+    ).toBeNull();
+  });
+  it("trims whitespace and newlines around VAPID values", () => {
+    const publicKey = Buffer.concat([
+      Buffer.from([4]),
+      randomBytes(64),
+    ]).toString("base64url");
+    const privateKey = randomBytes(32).toString("base64url");
+    const subject = "mailto:admin@example.com";
+    expect(
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: " \n" + publicKey + "\t",
+        VAPID_PRIVATE_KEY: "\r\n" + privateKey + " ",
+        VAPID_SUBJECT: "\n" + subject + " \r",
+      }).VAPID,
+    ).toEqual({ publicKey, privateKey, subject });
+  });
+  it("rejects a VAPID key paired with an empty one", () => {
+    const publicKey = Buffer.concat([
+      Buffer.from([4]),
+      randomBytes(64),
+    ]).toString("base64url");
+    expect(() =>
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: publicKey,
+        VAPID_PRIVATE_KEY: "\n ",
+      }),
+    ).toThrow("VAPID public and private keys must be configured together");
+  });
 });

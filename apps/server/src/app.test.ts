@@ -6984,4 +6984,380 @@ suite("server authentication (PostgreSQL)", () => {
       }
     });
   });
+  suite("push delivery", () => {
+    const vapid = {
+      publicKey: Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString(
+        "base64url",
+      ),
+      privateKey: randomBytes(32).toString("base64url"),
+      subject: "mailto:test@example.com",
+    };
+    let deliveryApp: Awaited<ReturnType<typeof buildApp>>;
+    let calls: Array<{
+      subscription: unknown;
+      payload: string;
+      options: unknown;
+    }> = [];
+    let behavior:
+      ((...args: [unknown, string, unknown]) => Promise<unknown>) | undefined;
+    const endpointFor = () => "https://fcm.googleapis.com/send/" + randomUUID();
+    beforeAll(async () => {
+      deliveryApp = await buildApp({
+        databaseUrl: databaseUrl!,
+        trustProxy: true,
+        vapid,
+        now: () => clock,
+        pushSend: async (subscription, body, options) => {
+          calls.push({ subscription, payload: body, options });
+          return behavior ? behavior(subscription, body, options) : undefined;
+        },
+      });
+    });
+    beforeEach(async () => {
+      calls = [];
+      behavior = undefined;
+      await pool!.query("DELETE FROM push_subscriptions");
+    });
+    afterAll(async () => {
+      await deliveryApp?.close();
+    });
+    async function subscribe(
+      userId: string,
+      deviceId: string,
+      endpoint = endpointFor(),
+      lang = "uk",
+    ) {
+      await pool!.query(
+        "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,$4,$5,$6)",
+        [deviceId, userId, endpoint, "B".repeat(65), "C".repeat(22), lang],
+      );
+      return endpoint;
+    }
+    async function socket(token: string) {
+      if (!deliveryApp.server.listening)
+        await deliveryApp.listen({ port: 0, host: "127.0.0.1" });
+      const address = deliveryApp.server.address();
+      const url =
+        "ws://127.0.0.1:" +
+        (typeof address === "object" && address ? address.port : 0) +
+        "/ws";
+      return (await connectAuth(token, url)).socket;
+    }
+    async function send(
+      sender: { token: string },
+      recipientId: string,
+      clientMsgId = randomId(),
+      recipientWs?: WebSocket,
+    ) {
+      const senderWs = await socket(sender.token);
+      const sent = nextFrame(senderWs, (f) => f.type === "sent");
+      const message = recipientWs
+        ? nextFrame(recipientWs, (f) => f.type === "message")
+        : undefined;
+      sendFrame(senderWs, payload(recipientId, clientMsgId));
+      const sentFrame = await sent;
+      const messageFrame = message ? await message : undefined;
+      senderWs.close();
+      return { sentFrame, messageFrame };
+    }
+    async function waitCalls(count: number) {
+      const deadline = Date.now() + 1500;
+      while (calls.length < count && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    async function pair() {
+      const sender = await createAccount();
+      const recipient = await createAccount();
+      const endpoint = await subscribe(recipient.userId, recipient.deviceId);
+      return { sender, recipient, endpoint };
+    }
+    it("sends a generic push to a subscribed device without a visible tab", async () => {
+      const { sender, recipient, endpoint } = await pair();
+      await send(sender, recipient.userId);
+      await waitCalls(1);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.subscription).toEqual({
+        endpoint,
+        keys: { p256dh: "B".repeat(65), auth: "C".repeat(22) },
+      });
+      expect(JSON.parse(calls[0]!.payload)).toEqual({
+        v: 1,
+        kind: "message",
+        lang: "uk",
+      });
+      expect(calls[0]!.payload).not.toContain(sender.userId);
+      expect(calls[0]!.options).toEqual({
+        TTL: 86400,
+        topic: "msg",
+        urgency: "normal",
+        timeout: 10000,
+      });
+    });
+    it("does not push when the device has a visible tab", async () => {
+      const { sender, recipient } = await pair();
+      const ws = await socket(recipient.token);
+      await send(sender, recipient.userId, randomId(), ws);
+      expect(calls).toHaveLength(0);
+      ws.close();
+    });
+    it("pushes when the connected tab reports it is hidden", async () => {
+      const { sender, recipient } = await pair();
+      const ws = await socket(recipient.token);
+      sendFrame(ws, { type: "visibility", visible: false });
+      await send(sender, recipient.userId, randomId(), ws);
+      await waitCalls(1);
+      expect(calls).toHaveLength(1);
+      sendFrame(ws, { type: "visibility", visible: true });
+      clock += 21_000;
+      await send(sender, recipient.userId, randomId(), ws);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(1);
+      ws.close();
+    });
+    it("decides visibility per device", async () => {
+      const { sender, recipient } = await pair();
+      const other = await registerDevice(recipient.keys);
+      const logged = await loginDevice(other.device);
+      const otherEndpoint = await subscribe(recipient.userId, other.deviceId);
+      const visible = await socket(recipient.token);
+      const hidden = await socket(logged.response.json().token);
+      sendFrame(hidden, { type: "visibility", visible: false });
+      await send(sender, recipient.userId, randomId(), visible);
+      await waitCalls(1);
+      expect(
+        calls.map((c) => (c.subscription as { endpoint: string }).endpoint),
+      ).toEqual([otherEndpoint]);
+      visible.close();
+      hidden.close();
+    });
+    it("does not push for messages to yourself", async () => {
+      const self = await createAccount();
+      await subscribe(self.userId, self.deviceId);
+      await send(self, self.userId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(0);
+    });
+    it("does not push to the sender's own devices", async () => {
+      const { sender, recipient } = await pair();
+      await subscribe(sender.userId, sender.deviceId);
+      await send(sender, recipient.userId);
+      await waitCalls(1);
+      expect(calls).toHaveLength(1);
+      expect(
+        (calls[0]!.subscription as { endpoint: string }).endpoint,
+      ).not.toBe(
+        (
+          await pool!.query(
+            "SELECT endpoint FROM push_subscriptions WHERE user_id=$1",
+            [sender.userId],
+          )
+        ).rows[0]?.endpoint,
+      );
+    });
+    it("does not push for a retried duplicate", async () => {
+      const { sender, recipient } = await pair();
+      const id = randomId();
+      await send(sender, recipient.userId, id);
+      await waitCalls(1);
+      clock += 21_000;
+      await send(sender, recipient.userId, id);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(1);
+    });
+    it("does not push for edits and deletions", async () => {
+      const { sender, recipient } = await pair();
+      const clientMsgId = randomId();
+      await send(sender, recipient.userId, clientMsgId);
+      await waitCalls(1);
+      clock += 21_000;
+      const id = (
+        await pool!.query<{ id: string }>(
+          "SELECT id FROM messages WHERE sender_id=$1 AND client_msg_id=$2",
+          [sender.userId, clientMsgId],
+        )
+      ).rows[0]!.id;
+      await deliveryApp.inject({
+        method: "PUT",
+        url: "/messages/" + id,
+        headers: { authorization: "Bearer " + sender.token },
+        payload: {
+          ciphertext: Buffer.from("edit").toString("base64"),
+          senderCopy: Buffer.from("copy").toString("base64"),
+        },
+      });
+      await deliveryApp.inject({
+        method: "DELETE",
+        url: "/messages/" + id,
+        headers: { authorization: "Bearer " + sender.token },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(1);
+    });
+    it("does not push to revoked devices", async () => {
+      const { sender, recipient } = await pair();
+      await pool!.query(
+        "UPDATE devices SET revoked_at=now() WHERE device_id=$1",
+        [recipient.deviceId],
+      );
+      await pool!.query(
+        "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,'B','C','en')",
+        [recipient.deviceId, recipient.userId, endpointFor()],
+      );
+      await send(sender, recipient.userId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(0);
+    });
+    it("throttles pushes per device", async () => {
+      const { sender, recipient } = await pair();
+      await send(sender, recipient.userId);
+      await send(sender, recipient.userId);
+      await waitCalls(1);
+      expect(calls).toHaveLength(1);
+      clock += 20_000;
+      await send(sender, recipient.userId);
+      await waitCalls(2);
+      expect(calls).toHaveLength(2);
+    });
+    it("removes a subscription the push service reports as gone", async () => {
+      for (const statusCode of [404, 410]) {
+        const { sender, recipient } = await pair();
+        behavior = async () => {
+          throw Object.assign(new Error("private"), { statusCode });
+        };
+        await send(sender, recipient.userId);
+        const deadline = Date.now() + 1500;
+        while (
+          Date.now() < deadline &&
+          (
+            await pool!.query(
+              "SELECT 1 FROM push_subscriptions WHERE device_id=$1",
+              [recipient.deviceId],
+            )
+          ).rowCount
+        )
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(
+          (
+            await pool!.query(
+              "SELECT 1 FROM push_subscriptions WHERE device_id=$1",
+              [recipient.deviceId],
+            )
+          ).rowCount,
+        ).toBe(0);
+      }
+    });
+    it("keeps the subscription and still delivers when the push service fails", async () => {
+      for (const error of [
+        Object.assign(new Error("private"), { statusCode: 500 }),
+        new Error("private"),
+      ]) {
+        const { sender, recipient } = await pair();
+        const callCount = calls.length;
+        behavior = async () => {
+          throw error;
+        };
+        const senderWs = await socket(sender.token);
+        const sent = nextFrame(senderWs, (f) => f.type === "sent");
+        sendFrame(senderWs, payload(recipient.userId));
+        expect((await sent).type).toBe("sent");
+        await waitCalls(callCount + 1);
+        expect(
+          (
+            await pool!.query(
+              "SELECT 1 FROM push_subscriptions WHERE device_id=$1",
+              [recipient.deviceId],
+            )
+          ).rowCount,
+        ).toBe(1);
+        senderWs.close();
+        const recipientWs = await socket(recipient.token);
+        const mailboxMessage = nextFrame(
+          recipientWs,
+          (f) => f.type === "message",
+        );
+        expect((await mailboxMessage).type).toBe("message");
+        recipientWs.close();
+      }
+    });
+    it("does not remove a re-subscribed device after a stale failure", async () => {
+      const { sender, recipient } = await pair();
+      const replacement = endpointFor();
+      behavior = async () => {
+        await pool!.query(
+          "UPDATE push_subscriptions SET endpoint=$2 WHERE device_id=$1",
+          [recipient.deviceId, replacement],
+        );
+        throw Object.assign(new Error("private"), { statusCode: 410 });
+      };
+      await send(sender, recipient.userId);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(
+        (
+          await pool!.query(
+            "SELECT endpoint FROM push_subscriptions WHERE device_id=$1",
+            [recipient.deviceId],
+          )
+        ).rows[0]?.endpoint,
+      ).toBe(replacement);
+    });
+    it("does not wait for push delivery", async () => {
+      const { sender, recipient } = await pair();
+      const ws = await socket(recipient.token);
+      behavior = () => new Promise(() => {});
+      const result = await send(sender, recipient.userId, randomId(), ws);
+      expect(result.messageFrame?.type).toBe("message");
+      expect(result.sentFrame.type).toBe("sent");
+      ws.close();
+    });
+    it("ignores the visibility frame with an invalid shape", async () => {
+      const { sender, recipient } = await pair();
+      const ws = await socket(recipient.token);
+      for (const frame of [
+        { type: "visibility" },
+        { type: "visibility", visible: "yes" },
+        { type: "visibility", visible: true, extra: 1 },
+      ]) {
+        const error = nextFrame(ws, (f) => f.type === "error");
+        sendFrame(ws, frame);
+        expect((await error).code).toBe("invalid_frame");
+      }
+      sendFrame(ws, { type: "visibility", visible: true });
+      await send(sender, recipient.userId, randomId(), ws);
+      expect(calls).toHaveLength(0);
+      ws.close();
+    });
+    it("does not push when VAPID is disabled", async () => {
+      const disabled = await buildApp({
+        databaseUrl: databaseUrl!,
+        vapid: null,
+        trustProxy: true,
+        pushSend: async (subscription, body, options) => {
+          calls.push({ subscription, payload: body, options });
+        },
+      });
+      try {
+        const sender = await createAccount();
+        const recipient = await createAccount();
+        await pool!.query(
+          "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,'B','C','en')",
+          [recipient.deviceId, recipient.userId, endpointFor()],
+        );
+        if (!disabled.server.listening)
+          await disabled.listen({ port: 0, host: "127.0.0.1" });
+        const address = disabled.server.address();
+        const url =
+          "ws://127.0.0.1:" +
+          (typeof address === "object" && address ? address.port : 0) +
+          "/ws";
+        const ws = (await connectAuth(sender.token, url)).socket;
+        const sent = nextFrame(ws, (f) => f.type === "sent");
+        sendFrame(ws, payload(recipient.userId));
+        expect((await sent).type).toBe("sent");
+        expect(calls).toHaveLength(0);
+        ws.close();
+      } finally {
+        await disabled.close();
+      }
+    });
+  });
 });

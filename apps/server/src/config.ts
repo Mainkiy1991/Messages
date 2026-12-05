@@ -10,9 +10,18 @@ const schema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
-  VAPID_PUBLIC_KEY: z.string().optional(),
-  VAPID_PRIVATE_KEY: z.string().optional(),
-  VAPID_SUBJECT: z.string().optional(),
+  VAPID_PUBLIC_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  VAPID_PRIVATE_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  VAPID_SUBJECT: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
 });
 
 const allowedOriginError =
