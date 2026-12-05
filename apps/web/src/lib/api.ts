@@ -485,6 +485,41 @@ export function putContacts(
   });
 }
 
+export type PushSubscriptionBody = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  lang: "ru" | "en" | "uk";
+};
+
+export function getPushConfig(token: string, fetcher: FetchLike = fetch) {
+  return request<{ enabled: boolean; publicKey?: string }>(
+    fetcher,
+    "/push/config",
+    token,
+  );
+}
+
+export function putPushSubscription(
+  token: string,
+  body: PushSubscriptionBody,
+  fetcher: FetchLike = fetch,
+) {
+  return request<void>(fetcher, "/push/subscription", token, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function deletePushSubscription(
+  token: string,
+  fetcher: FetchLike = fetch,
+) {
+  return request<void>(fetcher, "/push/subscription", token, {
+    method: "DELETE",
+  });
+}
+
 export function getProfile(token: string, fetcher: FetchLike = fetch) {
   return request<ProfileResponse>(fetcher, "/profile", token);
 }
