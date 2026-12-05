@@ -4,7 +4,15 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import pg from "pg";
 import WebSocket from "ws";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   bytesToHex,
   deviceIdFromPublicKey,
@@ -55,7 +63,7 @@ suite("server authentication (PostgreSQL)", () => {
 
   beforeAll(async () => {
     await pool!.query(
-      "DROP TABLE IF EXISTS conversation_clears, presence, read_markers, profile_shares, profiles, contact_books, messages, devices, sessions, users, schema_migrations CASCADE",
+      "DROP TABLE IF EXISTS conversation_clears, presence, read_markers, profile_shares, profiles, contact_books, messages, push_subscriptions, devices, sessions, users, schema_migrations CASCADE",
     );
     await pool!.query("DROP SEQUENCE IF EXISTS messages_change_seq");
     await pool!.query(
@@ -146,6 +154,17 @@ suite("server authentication (PostgreSQL)", () => {
     await pool!.query(
       await readFile(
         join(import.meta.dirname, "..", "migrations", "013_profiles.sql"),
+        "utf8",
+      ),
+    );
+    await pool!.query(
+      await readFile(
+        join(
+          import.meta.dirname,
+          "..",
+          "migrations",
+          "014_push_subscriptions.sql",
+        ),
         "utf8",
       ),
     );
@@ -6627,5 +6646,342 @@ suite("server authentication (PostgreSQL)", () => {
     });
     expect(await ended).toMatchObject({ reason: "peer_offline" });
     b2.close();
+  });
+  describe("push subscriptions", () => {
+    const vapid = {
+      publicKey: Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString(
+        "base64url",
+      ),
+      privateKey: randomBytes(32).toString("base64url"),
+      subject: "mailto:test@example.com",
+    };
+    let pushApp: Awaited<ReturnType<typeof buildApp>>;
+    beforeAll(async () => {
+      pushApp = await buildApp({
+        databaseUrl: databaseUrl!,
+        trustProxy: true,
+        vapid,
+      });
+    });
+    beforeEach(async () => {
+      await pool!.query("DELETE FROM push_subscriptions");
+    });
+    afterAll(async () => {
+      await pushApp?.close();
+    });
+    let pushRequestIp = 1;
+    const endpoint = () => "https://fcm.googleapis.com/send/" + randomUUID();
+    const payload = (
+      url = endpoint(),
+      overrides: Record<string, unknown> = {},
+    ) => ({
+      endpoint: url,
+      keys: { p256dh: "B".repeat(65), auth: "C".repeat(22) },
+      lang: "en",
+      ...overrides,
+    });
+    const auth = (token: string, extra: Record<string, string> = {}) => ({
+      authorization: "Bearer " + token,
+      ...extra,
+    });
+    async function save(
+      target: Awaited<ReturnType<typeof buildApp>>,
+      token: string,
+      body: Record<string, unknown>,
+      forwardedFor = "203.0." +
+        Math.floor(pushRequestIp / 250) +
+        "." +
+        ((pushRequestIp++ % 250) + 1),
+    ) {
+      return await target.inject({
+        method: "PUT",
+        url: "/push/subscription",
+        headers: auth(token, { "x-forwarded-for": forwardedFor }),
+        payload: body,
+      });
+    }
+    it("requires authentication for push config", async () => {
+      expect(
+        (await app.inject({ method: "GET", url: "/push/config" })).statusCode,
+      ).toBe(401);
+    });
+    it("reports push as disabled without VAPID keys", async () => {
+      const a = await createAccount();
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/push/config",
+            headers: auth(a.token),
+          })
+        ).json(),
+      ).toEqual({ enabled: false });
+    });
+    it("returns only the public key when push is enabled", async () => {
+      const a = await createAccount();
+      const response = await pushApp.inject({
+        method: "GET",
+        url: "/push/config",
+        headers: auth(a.token),
+      });
+      expect(response.json()).toEqual({
+        enabled: true,
+        publicKey: vapid.publicKey,
+      });
+      expect(Object.keys(response.json()).sort()).toEqual([
+        "enabled",
+        "publicKey",
+      ]);
+      expect(response.body).not.toContain(vapid.privateKey);
+      expect(response.body).not.toContain(vapid.subject);
+    });
+    it("stores a push subscription for the current device", async () => {
+      const a = await createAccount(),
+        body = payload();
+      expect((await save(pushApp, a.token, body)).statusCode).toBe(204);
+      const row = await pool!.query(
+        "SELECT device_id,user_id,endpoint,p256dh,auth,lang FROM push_subscriptions WHERE device_id=$1",
+        [a.deviceId],
+      );
+      expect(row.rows[0]).toEqual({
+        device_id: a.deviceId,
+        user_id: a.userId,
+        endpoint: body.endpoint,
+        p256dh: body.keys.p256dh,
+        auth: body.keys.auth,
+        lang: body.lang,
+      });
+    });
+    it("updates the subscription of the same device", async () => {
+      const a = await createAccount(),
+        first = payload();
+      await save(pushApp, a.token, first);
+      const second = payload(undefined, {
+        lang: "uk",
+        keys: { p256dh: "D".repeat(65), auth: "E".repeat(22) },
+      });
+      expect((await save(pushApp, a.token, second)).statusCode).toBe(204);
+      const rows = await pool!.query(
+        "SELECT endpoint,p256dh,auth,lang FROM push_subscriptions WHERE device_id=$1",
+        [a.deviceId],
+      );
+      expect(rows.rows).toEqual([
+        {
+          endpoint: second.endpoint,
+          p256dh: second.keys.p256dh,
+          auth: second.keys.auth,
+          lang: "uk",
+        },
+      ]);
+    });
+    it("moves an endpoint from another device", async () => {
+      const a = await createAccount(),
+        b = await createAccount(),
+        body = payload();
+      await save(pushApp, a.token, body);
+      expect((await save(pushApp, b.token, body)).statusCode).toBe(204);
+      const rows = await pool!.query(
+        "SELECT device_id FROM push_subscriptions WHERE endpoint=$1",
+        [body.endpoint],
+      );
+      expect(rows.rows).toEqual([{ device_id: b.deviceId }]);
+    });
+    it("rejects invalid subscription bodies", async () => {
+      const a = await createAccount(),
+        valid = payload();
+      const bad = [
+        payload("https://evil.example/"),
+        payload("http://fcm.googleapis.com/a"),
+        { endpoint: valid.endpoint, lang: "en" },
+        payload(undefined, { keys: { p256dh: "!", auth: "C" } }),
+        payload(undefined, { keys: { p256dh: "B", auth: "C".repeat(65) } }),
+        payload(undefined, { lang: "de" }),
+        { ...valid, extra: true },
+        payload("https://fcm.googleapis.com/" + "a".repeat(2050)),
+      ];
+      for (const body of bad) {
+        const response = await save(pushApp, a.token, body);
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toEqual({ error: "invalid_request" });
+      }
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int AS count FROM push_subscriptions",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    });
+    it("rejects subscription changes without a token", async () => {
+      expect(
+        (
+          await app.inject({
+            method: "PUT",
+            url: "/push/subscription",
+            payload: payload(),
+          })
+        ).statusCode,
+      ).toBe(401);
+    });
+    it("rejects subscriptions from a session without a device", async () => {
+      const a = await createAccount(),
+        token = await insertLegacySession(a.userId);
+      const response = await save(pushApp, token, payload());
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: "device_required" });
+    });
+    it("refuses a subscription from a revoked device", async () => {
+      const a = await createAccount();
+      await pool!.query(
+        "UPDATE devices SET revoked_at=now() WHERE device_id=$1",
+        [a.deviceId],
+      );
+      const response = await save(pushApp, a.token, payload());
+      expect(response.statusCode).toBe(401);
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int AS count FROM push_subscriptions",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    });
+    it("rejects subscriptions when push is disabled", async () => {
+      const a = await createAccount(),
+        response = await save(app, a.token, payload());
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toEqual({ error: "push_unavailable" });
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int AS count FROM push_subscriptions",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    });
+    it("deletes only the current device subscription", async () => {
+      const a = await createAccount(),
+        b = await createAccount();
+      await save(pushApp, a.token, payload());
+      await save(pushApp, b.token, payload());
+      const del = () =>
+        pushApp.inject({
+          method: "DELETE",
+          url: "/push/subscription",
+          headers: auth(a.token),
+        });
+      expect((await del()).statusCode).toBe(204);
+      expect((await del()).statusCode).toBe(204);
+      expect(
+        (await pool!.query("SELECT device_id FROM push_subscriptions")).rows,
+      ).toEqual([{ device_id: b.deviceId }]);
+    });
+    it("rejects subscription removal without a token", async () => {
+      expect(
+        (await pushApp.inject({ method: "DELETE", url: "/push/subscription" }))
+          .statusCode,
+      ).toBe(401);
+    });
+    it("removes the subscription on logout", async () => {
+      const a = await createAccount();
+      await save(pushApp, a.token, payload());
+      expect(
+        (
+          await pushApp.inject({
+            method: "POST",
+            url: "/auth/logout",
+            headers: auth(a.token),
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(204);
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int AS count FROM push_subscriptions WHERE device_id=$1",
+            [a.deviceId],
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    });
+    it("removes the subscription when another device is revoked", async () => {
+      const a = await createAccount(),
+        other = await registerDevice(a.keys);
+      await save(pushApp, a.token, payload());
+      await pool!.query(
+        "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,'B','C','en')",
+        [other.deviceId, a.userId, endpoint()],
+      );
+      expect(
+        (
+          await pushApp.inject({
+            method: "DELETE",
+            url: "/devices/" + other.deviceId,
+            headers: auth(a.token),
+          })
+        ).statusCode,
+      ).toBe(204);
+      expect(
+        (
+          await pool!.query(
+            "SELECT device_id FROM push_subscriptions WHERE user_id=$1",
+            [a.userId],
+          )
+        ).rows,
+      ).toEqual([{ device_id: a.deviceId }]);
+    });
+    it("removes other subscriptions on revoke-others", async () => {
+      const a = await createAccount(),
+        other = await registerDevice(a.keys);
+      await save(pushApp, a.token, payload());
+      await pool!.query(
+        "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,'B','C','en')",
+        [other.deviceId, a.userId, endpoint()],
+      );
+      expect(
+        (
+          await pushApp.inject({
+            method: "POST",
+            url: "/devices/revoke-others",
+            headers: auth(a.token),
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await pool!.query(
+            "SELECT device_id FROM push_subscriptions WHERE user_id=$1",
+            [a.userId],
+          )
+        ).rows,
+      ).toEqual([{ device_id: a.deviceId }]);
+    });
+    it("cascades subscription removal with the device and user rows", async () => {
+      const a = await createAccount(),
+        b = await createAccount();
+      await pool!.query(
+        "INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang) VALUES($1,$2,$3,'B','C','en'),($4,$5,$6,'B','C','en')",
+        [a.deviceId, a.userId, endpoint(), b.deviceId, b.userId, endpoint()],
+      );
+      await pool!.query("DELETE FROM devices WHERE device_id=$1", [a.deviceId]);
+      await pool!.query("DELETE FROM users WHERE id=$1", [b.userId]);
+      expect(
+        (
+          await pool!.query(
+            "SELECT count(*)::int AS count FROM push_subscriptions",
+          )
+        ).rows[0].count,
+      ).toBe(0);
+    });
+    it("limits subscription changes", async () => {
+      const a = await createAccount();
+      const forwardedFor = "198.19.0.1";
+      for (let i = 0; i < 31; i++) {
+        const r = await save(pushApp, a.token, payload(), forwardedFor);
+        expect(r.statusCode).toBe(i < 30 ? 204 : 429);
+        if (i === 30) expect(r.json()).toEqual({ error: "rate_limited" });
+      }
+    });
   });
 });

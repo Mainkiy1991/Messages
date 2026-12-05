@@ -10,6 +10,9 @@ const schema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((value) => value === "true"),
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().optional(),
 });
 
 const allowedOriginError =
@@ -44,6 +47,43 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   }
   const parsed = result.data;
   const production = parsed.NODE_ENV === "production";
+  const hasPublicKey = parsed.VAPID_PUBLIC_KEY !== undefined;
+  const hasPrivateKey = parsed.VAPID_PRIVATE_KEY !== undefined;
+  if (hasPublicKey !== hasPrivateKey) {
+    throw new Error(
+      "Invalid server configuration: VAPID public and private keys must be configured together",
+    );
+  }
+  let VAPID: { publicKey: string; privateKey: string; subject: string } | null =
+    null;
+  if (hasPublicKey && hasPrivateKey) {
+    const publicKey = parsed.VAPID_PUBLIC_KEY!;
+    const privateKey = parsed.VAPID_PRIVATE_KEY!;
+    const validBase64Url = (value: string) => /^[A-Za-z0-9_-]+$/u.test(value);
+    let publicBytes: Buffer | null = null;
+    let privateBytes: Buffer | null = null;
+    if (validBase64Url(publicKey))
+      publicBytes = Buffer.from(publicKey, "base64url");
+    if (validBase64Url(privateKey))
+      privateBytes = Buffer.from(privateKey, "base64url");
+    if (
+      !publicBytes ||
+      publicBytes.length !== 65 ||
+      publicBytes[0] !== 0x04 ||
+      !privateBytes ||
+      privateBytes.length !== 32
+    ) {
+      throw new Error("Invalid server configuration: malformed VAPID keys");
+    }
+    const subject =
+      parsed.VAPID_SUBJECT ?? "https://github.com/Mainkiy1991/Messages";
+    if (!subject.startsWith("https://") && !subject.startsWith("mailto:")) {
+      throw new Error(
+        "Invalid server configuration: VAPID_SUBJECT must start with https:// or mailto:",
+      );
+    }
+    VAPID = { publicKey, privateKey, subject };
+  }
   if (production && !parsed.DATABASE_URL)
     throw new Error(
       "Invalid server configuration: DATABASE_URL is required in production",
@@ -67,5 +107,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     DATABASE_URL: parsed.DATABASE_URL ?? "",
     ALLOWED_ORIGINS: origins,
     TRUST_PROXY: parsed.TRUST_PROXY,
+    VAPID,
   };
 }
