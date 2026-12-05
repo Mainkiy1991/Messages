@@ -28,6 +28,9 @@ import {
   revokeOtherDevices,
   getProfile,
   putProfile,
+  getPushConfig,
+  putPushSubscription,
+  deletePushSubscription,
   putProfileShare,
   getPeerProfile,
   getProfiles,
@@ -561,5 +564,53 @@ describe("delete conversation API", () => {
     expect(headers.get("Authorization")).toBe("Bearer session-token");
     expect(requestInit?.body).toBe("{}");
     expect(result).toEqual({ erased: 3, clearedBeforeSeq: "100" });
+  });
+});
+
+describe("push subscription API", () => {
+  it("requests the push config with the session token", async () => {
+    let captured: { url: string; init?: RequestInit } | undefined;
+    await getPushConfig("session-token", async (input, init) => {
+      captured = { url: String(input), init };
+      return Response.json({ enabled: false });
+    });
+    expect(captured?.url.endsWith("/push/config")).toBe(true);
+    expect(captured?.init?.method ?? "GET").toBe("GET");
+    expect(new Headers(captured?.init?.headers).get("Authorization")).toBe(
+      "Bearer session-token",
+    );
+  });
+  it("sends the push subscription body with PUT", async () => {
+    let captured: { url: string; init?: RequestInit } | undefined;
+    const body = {
+      endpoint: "https://push.example/endpoint",
+      keys: { p256dh: "public", auth: "secret" },
+      lang: "uk" as const,
+    };
+    await putPushSubscription("session-token", body, async (input, init) => {
+      captured = { url: String(input), init };
+      return new Response(null, { status: 204 });
+    });
+    expect(captured?.url.endsWith("/push/subscription")).toBe(true);
+    expect(captured?.init?.method).toBe("PUT");
+    expect(new Headers(captured?.init?.headers).get("Authorization")).toBe(
+      "Bearer session-token",
+    );
+    expect(new Headers(captured?.init?.headers).get("Content-Type")).toBe(
+      "application/json",
+    );
+    expect(JSON.parse(String(captured?.init?.body))).toEqual(body);
+  });
+  it("removes the push subscription with DELETE", async () => {
+    let captured: { url: string; init?: RequestInit } | undefined;
+    await deletePushSubscription("session-token", async (input, init) => {
+      captured = { url: String(input), init };
+      return new Response(null, { status: 204 });
+    });
+    expect(captured?.url.endsWith("/push/subscription")).toBe(true);
+    expect(captured?.init?.method).toBe("DELETE");
+    expect(new Headers(captured?.init?.headers).get("Authorization")).toBe(
+      "Bearer session-token",
+    );
   });
 });

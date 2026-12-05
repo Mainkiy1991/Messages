@@ -214,6 +214,16 @@ export class ChatConnection {
     if (this.authenticated) this.sendPresenceSubscriptions();
   }
 
+  private sendVisibility(): void {
+    if (this.authenticated && this.socket && this.active)
+      this.socket.send(
+        JSON.stringify({
+          type: "visibility",
+          visible: this.isHeartbeatVisible(),
+        }),
+      );
+  }
+
   private sendPresenceSubscriptions(): void {
     if (
       !this.presenceConfigured ||
@@ -341,6 +351,7 @@ export class ChatConnection {
       this.setState("connected");
       this.startHeartbeat();
       this.sendPresenceSubscriptions();
+      this.sendVisibility();
       if (!this.sendingPaused)
         for (const pending of this.outbox.values()) this.sendPending(pending);
       return;
@@ -553,6 +564,7 @@ export class ChatConnection {
   }
 
   private readonly onVisibilityChange = (): void => {
+    this.sendVisibility();
     if (!this.isHeartbeatVisible()) {
       if (this.heartbeatIdleTimer)
         callClearTimer(this.clearTimer, this.heartbeatIdleTimer);

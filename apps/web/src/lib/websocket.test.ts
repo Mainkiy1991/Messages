@@ -466,8 +466,12 @@ describe("websocket chat connection", () => {
     expect(JSON.parse(socket.sent[0]!).type).toBe("auth");
     expect(socket.sent).toHaveLength(1);
     socket.frame({ type: "auth_ok", userId: "0".repeat(64) });
-    await waitFor(() => socket.sent.length === 2);
-    expect(JSON.parse(socket.sent[1]!)).toEqual(outgoing);
+    await waitFor(() => socket.sent.length === 3);
+    expect(JSON.parse(socket.sent[1]!)).toEqual({
+      type: "visibility",
+      visible: false,
+    });
+    expect(JSON.parse(socket.sent[2]!)).toEqual(outgoing);
     connection.stop();
   });
 
@@ -510,10 +514,11 @@ describe("websocket chat connection", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets[0]!.sent.map((value) => JSON.parse(value).type)).toEqual([
       "auth",
+      "visibility",
     ]);
 
     connection.setSendingPaused(false);
-    expect(JSON.parse(sockets[0]!.sent[1]!)).toEqual(outgoing);
+    expect(JSON.parse(sockets[0]!.sent[2]!)).toEqual(outgoing);
     connection.clearPeer(outgoing.to);
     sockets[0]!.close();
     await vi.advanceTimersByTimeAsync(800);
@@ -523,6 +528,7 @@ describe("websocket chat connection", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(sockets[1]!.sent.map((value) => JSON.parse(value).type)).toEqual([
       "auth",
+      "visibility",
     ]);
     connection.stop();
     vi.useRealTimers();
@@ -973,5 +979,99 @@ describe("websocket chat connection", () => {
     expect(batches.map((ids) => ids.length)).toEqual([200, 5]);
     expect(batches.every((ids) => ids.length <= 200)).toBe(true);
     connection.stop();
+  });
+});
+
+describe("websocket visibility reporting", () => {
+  async function connectionWithDocument(
+    initial: DocumentVisibilityState = "visible",
+  ) {
+    const socket = new FakeSocket();
+    const keys = deriveKeys(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    );
+    const doc = new EventTarget() as Document;
+    let visibilityState = initial;
+    Object.defineProperty(doc, "visibilityState", {
+      get: () => visibilityState,
+    });
+    const connection = new ChatConnection(
+      keys,
+      {
+        token: "a".repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: userIdFromPublicKey(keys.identity.publicKey),
+      },
+      { onState: vi.fn(), onFrame: vi.fn() },
+      { socketFactory: () => socket, document: doc },
+    );
+    connection.start();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    socket.open();
+    return {
+      socket,
+      doc,
+      connection,
+      setVisibility: (value: DocumentVisibilityState) => {
+        visibilityState = value;
+      },
+    };
+  }
+  const visibilityFrames = (socket: FakeSocket) =>
+    socket.sent
+      .map((value) => JSON.parse(value) as { type: string; visible?: boolean })
+      .filter((frame) => frame.type === "visibility");
+
+  it("reports a visible tab after authentication", async () => {
+    const { socket, connection } = await connectionWithDocument("visible");
+    expect(visibilityFrames(socket)).toEqual([]);
+    socket.frame({ type: "auth_ok" });
+    await waitFor(() => visibilityFrames(socket).length === 1);
+    expect(visibilityFrames(socket)).toEqual([
+      { type: "visibility", visible: true },
+    ]);
+    const types = socket.sent.map((value) => JSON.parse(value).type);
+    expect(types.indexOf("visibility")).toBeGreaterThan(types.indexOf("auth"));
+    connection.stop();
+  });
+  it("reports a hidden tab after authentication", async () => {
+    const { socket, connection } = await connectionWithDocument("hidden");
+    socket.frame({ type: "auth_ok" });
+    await waitFor(() => visibilityFrames(socket).length === 1);
+    expect(visibilityFrames(socket)).toEqual([
+      { type: "visibility", visible: false },
+    ]);
+    connection.stop();
+  });
+  it("reports every visibility change", async () => {
+    const { socket, doc, connection, setVisibility } =
+      await connectionWithDocument("visible");
+    socket.frame({ type: "auth_ok" });
+    await waitFor(() => visibilityFrames(socket).length === 1);
+    setVisibility("hidden");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    setVisibility("visible");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(visibilityFrames(socket)).toEqual([
+      { type: "visibility", visible: true },
+      { type: "visibility", visible: false },
+      { type: "visibility", visible: true },
+    ]);
+    connection.stop();
+  });
+  it("does not report visibility before authentication or after stop", async () => {
+    const { socket, doc, connection, setVisibility } =
+      await connectionWithDocument("visible");
+    setVisibility("hidden");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(visibilityFrames(socket)).toEqual([]);
+    socket.frame({ type: "auth_ok" });
+    await waitFor(() => visibilityFrames(socket).length === 1);
+    connection.stop();
+    setVisibility("visible");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(visibilityFrames(socket)).toEqual([
+      { type: "visibility", visible: false },
+    ]);
   });
 });
