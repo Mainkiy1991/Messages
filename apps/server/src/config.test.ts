@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "./config.js";
 
@@ -99,4 +100,97 @@ describe("loadConfig", () => {
       expect(() => loadConfig(env)).not.toThrow(/postgresql|site\.example/u);
     },
   );
+  it("has no VAPID config by default", () => {
+    expect(loadConfig({ DATABASE_URL: databaseUrl }).VAPID).toBeNull();
+  });
+  it("parses a valid VAPID key pair with the default subject", () => {
+    const publicBytes = randomBytes(65);
+    publicBytes[0] = 0x04;
+    const publicKey = publicBytes.toString("base64url");
+    const privateKey = randomBytes(32).toString("base64url");
+    expect(
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: publicKey,
+        VAPID_PRIVATE_KEY: privateKey,
+      }).VAPID,
+    ).toEqual({
+      publicKey,
+      privateKey,
+      subject: "https://github.com/Mainkiy1991/Messages",
+    });
+  });
+  it("rejects a VAPID key without its pair", () => {
+    expect(() =>
+      loadConfig({
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: randomBytes(65).toString("base64url"),
+      }),
+    ).toThrow("VAPID public and private keys must be configured together");
+  });
+  it("rejects malformed VAPID keys", () => {
+    const goodPublic = Buffer.concat([
+      Buffer.from([4]),
+      randomBytes(64),
+    ]).toString("base64url");
+    const goodPrivate = randomBytes(32).toString("base64url");
+    for (const [publicKey, privateKey] of [
+      [randomBytes(64).toString("base64url"), goodPrivate],
+      [
+        Buffer.concat([Buffer.from([3]), randomBytes(64)]).toString(
+          "base64url",
+        ),
+        goodPrivate,
+      ],
+      [goodPublic, randomBytes(31).toString("base64url")],
+      [goodPublic + "!", goodPrivate],
+      [goodPublic + "=", goodPrivate],
+    ]) {
+      let message = "";
+      try {
+        loadConfig({
+          DATABASE_URL: databaseUrl,
+          VAPID_PUBLIC_KEY: publicKey,
+          VAPID_PRIVATE_KEY: privateKey,
+        });
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toContain("malformed VAPID keys");
+      expect(message).not.toContain(publicKey);
+      expect(message).not.toContain(privateKey);
+    }
+  });
+  it("rejects an invalid VAPID subject", () => {
+    const publicKey = Buffer.concat([
+      Buffer.from([4]),
+      randomBytes(64),
+    ]).toString("base64url");
+    const privateKey = randomBytes(32).toString("base64url");
+    for (const subject of ["http://example.com", "example.com"])
+      expect(() =>
+        loadConfig({
+          DATABASE_URL: databaseUrl,
+          VAPID_PUBLIC_KEY: publicKey,
+          VAPID_PRIVATE_KEY: privateKey,
+          VAPID_SUBJECT: subject,
+        }),
+      ).toThrow("VAPID_SUBJECT");
+  });
+  it("accepts https and mailto VAPID subjects", () => {
+    const publicKey = Buffer.concat([
+      Buffer.from([4]),
+      randomBytes(64),
+    ]).toString("base64url");
+    const privateKey = randomBytes(32).toString("base64url");
+    for (const subject of ["https://example.com", "mailto:admin@example.com"])
+      expect(
+        loadConfig({
+          DATABASE_URL: databaseUrl,
+          VAPID_PUBLIC_KEY: publicKey,
+          VAPID_PRIVATE_KEY: privateKey,
+          VAPID_SUBJECT: subject,
+        }).VAPID?.subject,
+      ).toBe(subject);
+  });
 });

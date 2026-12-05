@@ -19,6 +19,7 @@ import {
 } from "@messages/crypto";
 import { z } from "zod";
 import { loadConfig } from "./config.js";
+import { isAllowedPushEndpoint } from "./push-endpoint.js";
 import {
   closeWebSocketsForToken,
   contactsUpdatedSchema,
@@ -127,6 +128,22 @@ const profileSchema = z
       ),
   })
   .strict();
+const base64UrlKeySchema = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9_-]+$/u);
+const pushSubscriptionSchema = z
+  .object({
+    endpoint: z.string().min(1).max(2048),
+    keys: z
+      .object({
+        p256dh: base64UrlKeySchema.max(128),
+        auth: base64UrlKeySchema.max(64),
+      })
+      .strict(),
+    lang: z.enum(["ru", "en", "uk"]),
+  })
+  .strict();
 const profileWrapSchema = z
   .object({
     wrap: z
@@ -209,6 +226,7 @@ export async function buildApp(options: {
   wsAuthTimeoutMs?: number;
   wsBatchSize?: number;
   profileSharesLimit?: number;
+  vapid?: { publicKey: string; privateKey: string; subject: string } | null;
 }): Promise<FastifyInstance> {
   const config = loadConfig({
     ...process.env,
@@ -632,6 +650,82 @@ export async function buildApp(options: {
     );
     return result.rows[0];
   });
+  const vapid = options.vapid === undefined ? config.VAPID : options.vapid;
+  app.get(
+    "/push/config",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+    },
+    async () =>
+      vapid
+        ? { enabled: true, publicKey: vapid.publicKey }
+        : { enabled: false },
+  );
+  app.put(
+    "/push/subscription",
+    {
+      preHandler: authenticate,
+      bodyLimit: 4 * 1024,
+      config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      if (!vapid) return reply.code(503).send({ error: "push_unavailable" });
+      if (request.deviceId === null)
+        return reply.code(400).send({ error: "device_required" });
+      const parsed = pushSubscriptionSchema.safeParse(request.body);
+      if (!parsed.success || !isAllowedPushEndpoint(parsed.data.endpoint))
+        return reply.code(400).send({ error: "invalid_request" });
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          "DELETE FROM push_subscriptions WHERE endpoint=$2 AND device_id<>$1",
+          [request.deviceId, parsed.data.endpoint],
+        );
+        const inserted = await client.query(
+          `INSERT INTO push_subscriptions(device_id,user_id,endpoint,p256dh,auth,lang)
+           SELECT $1,$2,$3,$4,$5,$6 FROM devices
+           WHERE device_id=$1 AND revoked_at IS NULL
+           ON CONFLICT (device_id) DO UPDATE SET user_id=EXCLUDED.user_id, endpoint=EXCLUDED.endpoint, p256dh=EXCLUDED.p256dh, auth=EXCLUDED.auth, lang=EXCLUDED.lang, updated_at=now()`,
+          [
+            request.deviceId,
+            request.userId,
+            parsed.data.endpoint,
+            parsed.data.keys.p256dh,
+            parsed.data.keys.auth,
+            parsed.data.lang,
+          ],
+        );
+        if (!inserted.rowCount) {
+          await client.query("ROLLBACK");
+          return reply.code(401).send({ error: "unauthorized" });
+        }
+        await client.query("COMMIT");
+        return reply.code(204).send();
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+  );
+  app.delete(
+    "/push/subscription",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      if (request.deviceId !== null)
+        await pool.query("DELETE FROM push_subscriptions WHERE device_id=$1", [
+          request.deviceId,
+        ]);
+      return reply.code(204).send();
+    },
+  );
+
   app.get(
     "/devices",
     {
