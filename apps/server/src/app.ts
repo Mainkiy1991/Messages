@@ -21,6 +21,11 @@ import { z } from "zod";
 import { loadConfig } from "./config.js";
 import { isAllowedPushEndpoint } from "./push-endpoint.js";
 import {
+  createPushNotifier,
+  createWebPushSender,
+  type PushSendFn,
+} from "./push.js";
+import {
   closeWebSocketsForToken,
   contactsUpdatedSchema,
   conversationClearedSchema,
@@ -227,6 +232,8 @@ export async function buildApp(options: {
   wsBatchSize?: number;
   profileSharesLimit?: number;
   vapid?: { publicKey: string; privateKey: string; subject: string } | null;
+  pushSend?: PushSendFn;
+  pushThrottleMs?: number;
 }): Promise<FastifyInstance> {
   const config = loadConfig({
     ...process.env,
@@ -237,6 +244,7 @@ export async function buildApp(options: {
         : String(options.trustProxy),
   });
   const now = options.now ?? Date.now;
+  const vapid = options.vapid === undefined ? config.VAPID : options.vapid;
   const pool = new Pool({
     connectionString: config.DATABASE_URL,
     connectionTimeoutMillis: 10_000,
@@ -353,10 +361,20 @@ export async function buildApp(options: {
     await pool.end();
   });
 
+  const push = vapid
+    ? createPushNotifier({
+        pool,
+        send: options.pushSend ?? createWebPushSender(vapid),
+        now,
+        throttleMs: options.pushThrottleMs,
+        logger: app.log,
+      })
+    : undefined;
   const messageHub = await registerWebSocket(app, pool, {
     origins: config.ALLOWED_ORIGINS,
     authTimeoutMs: options.wsAuthTimeoutMs,
     batchSize: options.wsBatchSize,
+    push,
   });
   app.get(
     "/health",
@@ -650,7 +668,6 @@ export async function buildApp(options: {
     );
     return result.rows[0];
   });
-  const vapid = options.vapid === undefined ? config.VAPID : options.vapid;
   app.get(
     "/push/config",
     {

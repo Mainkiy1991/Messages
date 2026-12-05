@@ -11,6 +11,7 @@ import {
   type CallKind,
 } from "./calls.js";
 import { MAX_CONVERSATIONS } from "@messages/shared";
+import type { PushNotifier } from "./push.js";
 
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/u;
 const HEARTBEAT_RESPONSE_INTERVAL_MS = 4_000;
@@ -62,6 +63,9 @@ const presenceSubscribeSchema = z
       .array(z.string().regex(/^[0-9a-f]{64}$/u))
       .max(MAX_CONVERSATIONS),
   })
+  .strict();
+const visibilitySchema = z
+  .object({ type: z.literal("visibility"), visible: z.boolean() })
   .strict();
 const sequenceValueSchema = z
   .string()
@@ -145,6 +149,7 @@ type Connection = {
   deviceId: string | null;
   tokenHash: string;
   alive: boolean;
+  visible: boolean;
   peerIds: Set<string>;
   endpoint: string;
 };
@@ -154,6 +159,7 @@ type WsOptions = {
   batchSize?: number;
   maxConnectionsPerUser?: number;
   maxPayload?: number;
+  push?: PushNotifier;
 };
 
 function tokenHash(token: string) {
@@ -628,6 +634,7 @@ export async function registerWebSocket(
               deviceId,
               tokenHash: hash,
               alive: true,
+              visible: true,
               peerIds: new Set(),
               endpoint: String(++nextCallEndpoint),
             };
@@ -694,6 +701,15 @@ export async function registerWebSocket(
               return;
             lastHeartbeatResponseAt = time;
             socket.send(JSON.stringify({ type: "pong" }));
+            return;
+          }
+          if (type === "visibility") {
+            const parsed = visibilitySchema.safeParse(frame);
+            if (!parsed.success) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            connection!.visible = parsed.data.visible;
             return;
           }
           if (type === "presence_subscribe") {
@@ -866,6 +882,25 @@ export async function registerWebSocket(
                   createdAt,
                   seq: row.seq,
                 });
+                if (options.push && row.recipient_id !== row.sender_id) {
+                  void options.push
+                    .notifyNewMessage(row.recipient_id, (deviceId) =>
+                      [...(perUser.get(row.recipient_id) ?? [])].some(
+                        (connection) =>
+                          connection.deviceId === deviceId &&
+                          connection.visible,
+                      ),
+                    )
+                    .catch((error: unknown) =>
+                      app.log.error(
+                        {
+                          errorType:
+                            error instanceof Error ? error.name : typeof error,
+                        },
+                        "Push notification failed",
+                      ),
+                    );
+                }
               }
               if (!wasVisible)
                 await notifyNewlyVisiblePair(row.sender_id, row.recipient_id);
