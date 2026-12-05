@@ -3,7 +3,11 @@ import type { Language, Strings } from "../i18n.js";
 import type { ChatController } from "../lib/chat-controller.js";
 import { createBrowserPushClient } from "../lib/push-browser.js";
 import {
-  enableResultMessage,
+  disableNotifications,
+  enableNotifications,
+  runBusy,
+} from "../lib/notifications-actions.js";
+import {
   notificationsKind,
   type NotificationsKind,
   type NotificationsMessage,
@@ -98,30 +102,36 @@ export function NotificationsView(props: {
       mounted.current = false;
     };
   }, [client]);
-  async function enable() {
-    setBusy(true);
-    const result = await client.enable(language);
-    if (!mounted.current) return;
-    setMessage(enableResultMessage(result));
-    setStatus(await client.status());
-    if (mounted.current) setBusy(false);
-  }
-  async function disable() {
-    setBusy(true);
-    await client.disable();
-    if (!mounted.current) return;
-    setMessage(null);
-    setStatus(await client.status());
-    if (mounted.current) setBusy(false);
-  }
   return (
     <NotificationsScreen
       kind={notificationsKind(status)}
       message={message}
       busy={busy}
       strings={strings}
-      onEnable={() => void enable()}
-      onDisable={() => void disable()}
+      onEnable={() =>
+        void runBusy(
+          setBusy,
+          () => mounted.current,
+          async () => {
+            const result = await enableNotifications(client, language);
+            if (!mounted.current) return;
+            setMessage(result.message);
+            setStatus(result.status);
+          },
+        )
+      }
+      onDisable={() =>
+        void runBusy(
+          setBusy,
+          () => mounted.current,
+          async () => {
+            const result = await disableNotifications(client);
+            if (!mounted.current) return;
+            setMessage(result.message);
+            setStatus(result.status);
+          },
+        )
+      }
     />
   );
 }

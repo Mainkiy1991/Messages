@@ -70,4 +70,26 @@ describe("notifications screen", () => {
       expect(strings.uk[key]).not.toBe(strings.ru[key]);
     }
   });
+  it("disables the buttons while busy", () => {
+    const buttonTag = (html: string, testId: string) =>
+      html.match(
+        new RegExp('<button\\b[^>]*data-testid="' + testId + '"[^>]*>'),
+      )?.[0] ?? "";
+    const off = buttonTag(
+      render({ kind: "off", busy: true }),
+      "notifications-enable",
+    );
+    const on = buttonTag(
+      render({ kind: "on", busy: true }),
+      "notifications-disable",
+    );
+    expect(off).toContain("disabled");
+    expect(on).toContain("disabled");
+    expect(
+      buttonTag(render({ kind: "off", busy: false }), "notifications-enable"),
+    ).not.toContain("disabled");
+    expect(
+      buttonTag(render({ kind: "on", busy: false }), "notifications-disable"),
+    ).not.toContain("disabled");
+  });
 });

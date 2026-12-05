@@ -8,6 +8,7 @@ import {
   clearPushSubscriptionLocal,
   createBrowserPushClient,
   getPushRegistration,
+  refreshPushLanguage,
 } from "./push-browser.js";
 
 vi.mock("./api.js", async (importOriginal) => {
@@ -56,7 +57,10 @@ function browserEnv(
 describe("browser push client", () => {
   it("uses an existing service worker registration", async () => {
     const reg = registration();
-    const env = browserEnv(reg);
+    const env = browserEnv(
+      reg,
+      new Promise<ServiceWorkerRegistration>(() => {}),
+    );
     await expect(getPushRegistration(env)).resolves.toBe(reg);
     expect(env.serviceWorker.getRegistration).toHaveBeenCalledWith("/");
   });
@@ -144,5 +148,103 @@ describe("browser push client", () => {
     await expect(client.status()).resolves.toMatchObject({
       permission: "default",
     });
+  });
+  it("refreshes the subscription language through the authorized runner", async () => {
+    const actual = await vi.importActual<typeof import("./api.js")>("./api.js");
+    const sub = {
+      toJSON: () => ({
+        endpoint: "https://push.invalid/refresh",
+        keys: { p256dh: "p256dh", auth: "auth" },
+      }),
+    };
+    const reg = registration(sub);
+    const requests: { input: RequestInfo | URL; init?: RequestInit }[] = [];
+    const fetcher = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({ input, init });
+        return new Response(null, { status: 204 });
+      },
+    );
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", fetcher);
+    vi.mocked(putPushSubscription).mockImplementation((token, body) =>
+      actual.putPushSubscription(token, body),
+    );
+    try {
+      await refreshPushLanguage(
+        { runAuthorized: (fn) => fn("token-1") },
+        "uk",
+        {
+          support: () => "supported",
+          permission: () => "granted",
+          serviceWorker: {
+            getRegistration: async () => reg,
+            ready: new Promise<ServiceWorkerRegistration>(() => {}),
+          },
+        },
+      );
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const request = requests[0]!;
+      expect(new URL(String(request.input)).pathname).toBe(
+        "/push/subscription",
+      );
+      expect(request.init?.method).toBe("PUT");
+      expect(new Headers(request.init?.headers).get("Authorization")).toBe(
+        "Bearer token-1",
+      );
+      expect(JSON.parse(String(request.init?.body))).toMatchObject({
+        endpoint: "https://push.invalid/refresh",
+        lang: "uk",
+      });
+    } finally {
+      vi.mocked(putPushSubscription).mockImplementation(async () => undefined);
+      vi.stubGlobal("fetch", originalFetch);
+    }
+  });
+  it("does not throw when refreshing the push language fails", async () => {
+    const sub = {
+      toJSON: () => ({
+        endpoint: "https://push.invalid/fail",
+        keys: { p256dh: "p", auth: "a" },
+      }),
+    };
+    const reg = registration(sub);
+    await expect(
+      refreshPushLanguage(
+        {
+          runAuthorized: async () => {
+            throw new Error("offline");
+          },
+        },
+        "en",
+        {
+          support: () => "supported",
+          permission: () => "granted",
+          serviceWorker: {
+            getRegistration: async () => reg,
+            ready: Promise.resolve(reg),
+          },
+        },
+      ),
+    ).resolves.toBeUndefined();
+  });
+  it("does not wait for a service worker that is not registered when clearing", async () => {
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const done = clearPushSubscriptionLocal({
+        serviceWorker: {
+          getRegistration: async () => undefined,
+          ready: new Promise<ServiceWorkerRegistration>(() => {}),
+        },
+      }).then(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(true);
+      await done;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

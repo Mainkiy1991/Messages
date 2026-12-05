@@ -1132,9 +1132,9 @@ function App() {
         onDeviceRevoked: async () => {
           controllerRef.current?.stop();
           controllerRef.current = null;
-          await clearPushSubscriptionLocal();
           setCallController(null);
           setCallPhase("idle");
+          await clearPushSubscriptionLocal();
           try {
             await clearSession();
           } finally {

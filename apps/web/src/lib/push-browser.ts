@@ -9,6 +9,7 @@ import {
   createPushClient,
   getPushSupport,
   type PushClient,
+  type PushSupport,
 } from "./push.js";
 
 type BrowserPushEnvironment = {
@@ -19,6 +20,10 @@ type BrowserPushEnvironment = {
     ready: Promise<ServiceWorkerRegistration>;
   };
   readyTimeoutMs?: number;
+  waitForReady?: boolean;
+  support?: () => PushSupport;
+  permission?: () => NotificationPermission;
+  requestPermission?: () => Promise<NotificationPermission>;
 };
 
 type ClientRegistration = Awaited<
@@ -52,6 +57,8 @@ export async function getPushRegistration(
   } catch {
     // Wait for the browser's active registration below.
   }
+  if (env.waitForReady === false)
+    throw new Error("Service worker registration is unavailable");
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -73,10 +80,15 @@ export function createBrowserPushClient(
   env: BrowserPushEnvironment = {},
 ): PushClient {
   return createPushClient({
-    support: () => getPushSupport(browserPushEnv()),
-    permission: () =>
-      typeof Notification === "undefined" ? "default" : Notification.permission,
-    requestPermission: () => Notification.requestPermission(),
+    support: env.support ?? (() => getPushSupport(browserPushEnv())),
+    permission:
+      env.permission ??
+      (() =>
+        typeof Notification === "undefined"
+          ? "default"
+          : Notification.permission),
+    requestPermission:
+      env.requestPermission ?? (() => Notification.requestPermission()),
     registration: () => clientRegistration(env),
     api: {
       getConfig: () => runAuthorized((token) => getPushConfig(token)),
@@ -98,7 +110,7 @@ export async function clearPushSubscriptionLocal(
           ? "default"
           : Notification.permission,
       requestPermission: () => Notification.requestPermission(),
-      registration: () => clientRegistration(env),
+      registration: () => clientRegistration({ ...env, waitForReady: false }),
       api: {
         getConfig: async () => {
           throw new Error("Server calls are disabled");
@@ -129,10 +141,12 @@ export async function refreshPushLanguage(
     runAuthorized: <T>(fn: (token: string) => Promise<T>) => Promise<T>;
   },
   lang: Language,
+  env: BrowserPushEnvironment = {},
 ): Promise<void> {
   try {
     const client = createBrowserPushClient(
       controller.runAuthorized.bind(controller),
+      env,
     );
     await client.refreshLanguage(lang);
   } catch {
