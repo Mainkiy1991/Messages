@@ -7212,6 +7212,7 @@ suite("server authentication (PostgreSQL)", () => {
       await send(sender, recipient.userId);
       await send(sender, recipient.userId);
       await waitCalls(1);
+      await new Promise((resolve) => setTimeout(resolve, 50));
       expect(calls).toHaveLength(1);
       clock += 20_000;
       await send(sender, recipient.userId);
