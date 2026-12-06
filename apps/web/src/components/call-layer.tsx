@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Strings } from "../i18n.js";
 import type { ChatController } from "../lib/chat-controller.js";
 import type { CallState } from "../lib/call-machine.js";
+import { callWakeLockActive, createScreenWakeLock } from "../lib/wake-lock.js";
 import {
   callPanelMode,
   callTabTitle,
@@ -34,9 +35,25 @@ export function CallLayer({
   const [durationText, setDurationText] = useState("0:00");
   const [minimized, setMinimized] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const wakeLockManagerRef = useRef<ReturnType<
+    typeof createScreenWakeLock
+  > | null>(null);
   const controllerRef = useRef(controller);
   const activeStartedRef = useRef<number | null>(null);
   const previousPhaseRef = useRef<CallState["phase"]>("idle");
+
+  useEffect(() => {
+    const manager = createScreenWakeLock();
+    wakeLockManagerRef.current = manager;
+    return () => {
+      manager.dispose();
+      wakeLockManagerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    wakeLockManagerRef.current?.setActive(callWakeLockActive(callState.phase));
+  }, [callState.phase]);
 
   useEffect(() => {
     controllerRef.current = controller;
