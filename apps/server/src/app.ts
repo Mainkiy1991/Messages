@@ -919,7 +919,23 @@ export async function buildApp(options: {
        )
        SELECT peer_id AS "peerId", last_seq::text AS "lastSeq",
               last_created_at AS "lastCreatedAt",
-              COALESCE(last_change_seq, 0)::text AS "lastChangeSeq", cleared
+              COALESCE(last_change_seq, 0)::text AS "lastChangeSeq", cleared,
+              (SELECT count(*)::int
+               FROM (
+                 SELECT 1
+                 FROM messages u
+                 WHERE u.recipient_id=$1
+                   AND u.sender_id=conversations.peer_id
+                   AND u.sender_id<>$1
+                   AND u.deleted_at IS NULL
+                   AND u.seq::bigint > GREATEST(
+                     COALESCE((SELECT rm.read_up_to_seq FROM read_markers rm
+                               WHERE rm.reader_id=$1 AND rm.peer_id=conversations.peer_id), 0::bigint),
+                     COALESCE((SELECT cc.cleared_before_seq FROM conversation_clears cc
+                               WHERE cc.user_id=$1 AND cc.peer_id=conversations.peer_id), 0::bigint)
+                   )
+                 LIMIT 999
+               ) counted) AS "unreadCount"
        FROM conversations
        ORDER BY last_seq DESC
        LIMIT $2`,
