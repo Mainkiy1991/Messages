@@ -2028,6 +2028,162 @@ suite("server authentication (PostgreSQL)", () => {
     expect(response.json()).toEqual({ error: "invalid_request" });
   });
 
+  describe("conversation unread counts", () => {
+    type Conversation = { peerId: string; unreadCount: number };
+    async function conversations(token: string) {
+      const response = await app.inject({
+        method: "GET",
+        url: "/conversations",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().conversations as Conversation[];
+    }
+
+    function expectUnread(
+      rows: Conversation[],
+      peerId: string,
+      unreadCount: number,
+    ) {
+      expect(rows.find((row) => row.peerId === peerId)).toMatchObject({
+        peerId,
+        unreadCount,
+      });
+    }
+
+    async function sendMessage(socket: WebSocket, to: string) {
+      const sent = nextFrame(socket, (frame) => frame.type === "sent");
+      sendFrame(socket, payload(to));
+      return sent;
+    }
+
+    it("reports unread incoming messages per conversation", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, alice.userId);
+
+      expectUnread(await conversations(alice.token), bob.userId, 3);
+      bobSocket.close();
+    });
+
+    it("does not count the user's own messages", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const aliceSocket = (await connectAuth(alice.token, url)).socket;
+      await sendMessage(aliceSocket, bob.userId);
+
+      expectUnread(await conversations(alice.token), bob.userId, 0);
+      expectUnread(await conversations(bob.token), alice.userId, 1);
+      aliceSocket.close();
+    });
+
+    it("stops counting messages the user has read", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const aliceSocket = (await connectAuth(alice.token, url)).socket;
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+      await sendMessage(bobSocket, alice.userId);
+      const second = await sendMessage(bobSocket, alice.userId);
+      const third = await sendMessage(bobSocket, alice.userId);
+
+      const secondRead = nextFrame(bobSocket, (frame) => frame.type === "read");
+      sendFrame(aliceSocket, {
+        type: "read",
+        peerId: bob.userId,
+        upToSeq: String(second.seq),
+      });
+      await secondRead;
+      expectUnread(await conversations(alice.token), bob.userId, 1);
+
+      const thirdRead = nextFrame(bobSocket, (frame) => frame.type === "read");
+      sendFrame(aliceSocket, {
+        type: "read",
+        peerId: bob.userId,
+        upToSeq: String(third.seq),
+      });
+      await thirdRead;
+      expectUnread(await conversations(alice.token), bob.userId, 0);
+      aliceSocket.close();
+      bobSocket.close();
+    });
+
+    it("counts only messages after a chat clear", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, alice.userId);
+
+      const cleared = await app.inject({
+        method: "DELETE",
+        url: `/conversations/${bob.userId}`,
+        headers: { authorization: `Bearer ${alice.token}` },
+      });
+      expect(cleared.statusCode).toBe(200);
+      const afterClear = await conversations(alice.token);
+      const clearedRow = afterClear.find((row) => row.peerId === bob.userId);
+      if (clearedRow) expect(clearedRow.unreadCount).toBe(0);
+
+      await sendMessage(bobSocket, alice.userId);
+      expectUnread(await conversations(alice.token), bob.userId, 1);
+      bobSocket.close();
+    });
+
+    it("does not count deleted messages", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+      await sendMessage(bobSocket, alice.userId);
+      const deleted = await sendMessage(bobSocket, alice.userId);
+
+      const response = await app.inject({
+        method: "DELETE",
+        url: `/messages/${String(deleted.id)}`,
+        headers: { authorization: `Bearer ${bob.token}` },
+      });
+      expect(response.statusCode).toBe(204);
+      expectUnread(await conversations(alice.token), bob.userId, 1);
+      bobSocket.close();
+    });
+
+    it("reports zero unread for saved messages", async () => {
+      const alice = await createAccount();
+      const url = await listen();
+      const aliceSocket = (await connectAuth(alice.token, url)).socket;
+      await sendMessage(aliceSocket, alice.userId);
+
+      expectUnread(await conversations(alice.token), alice.userId, 0);
+      aliceSocket.close();
+    });
+
+    it("keeps unread counts separate per peer", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const carol = await createAccount();
+      const url = await listen();
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+      const carolSocket = (await connectAuth(carol.token, url)).socket;
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(carolSocket, alice.userId);
+
+      const rows = await conversations(alice.token);
+      expectUnread(rows, bob.userId, 2);
+      expectUnread(rows, carol.userId, 1);
+      bobSocket.close();
+      carolSocket.close();
+    });
+  });
+
   it("rate limits challenge requests after 20 in one minute", async () => {
     const rateLimitApp = await buildApp({
       databaseUrl: databaseUrl!,
@@ -2268,6 +2424,7 @@ suite("server authentication (PostgreSQL)", () => {
         lastCreatedAt: expect.any(String),
         lastChangeSeq: "0",
         cleared: true,
+        unreadCount: 0,
       },
     ]);
     expect(body.conversations[0].lastCreatedAt).not.toBe("");
