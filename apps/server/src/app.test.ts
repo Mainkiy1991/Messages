@@ -7207,17 +7207,26 @@ suite("server authentication (PostgreSQL)", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(calls).toHaveLength(0);
     });
-    it("throttles pushes per device", async () => {
+    it("allows a burst of messages as separate pushes", async () => {
       const { sender, recipient } = await pair();
       await send(sender, recipient.userId);
       await send(sender, recipient.userId);
-      await waitCalls(1);
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(calls).toHaveLength(1);
-      clock += 20_000;
       await send(sender, recipient.userId);
-      await waitCalls(2);
-      expect(calls).toHaveLength(2);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(3);
+    });
+    it("limits pushes per device within a minute", async () => {
+      const { sender, recipient } = await pair();
+      for (let i = 0; i < 10; i++) await send(sender, recipient.userId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(10);
+      await send(sender, recipient.userId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(10);
+      clock += 60_000;
+      await send(sender, recipient.userId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(calls).toHaveLength(11);
     });
     it("removes a subscription the push service reports as gone", async () => {
       for (const statusCode of [404, 410]) {

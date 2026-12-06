@@ -25,8 +25,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-function registration(subscription: unknown = null): ServiceWorkerRegistration {
+function registration(
+  subscription: unknown = null,
+  active: boolean = true,
+): ServiceWorkerRegistration {
   return {
+    ...(active ? { active: {} } : {}),
     pushManager: {
       getSubscription: vi.fn(async () => subscription),
       subscribe: vi.fn(async () => subscription),
@@ -63,6 +67,27 @@ describe("browser push client", () => {
     );
     await expect(getPushRegistration(env)).resolves.toBe(reg);
     expect(env.serviceWorker.getRegistration).toHaveBeenCalledWith("/");
+  });
+  it("waits for the service worker to become active before using a registration", async () => {
+    const existing = registration(null, false);
+    const ready = registration();
+    const env = {
+      serviceWorker: {
+        getRegistration: vi.fn(async () => existing),
+        ready: Promise.resolve(ready),
+      },
+    };
+    await expect(getPushRegistration(env)).resolves.toBe(ready);
+  });
+  it("uses an inactive registration when clearing the local subscription", async () => {
+    const reg = registration(null, false);
+    const env = browserEnv(
+      reg,
+      new Promise<ServiceWorkerRegistration>(() => {}),
+    );
+    await expect(
+      getPushRegistration({ ...env, waitForReady: false }),
+    ).resolves.toBe(reg);
   });
   it("waits for a registration that is still installing", async () => {
     const reg = registration();

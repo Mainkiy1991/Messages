@@ -53,7 +53,8 @@ export async function getPushRegistration(
   if (!serviceWorker) throw new Error("Service worker is unavailable");
   try {
     const existing = await serviceWorker.getRegistration("/");
-    if (existing) return existing;
+    if (existing?.active) return existing;
+    if (existing && env.waitForReady === false) return existing;
   } catch {
     // Wait for the browser's active registration below.
   }

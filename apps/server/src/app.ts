@@ -233,7 +233,7 @@ export async function buildApp(options: {
   profileSharesLimit?: number;
   vapid?: { publicKey: string; privateKey: string; subject: string } | null;
   pushSend?: PushSendFn;
-  pushThrottleMs?: number;
+  pushRateLimit?: { max: number; windowMs: number };
 }): Promise<FastifyInstance> {
   const config = loadConfig({
     ...process.env,
@@ -366,7 +366,7 @@ export async function buildApp(options: {
         pool,
         send: options.pushSend ?? createWebPushSender(vapid),
         now,
-        throttleMs: options.pushThrottleMs,
+        rateLimit: options.pushRateLimit,
         logger: app.log,
       })
     : undefined;
