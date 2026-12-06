@@ -136,6 +136,8 @@ The interface language is detected automatically from your browser settings. To 
 
 Open **Profile → Notifications** and tap **Enable**. Your device receives only a **“New message”** notification, with no sender name or message text. To turn notifications off, return to this screen and tap **Turn off**.
 
+Your device receives a push notification for each message, up to 10 notifications in 60 seconds. One notification stays on screen; when there are several messages, it shows a count such as “N new messages”. Opening or closing the notification starts the count over.
+
 On iPhone and iPad (iOS 16.4 or later), first add the site to your Home Screen: open it in Safari, tap **Share → Add to Home Screen**, then launch it from the Home Screen.
 
 Delivery depends on the browser service, so notifications may be delayed or may not arrive. Push cannot be enabled in a browser whose service is unknown. The service can see that a notification was sent and when, but not its message text. A notification does not disappear when you read the message on another device. No notification arrives while the tab is visible.

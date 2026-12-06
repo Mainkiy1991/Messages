@@ -36,11 +36,11 @@ export function createPushNotifier(deps: {
   pool: Pool;
   send: PushSendFn;
   now: () => number;
-  throttleMs?: number;
+  rateLimit?: { max: number; windowMs: number };
   logger: PushLogger;
 }): PushNotifier {
-  const throttleMs = deps.throttleMs ?? 20_000;
-  const lastAttempt = new Map<string, number>();
+  const rateLimit = deps.rateLimit ?? { max: 10, windowMs: 60_000 };
+  const attempts = new Map<string, number[]>();
   return {
     async notifyNewMessage(userId, isDeviceVisible) {
       let rows: PushRow[];
@@ -55,15 +55,19 @@ export function createPushNotifier(deps: {
         return;
       }
       const now = deps.now();
-      for (const [deviceId, attemptedAt] of lastAttempt) {
-        if (now - attemptedAt >= throttleMs) lastAttempt.delete(deviceId);
+      for (const [deviceId, timestamps] of attempts) {
+        const recent = timestamps.filter(
+          (timestamp) => now - timestamp < rateLimit.windowMs,
+        );
+        if (recent.length === 0) attempts.delete(deviceId);
+        else attempts.set(deviceId, recent);
       }
       const sends = rows.flatMap((row) => {
         if (isDeviceVisible(row.device_id)) return [];
-        const attemptedAt = lastAttempt.get(row.device_id);
-        if (attemptedAt !== undefined && now - attemptedAt < throttleMs)
-          return [];
-        lastAttempt.set(row.device_id, now);
+        const timestamps = attempts.get(row.device_id) ?? [];
+        if (timestamps.length >= rateLimit.max) return [];
+        timestamps.push(now);
+        attempts.set(row.device_id, timestamps);
         const payload = JSON.stringify({
           v: 1,
           kind: "message",

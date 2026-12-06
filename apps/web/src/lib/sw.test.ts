@@ -14,6 +14,9 @@ function setup() {
   const showNotification = vi.fn(async (...args: unknown[]) => {
     void args;
   });
+  const getNotifications = vi.fn(
+    async () => [] as Array<{ data?: { count?: unknown } }>,
+  );
   const matchAll = vi.fn(
     async () => [] as Array<{ focus?: () => Promise<void> }>,
   );
@@ -23,7 +26,7 @@ function setup() {
       listeners.set(name, listener),
     skipWaiting,
     clients: { claim, matchAll, openWindow },
-    registration: { showNotification },
+    registration: { showNotification, getNotifications },
   };
   runInNewContext(swSource, { self: fakeSelf });
   return {
@@ -31,6 +34,7 @@ function setup() {
     claim,
     skipWaiting,
     showNotification,
+    getNotifications,
     matchAll,
     openWindow,
   };
@@ -74,18 +78,106 @@ describe("service worker notifications", () => {
     ]) {
       const e = event({ json: () => ({ lang }) });
       listeners.get("push")!(e);
+      await e.waitUntil.mock.calls[0]![0];
       expect(showNotification).toHaveBeenLastCalledWith("Messages", {
         body,
         tag: "msg",
         renotify: true,
         icon: "/icon-192.png",
-        data: { kind: "message" },
+        data: { kind: "message", count: 1 },
       });
       expect(
         Object.keys(showNotification.mock.calls.at(-1)![1] as object).sort(),
       ).toEqual(["body", "data", "icon", "renotify", "tag"]);
       await e.waitUntil.mock.calls[0]![0];
     }
+  });
+  it("counts consecutive messages in one notification", async () => {
+    const { listeners, getNotifications, showNotification } = setup();
+    getNotifications.mockResolvedValue([{ data: { count: 2 } }]);
+    for (const [lang, body] of [
+      ["ru", "Новых сообщений: 3"],
+      ["en", "3 new messages"],
+      ["uk", "Нових повідомлень: 3"],
+    ]) {
+      const e = event({ json: () => ({ lang }) });
+      listeners.get("push")!(e);
+      await e.waitUntil.mock.calls[0]![0];
+      expect(getNotifications).toHaveBeenLastCalledWith({ tag: "msg" });
+      expect(showNotification).toHaveBeenLastCalledWith(
+        "Messages",
+        expect.objectContaining({ body, data: { kind: "message", count: 3 } }),
+      );
+    }
+  });
+  it("starts from one when no notification is shown", async () => {
+    const { listeners, showNotification } = setup();
+    const e = event({ json: () => ({ lang: "ru" }) });
+    listeners.get("push")!(e);
+    await e.waitUntil.mock.calls[0]![0];
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({
+        body: "Новое сообщение",
+        data: { kind: "message", count: 1 },
+      }),
+    );
+  });
+  it("ignores malformed counts in an existing notification", async () => {
+    const cases: Array<{ data?: { count?: unknown } }> = [
+      { data: { count: "5" } },
+      { data: { count: -1 } },
+      { data: { count: 0 } },
+      { data: { count: 1.5 } },
+      { data: { count: NaN } },
+      { data: { count: null } },
+      { data: { count: undefined } },
+      { data: { count: 100000 } },
+      {},
+    ];
+    for (const existing of cases) {
+      const { listeners, getNotifications, showNotification } = setup();
+      getNotifications.mockResolvedValue([existing]);
+      const e = event({ json: () => ({ lang: "ru" }) });
+      listeners.get("push")!(e);
+      await e.waitUntil.mock.calls[0]![0];
+      expect(showNotification).toHaveBeenCalledWith(
+        "Messages",
+        expect.objectContaining({
+          body: "Новое сообщение",
+          data: { kind: "message", count: 1 },
+        }),
+      );
+    }
+  });
+  it("shows 99+ for very large counts", async () => {
+    const { listeners, getNotifications, showNotification } = setup();
+    getNotifications.mockResolvedValue([{ data: { count: 99 } }]);
+    const e = event({ json: () => ({ lang: "ru" }) });
+    listeners.get("push")!(e);
+    await e.waitUntil.mock.calls[0]![0];
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({
+        body: "Новых сообщений: 99+",
+        data: { kind: "message", count: 100 },
+      }),
+    );
+  });
+  it("still shows a notification when counting fails", async () => {
+    const { listeners, getNotifications, showNotification } = setup();
+    getNotifications.mockRejectedValue(new Error("unavailable"));
+    const e = event({ json: () => ({ lang: "ru" }) });
+    expect(() => listeners.get("push")!(e)).not.toThrow();
+    await expect(e.waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({
+        body: "Новое сообщение",
+        data: { kind: "message", count: 1 },
+      }),
+    );
   });
   it("falls back to English for a missing or invalid payload", async () => {
     const { listeners, showNotification } = setup();
@@ -105,6 +197,7 @@ describe("service worker notifications", () => {
     for (const data of cases) {
       const e = event(data);
       expect(() => listeners.get("push")!(e)).not.toThrow();
+      await e.waitUntil.mock.calls[0]![0];
       expect(showNotification).toHaveBeenLastCalledWith(
         "Messages",
         expect.objectContaining({ body: "New message" }),
@@ -113,13 +206,13 @@ describe("service worker notifications", () => {
     }
     expect(showNotification).toHaveBeenCalledTimes(cases.length);
   });
-  it("always passes the notification promise to waitUntil", () => {
+  it("always passes the notification chain to waitUntil", async () => {
     const { listeners, showNotification } = setup();
-    const promise = Promise.resolve();
-    showNotification.mockReturnValue(promise);
     const e = event();
     listeners.get("push")!(e);
-    expect(e.waitUntil).toHaveBeenCalledWith(promise);
+    expect(e.waitUntil).toHaveBeenCalledOnce();
+    await e.waitUntil.mock.calls[0]![0];
+    expect(showNotification).toHaveBeenCalledOnce();
   });
   it("closes the notification and focuses an existing window on click", async () => {
     const { listeners, matchAll, openWindow } = setup();
