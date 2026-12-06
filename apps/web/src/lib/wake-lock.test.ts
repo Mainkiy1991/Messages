@@ -158,6 +158,79 @@ describe("screen wake lock", () => {
     expect(h.listeners.size).toBe(0);
   });
 
+  it("releases a lock that arrives while the page is hidden", async () => {
+    const h = harness();
+    const pending = deferred<typeof h.sentinel>();
+    h.request.mockReturnValueOnce(pending.promise);
+    h.manager.setActive(true);
+    h.makeHidden();
+    pending.resolve(h.sentinel);
+    await Promise.resolve();
+    expect(h.sentinel.release).toHaveBeenCalledOnce();
+    expect(h.request).toHaveBeenCalledOnce();
+  });
+
+  it("acquires again for a second call after the first one ended", async () => {
+    const h = harness();
+    const secondSentinel = {
+      release: vi.fn(async () => undefined),
+      addEventListener: vi.fn(),
+    };
+    h.request
+      .mockResolvedValueOnce(h.sentinel)
+      .mockResolvedValueOnce(secondSentinel);
+    h.manager.setActive(true);
+    await Promise.resolve();
+    h.manager.setActive(false);
+    expect(h.sentinel.release).toHaveBeenCalledOnce();
+    h.manager.setActive(true);
+    await Promise.resolve();
+    expect(h.request).toHaveBeenCalledTimes(2);
+    expect(secondSentinel.release).not.toHaveBeenCalled();
+  });
+
+  it("ignores release failures", async () => {
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandledRejection);
+    try {
+      const rejected = harness();
+      let rejectedReleaseCalls = 0;
+      Object.defineProperty(rejected.sentinel, "release", {
+        value: () => {
+          rejectedReleaseCalls += 1;
+          return new Promise<void>((_, reject) =>
+            setTimeout(() => reject(new Error("release rejected")), 0),
+          );
+        },
+      });
+      rejected.manager.setActive(true);
+      await Promise.resolve();
+      expect(() => rejected.manager.setActive(false)).not.toThrow();
+      expect(rejectedReleaseCalls).toBe(1);
+
+      const thrown = harness();
+      let thrownReleaseCalls = 0;
+      Object.defineProperty(thrown.sentinel, "release", {
+        value: () => {
+          thrownReleaseCalls += 1;
+          throw new Error("release threw");
+        },
+      });
+      thrown.manager.setActive(true);
+      await Promise.resolve();
+      expect(() => thrown.manager.dispose()).not.toThrow();
+      expect(thrownReleaseCalls).toBe(1);
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandledRejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandledRejection);
+    }
+  });
+
   it("maps call phases to wake lock activity", () => {
     expect(callWakeLockActive("outgoing")).toBe(true);
     expect(callWakeLockActive("incoming")).toBe(true);
