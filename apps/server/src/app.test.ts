@@ -2182,6 +2182,24 @@ suite("server authentication (PostgreSQL)", () => {
       bobSocket.close();
       carolSocket.close();
     });
+
+    it("ignores messages the peer sent to other people", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const carol = await createAccount();
+      const url = await listen();
+      const bobSocket = (await connectAuth(bob.token, url)).socket;
+
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, alice.userId);
+      await sendMessage(bobSocket, carol.userId);
+      await sendMessage(bobSocket, carol.userId);
+      await sendMessage(bobSocket, carol.userId);
+
+      expectUnread(await conversations(alice.token), bob.userId, 2);
+      expectUnread(await conversations(carol.token), bob.userId, 3);
+      bobSocket.close();
+    });
   });
 
   it("rate limits challenge requests after 20 in one minute", async () => {
