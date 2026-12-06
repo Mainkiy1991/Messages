@@ -101,6 +101,8 @@ Nothing is guaranteed when deleting a chat.
 
 ## Calls
 
+During a call, the screen stays awake if your browser supports this feature. If you lock the screen with the button or switch to another app, the call may be interrupted.
+
 - One-to-one voice calls. The phone button is in the chat header; it is not available in Saved messages.
 - You can call someone only after you have exchanged messages (at least one in each direction).
 - Your browser will ask for microphone access. If you denied it, allow access in the browser’s site settings.
