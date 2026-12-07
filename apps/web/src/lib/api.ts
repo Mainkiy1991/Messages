@@ -30,6 +30,7 @@ export type ConversationSummary = {
   peerId: string;
   lastSeq: string;
   lastCreatedAt: string;
+  unreadCount?: number;
   /** Highest change number of the chat; absent means the server sent none. */
   lastChangeSeq?: string;
   cleared?: boolean;

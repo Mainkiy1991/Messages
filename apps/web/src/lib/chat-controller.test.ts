@@ -1030,6 +1030,25 @@ describe("ChatController", () => {
     expect(mergeMessages(second.messages, [history])).toHaveLength(1);
   });
 
+  it("keeps unread when the same history row has the same id", () => {
+    const live: ChatMessage = {
+      id: "same-row",
+      replayId: "same-replay",
+      replayAuthor: bobId,
+      countedUnread: true,
+      text: "hello",
+      createdAt: "2025-01-01T00:00:00Z",
+      direction: "in",
+      arrivalOrder: 0,
+    };
+    const result = unreadAfterHistoryMerge(
+      { peerId: bobId, messages: [live], unreadCount: 1 },
+      [{ ...live, countedUnread: undefined }],
+    );
+    expect(result.unreadCount).toBe(1);
+    expect(result.messages[0]?.countedUnread).toBe(true);
+  });
+
   it("does not compensate unread for messages loaded from history earlier", () => {
     const live: ChatMessage[] = ["one", "two"].map((id, index) => ({
       id,
@@ -1961,6 +1980,82 @@ describe("ChatController", () => {
     ).loadConversations("token-hidden-summary");
     expect(chatFor(hidden.controller, bobId)).toBeUndefined();
     hidden.controller.stop();
+  });
+
+  it("loads valid server unread counts and defaults invalid or excluded chats to zero", async () => {
+    const invalidValues = [undefined, "5", 2.5, -1, 1000] as const;
+    const conversations = [
+      { peerId: bobId, unreadCount: 3 },
+      ...invalidValues.map((unreadCount, index) => ({
+        peerId: `invalid-${index}`,
+        unreadCount: unreadCount as number | undefined,
+      })),
+      { peerId: aliceId, unreadCount: 4 },
+      { peerId: charlieId, unreadCount: 5 },
+    ].map((item) => ({
+      lastSeq: "1",
+      lastCreatedAt: "2026-11-17T10:00:00.000Z",
+      peerId: item.peerId,
+      ...(item.unreadCount === undefined
+        ? {}
+        : { unreadCount: item.unreadCount as number }),
+    }));
+    const f = makeController({
+      initialSession: session("token-server-unread"),
+      getConversations: async () => ({ conversations, cleared: [] }),
+    });
+    await f.controller.openChat(charlieId);
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-server-unread");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(3);
+    for (const [index] of invalidValues.entries())
+      expect(chatFor(f.controller, `invalid-${index}`)?.unreadCount).toBe(0);
+    expect(chatFor(f.controller, aliceId)?.unreadCount).toBe(0);
+    expect(chatFor(f.controller, charlieId)?.unreadCount).toBe(0);
+    f.controller.stop();
+  });
+
+  it("replaces a live unread count with the server summary count", async () => {
+    const f = makeController({
+      initialSession: session("token-server-merge"),
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "1",
+            lastCreatedAt: "2026-11-17T10:00:00.000Z",
+            unreadCount: 2,
+          },
+        ],
+        cleared: [],
+      }),
+    });
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "unread-before-list",
+      from: bobId,
+      seq: "1",
+      ciphertext: encryptTextMessage({
+        senderEncryptionPrivateKey: bob.encryption.privateKey,
+        recipientEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: bobId,
+        recipientId: aliceId,
+        text: "live unread",
+        sentAt: Date.now(),
+      }),
+      createdAt: new Date().toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(1);
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-server-merge");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(2);
+    f.controller.stop();
   });
 
   it("a new message makes a cleared chat non-cleared", async () => {

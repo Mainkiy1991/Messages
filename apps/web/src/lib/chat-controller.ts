@@ -630,7 +630,14 @@ export class ChatController {
       const chats = result.conversations.map((item) => ({
         peerId: item.peerId,
         messages: [],
-        unreadCount: 0,
+        unreadCount:
+          item.peerId === this.userId || item.peerId === this.state.activePeer
+            ? 0
+            : Number.isInteger(item.unreadCount) &&
+                item.unreadCount! >= 0 &&
+                item.unreadCount! <= 999
+              ? item.unreadCount!
+              : 0,
         hasMore: true,
         lastCreatedAt: item.lastCreatedAt,
         cleared: item.cleared === true,
@@ -3307,6 +3314,7 @@ export function unreadAfterHistoryMerge(
       !existing.replayId ||
       !historyMessages.some(
         (message) =>
+          message.id !== existing.id &&
           message.direction === "in" &&
           message.replayId === existing.replayId &&
           message.replayAuthor === existing.replayAuthor,
@@ -3521,6 +3529,7 @@ function mergeChats(existing: Chat[], incoming: Chat[]): Chat[] {
         lastCreatedAt: chat.cleared
           ? chat.lastCreatedAt
           : (result[index]!.lastCreatedAt ?? chat.lastCreatedAt),
+        unreadCount: chat.unreadCount,
         messages: mergeMessages(chat.messages, result[index]!.messages),
       };
   }
