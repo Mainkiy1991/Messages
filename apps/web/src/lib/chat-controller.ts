@@ -342,6 +342,7 @@ export class ChatController {
   /** Last change number the conversation list reported per chat. */
   private readonly serverChangeSeqs = new Map<string, string>();
   private readonly clearedBeforeSeqs = new Map<string, string>();
+  private readonly conversationLastSeqs = new Map<string, bigint>();
   private readonly sessionLocalPeers = new Set<string>();
   private serverConversationPeers = new Set<string>();
   private readTimer: ReturnType<typeof setTimeout> | null = null;
@@ -627,6 +628,11 @@ export class ChatController {
       }
       for (const item of result.conversations)
         this.serverChangeSeqs.set(item.peerId, item.lastChangeSeq ?? "0");
+      for (const item of result.conversations) {
+        if (typeof item.lastSeq === "string" && /^\d+$/u.test(item.lastSeq))
+          this.conversationLastSeqs.set(item.peerId, BigInt(item.lastSeq));
+        else this.conversationLastSeqs.delete(item.peerId);
+      }
       const chats = result.conversations.map((item) => ({
         peerId: item.peerId,
         messages: [],
@@ -2087,6 +2093,7 @@ export class ChatController {
 
   private forgetConversationState(peerId: string): void {
     this.serverConversationPeers.delete(peerId);
+    this.conversationLastSeqs.delete(peerId);
     this.knownChangeSeqs.delete(peerId);
     this.serverChangeSeqs.delete(peerId);
     this.sentReadMarkers.delete(peerId);
@@ -3026,10 +3033,22 @@ export class ChatController {
       }
       const countedUnread =
         !isSavedMessage && this.state.activePeer !== frame.from;
-      const unreadCount = countedUnread ? chat.unreadCount + 1 : 0;
+      const alreadyCountedByServer =
+        countedUnread &&
+        typeof frame.seq === "string" &&
+        /^\d+$/u.test(frame.seq) &&
+        this.conversationLastSeqs.has(frame.from) &&
+        BigInt(frame.seq) <= this.conversationLastSeqs.get(frame.from)!;
+      const unreadCount = alreadyCountedByServer
+        ? chat.unreadCount
+        : countedUnread
+          ? chat.unreadCount + 1
+          : 0;
       this.upsertMessage(
         frame.from,
-        countedUnread ? { ...message, countedUnread: true } : message,
+        countedUnread && !alreadyCountedByServer
+          ? { ...message, countedUnread: true }
+          : message,
         unreadCount,
       );
       if (!isSavedMessage && this.state.activePeer === frame.from)
