@@ -7250,6 +7250,163 @@ suite("server authentication (PostgreSQL)", () => {
       const endpoint = await subscribe(recipient.userId, recipient.deviceId);
       return { sender, recipient, endpoint };
     }
+    async function callPairWithSubscription(subscribed = true) {
+      const sender = await createAccount();
+      const recipient = await createAccount();
+      await pool!.query(
+        "INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy) VALUES($1,$2,$3,'YQ==','YQ=='),($2,$1,$4,'YQ==','YQ==')",
+        [sender.userId, recipient.userId, randomId(), randomId()],
+      );
+      const endpoint = subscribed
+        ? await subscribe(recipient.userId, recipient.deviceId)
+        : undefined;
+      return { sender, recipient, endpoint };
+    }
+    function callSignal(
+      kind: "invite" | "ice" | "accept" | "cancel",
+      callId: string,
+      to: string,
+      counter: number,
+    ) {
+      return {
+        type: "call_signal",
+        kind,
+        callId,
+        to,
+        counter,
+        sentAt: Date.now(),
+        ciphertext: Buffer.from(`signal-${counter}`).toString("base64"),
+      };
+    }
+    it("rings an offline subscribed callee, buffers invite and ice, and stops pushes on accept", async () => {
+      const { sender, recipient, endpoint } = await callPairWithSubscription();
+      const senderWs = await socket(sender.token);
+      const callId = randomId();
+      sendFrame(senderWs, callSignal("invite", callId, recipient.userId, 0));
+      await waitCalls(1);
+      expect(calls[0]!.subscription).toMatchObject({ endpoint });
+      expect(JSON.parse(calls[0]!.payload)).toEqual({
+        v: 1,
+        kind: "call",
+        lang: "uk",
+      });
+      expect(calls[0]!.options).toMatchObject({
+        TTL: 60,
+        topic: "call",
+        urgency: "high",
+      });
+      sendFrame(senderWs, callSignal("ice", callId, recipient.userId, 1));
+      const recipientWs = await socket(recipient.token);
+      const bufferedInvite = await nextFrame(
+        recipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      const bufferedIce = await nextFrame(
+        recipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "ice",
+      );
+      expect(bufferedInvite.callId).toBe(callId);
+      expect(bufferedIce.callId).toBe(callId);
+      const accepted = nextFrame(
+        senderWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "accept",
+      );
+      sendFrame(recipientWs, callSignal("accept", callId, sender.userId, 0));
+      await accepted;
+      const callEndDeadline = Date.now() + 1_500;
+      while (
+        !calls.some((call) => JSON.parse(call.payload).kind === "call_end") &&
+        Date.now() < callEndDeadline
+      )
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const callEnds = calls.filter(
+        (call) => JSON.parse(call.payload).kind === "call_end",
+      );
+      expect(callEnds).toHaveLength(1);
+      expect(JSON.parse(callEnds[0]!.payload)).toEqual({
+        v: 1,
+        kind: "call_end",
+        lang: "uk",
+        missed: false,
+      });
+      expect(callEnds[0]!.subscription).toMatchObject({ endpoint });
+      senderWs.close();
+      recipientWs.close();
+    });
+
+    it("sends missed call_end after cancel and does not replay the buffered invite", async () => {
+      const { sender, recipient, endpoint } = await callPairWithSubscription();
+      const senderWs = await socket(sender.token);
+      const callId = randomId();
+      sendFrame(senderWs, callSignal("invite", callId, recipient.userId, 0));
+      await waitCalls(1);
+      sendFrame(senderWs, callSignal("ice", callId, recipient.userId, 1));
+      sendFrame(senderWs, callSignal("cancel", callId, recipient.userId, 2));
+      const callEndDeadline = Date.now() + 1_500;
+      while (
+        !calls.some((call) => JSON.parse(call.payload).kind === "call_end") &&
+        Date.now() < callEndDeadline
+      )
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      const callEnd = calls.find(
+        (call) => JSON.parse(call.payload).kind === "call_end",
+      );
+      expect(JSON.parse(callEnd!.payload)).toEqual({
+        v: 1,
+        kind: "call_end",
+        lang: "uk",
+        missed: true,
+      });
+      const recipientWs = await socket(recipient.token);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(callFramesLeft(recipientWs)).toEqual([]);
+      expect(calls[1]!.subscription).toMatchObject({ endpoint });
+      senderWs.close();
+      recipientWs.close();
+    });
+
+    it("keeps offline recipients without subscriptions on the existing offline path", async () => {
+      const { sender, recipient } = await callPairWithSubscription(false);
+      const senderWs = await socket(sender.token);
+      const failed = nextFrame(
+        senderWs,
+        (frame) => frame.type === "call_failed",
+      );
+      sendFrame(
+        senderWs,
+        callSignal("invite", randomId(), recipient.userId, 0),
+      );
+      expect(await failed).toMatchObject({ code: "offline" });
+      expect(calls).toEqual([]);
+      senderWs.close();
+    });
+
+    it("sends call push in addition to the invite for a hidden connected tab", async () => {
+      const { sender, recipient, endpoint } = await callPairWithSubscription();
+      const senderWs = await socket(sender.token);
+      const recipientWs = await socket(recipient.token);
+      sendFrame(recipientWs, { type: "visibility", visible: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const callId = randomId();
+      const incoming = nextFrame(
+        recipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      sendFrame(senderWs, callSignal("invite", callId, recipient.userId, 0));
+      expect((await incoming).callId).toBe(callId);
+      await waitCalls(1);
+      expect(calls[0]!.subscription).toMatchObject({ endpoint });
+      expect(JSON.parse(calls[0]!.payload)).toEqual({
+        v: 1,
+        kind: "call",
+        lang: "uk",
+      });
+      sendFrame(senderWs, callSignal("cancel", callId, recipient.userId, 1));
+      await waitCalls(2);
+      senderWs.close();
+      recipientWs.close();
+    });
     it("sends a generic push to a subscribed device without a visible tab", async () => {
       const { sender, recipient, endpoint } = await pair();
       await send(sender, recipient.userId);

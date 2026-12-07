@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createCallRegistry,
   type CallDelivery,
+  type CallFrame,
   type CallRegistryOptions,
 } from "./calls.js";
 
@@ -17,6 +18,8 @@ describe("call registry", () => {
     endpoint = "a1",
     counter = 1,
     calleeOnline = true,
+    calleePushable?: boolean,
+    frame?: CallFrame,
   ) =>
     r.invite({
       callId,
@@ -26,6 +29,8 @@ describe("call registry", () => {
       counter,
       sentAt: time,
       calleeOnline,
+      calleePushable,
+      frame,
     });
   const signal = (
     r: ReturnType<typeof registry>,
@@ -35,7 +40,8 @@ describe("call registry", () => {
     counter: number,
     callId = "call-1",
     sentAt = time,
-  ) => r.signal({ kind, callId, from, endpoint, counter, sentAt });
+    frame?: CallFrame,
+  ) => r.signal({ kind, callId, from, endpoint, counter, sentAt, frame });
   const ok = (deliveries: CallDelivery[]) => ({ ok: true, deliveries });
   const fail = (code: string) => ({ ok: false, code });
   const forward = (userId: string): CallDelivery => ({
@@ -323,5 +329,193 @@ describe("call registry", () => {
         userHasOtherEndpoints: false,
       }),
     ).toEqual([ended("alice", "call-2", "peer_offline")]);
+  });
+
+  it("accepts an offline callee only when call push is available", () => {
+    const r = registry();
+    expect(invite(r, "pushable", "alice", "bob", "a1", 1, false, true)).toEqual(
+      ok([forward("bob")]),
+    );
+    expect(
+      invite(r, "offline", "carol", "dave", "c1", 1, false, false),
+    ).toEqual(fail("offline"));
+  });
+
+  it("buffers ordered invite and caller ice frames and clears them on accept", () => {
+    const r = registry();
+    const frame = (kind: "invite" | "ice", counter: number): CallFrame => ({
+      kind,
+      callId: "buffered",
+      from: "alice",
+      counter,
+      sentAt: time,
+      ciphertext: `cipher-${counter}`,
+    });
+    expect(
+      invite(
+        r,
+        "buffered",
+        "alice",
+        "bob",
+        "a1",
+        1,
+        false,
+        true,
+        frame("invite", 1),
+      ),
+    ).toEqual(ok([forward("bob")]));
+    signal(r, "ice", "alice", "a1", 2, "buffered", time, frame("ice", 2));
+    signal(r, "ice", "alice", "a1", 3, "buffered", time, frame("ice", 3));
+    const pending = r.pendingFramesFor("bob");
+    expect(pending.map(({ counter }) => counter)).toEqual([1, 2, 3]);
+    pending[0]!.ciphertext = "mutated";
+    expect(r.pendingFramesFor("bob")[0]!.ciphertext).toBe("cipher-1");
+    signal(r, "accept", "bob", "b1", 1, "buffered");
+    expect(r.pendingFramesFor("bob")).toEqual([]);
+  });
+
+  it("limits pending buffers to 64 frames and clears them on every ringing removal", () => {
+    const r = registry({ ringingTimeoutMs: 10 });
+    const frame = (
+      kind: "invite" | "ice",
+      callId: string,
+      counter: number,
+    ): CallFrame => ({
+      kind,
+      callId,
+      from: "alice",
+      counter,
+      sentAt: time,
+      ciphertext: "x",
+    });
+    invite(
+      r,
+      "capped",
+      "alice",
+      "bob",
+      "a1",
+      1,
+      false,
+      true,
+      frame("invite", "capped", 1),
+    );
+    for (let counter = 2; counter <= 70; counter++)
+      signal(
+        r,
+        "ice",
+        "alice",
+        "a1",
+        counter,
+        "capped",
+        time,
+        frame("ice", "capped", counter),
+      );
+    expect(r.pendingFramesFor("bob")).toHaveLength(64);
+
+    const cancelled = registry();
+    invite(
+      cancelled,
+      "cancelled",
+      "a",
+      "b",
+      "a1",
+      1,
+      false,
+      true,
+      frame("invite", "cancelled", 1),
+    );
+    signal(cancelled, "cancel", "a", "a1", 2, "cancelled");
+    expect(cancelled.pendingFramesFor("b")).toEqual([]);
+    const rejected = registry();
+    invite(
+      rejected,
+      "rejected",
+      "a",
+      "b",
+      "a1",
+      1,
+      false,
+      true,
+      frame("invite", "rejected", 1),
+    );
+    signal(rejected, "reject", "b", "b1", 1, "rejected");
+    expect(rejected.pendingFramesFor("b")).toEqual([]);
+    time += 11;
+    r.sweep();
+    expect(r.pendingFramesFor("bob")).toEqual([]);
+  });
+
+  it("limits the pending ciphertext total to 256 KB", () => {
+    const r = registry();
+    const frame: CallFrame = {
+      kind: "invite",
+      callId: "bytes",
+      from: "alice",
+      counter: 1,
+      sentAt: time,
+      ciphertext: "x".repeat(256 * 1024),
+    };
+    invite(r, "bytes", "alice", "bob", "a1", 1, false, true, frame);
+    signal(r, "ice", "alice", "a1", 2, "bytes", time, {
+      ...frame,
+      kind: "ice",
+      counter: 2,
+      ciphertext: "y",
+    });
+    expect(r.pendingFramesFor("bob")).toHaveLength(1);
+  });
+
+  it("keeps a pushable ringing call when its last callee endpoint closes", () => {
+    const r = registry();
+    invite(r, "kept", "alice", "bob", "a1", 1, false, true);
+    expect(
+      r.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(r.pendingFramesFor("bob")).toEqual([]);
+    const legacy = registry();
+    invite(legacy, "closed", "alice", "bob", "a1", 1, true, false);
+    expect(
+      legacy.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([ended("alice", "closed", "peer_offline")]);
+  });
+
+  it("reports each ringing exit once and excludes active-call end and timeout", () => {
+    const exits: Array<{ callId: string; callee: string; reason: string }> = [];
+    const r = createCallRegistry({
+      now: () => time,
+      ringingTimeoutMs: 10,
+      onRingingEnd: (event) => exits.push(event),
+    });
+    invite(r, "accept", "a", "b");
+    signal(r, "accept", "b", "b1", 1, "accept");
+    signal(r, "end", "a", "a1", 2, "accept");
+    invite(r, "reject", "a", "b");
+    signal(r, "reject", "b", "b1", 1, "reject");
+    invite(r, "cancel", "a", "b");
+    signal(r, "cancel", "a", "a1", 2, "cancel");
+    invite(r, "gone", "a", "b");
+    r.endpointClosed({
+      endpoint: "a1",
+      userId: "a",
+      userHasOtherEndpoints: false,
+    });
+    invite(r, "timeout", "a", "b");
+    time += 11;
+    r.sweep();
+    expect(exits.map(({ callId, reason }) => [callId, reason])).toEqual([
+      ["accept", "answered"],
+      ["reject", "rejected"],
+      ["cancel", "cancelled"],
+      ["gone", "caller_gone"],
+      ["timeout", "timeout"],
+    ]);
   });
 });

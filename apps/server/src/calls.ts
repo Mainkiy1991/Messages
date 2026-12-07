@@ -27,15 +27,32 @@ export type CallDelivery = {
 export type CallResult =
   | { ok: true; deliveries: CallDelivery[] }
   | { ok: false; code: CallFailureCode };
+export type CallFrame = {
+  kind: CallKind;
+  callId: string;
+  from: string;
+  counter: number;
+  sentAt: number;
+  ciphertext: string;
+};
+export type RingingEndReason =
+  "answered" | "rejected" | "cancelled" | "timeout" | "caller_gone";
 export type CallRegistryOptions = {
   now?: () => number;
   ringingTimeoutMs?: number;
   maxActiveMs?: number;
   maxInvitesPerMinute?: number;
   timeWindowMs?: number;
+  onRingingEnd?: (event: {
+    callId: string;
+    callee: string;
+    reason: RingingEndReason;
+  }) => void;
 };
 
 export const CALL_MAX_INVITES_PER_MINUTE = 30;
+const MAX_PENDING_FRAMES = 64;
+const MAX_PENDING_CIPHERTEXT_LENGTH = 256 * 1024;
 
 type Call = {
   callId: string;
@@ -43,6 +60,9 @@ type Call = {
   callee: string;
   callerEndpoint: string;
   state: "ringing" | "active";
+  calleePushable: boolean;
+  pendingFrames: CallFrame[];
+  pendingCiphertextLength: number;
   calleeEndpoint?: string;
   createdAt: number;
   acceptedAt?: number;
@@ -72,11 +92,36 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
     }
   }
 
+  function endRinging(call: Call, reason: RingingEndReason) {
+    try {
+      options.onRingingEnd?.({
+        callId: call.callId,
+        callee: call.callee,
+        reason,
+      });
+    } catch {
+      // Ringing notifications must not affect call state transitions.
+    }
+  }
+
   function remove(call: Call, endedAt: number) {
     calls.delete(call.callId);
     userCalls.delete(call.caller);
     userCalls.delete(call.callee);
+    call.pendingFrames.length = 0;
+    call.pendingCiphertextLength = 0;
     rememberFinished(call.callId, endedAt);
+  }
+
+  function addFrame(call: Call, frame?: CallFrame) {
+    if (!frame || call.pendingFrames.length >= MAX_PENDING_FRAMES) return;
+    if (
+      call.pendingCiphertextLength + frame.ciphertext.length >
+      MAX_PENDING_CIPHERTEXT_LENGTH
+    )
+      return;
+    call.pendingFrames.push({ ...frame });
+    call.pendingCiphertextLength += frame.ciphertext.length;
   }
 
   function forward(
@@ -112,6 +157,8 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       counter: number;
       sentAt: number;
       calleeOnline: boolean;
+      calleePushable?: boolean;
+      frame?: CallFrame;
     }): CallResult {
       const current = now();
       if (Math.abs(input.sentAt - current) > timeWindowMs)
@@ -129,7 +176,9 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
         return { ok: false, code: "invalid_state" };
       if (userCalls.has(input.from))
         return { ok: false, code: "already_in_call" };
-      if (input.calleeOnline === false) return { ok: false, code: "offline" };
+      const calleePushable = input.calleePushable === true;
+      if (input.calleeOnline === false && !calleePushable)
+        return { ok: false, code: "offline" };
       if (userCalls.has(input.to)) return { ok: false, code: "busy" };
       const call: Call = {
         callId: input.callId,
@@ -137,9 +186,13 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
         callee: input.to,
         callerEndpoint: input.endpoint,
         state: "ringing",
+        calleePushable,
+        pendingFrames: [],
+        pendingCiphertextLength: 0,
         createdAt: current,
         callerCounter: input.counter,
       };
+      addFrame(call, input.frame);
       calls.set(call.callId, call);
       userCalls.set(call.caller, call.callId);
       userCalls.set(call.callee, call.callId);
@@ -153,6 +206,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       endpoint: string;
       counter: number;
       sentAt: number;
+      frame?: CallFrame;
     }): CallResult {
       if (input.kind === "invite") return { ok: false, code: "invalid_state" };
       const call = calls.get(input.callId);
@@ -171,6 +225,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
           if (!isCaller || call.state !== "ringing")
             return { ok: false, code: "invalid_state" };
           deliveries = [forward(call.callee)];
+          endRinging(call, "cancelled");
           break;
         case "reject":
           if (isCaller || call.state !== "ringing")
@@ -187,11 +242,14 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
               },
             },
           ];
+          endRinging(call, "rejected");
           break;
         case "accept":
           if (isCaller || call.state !== "ringing")
             return { ok: false, code: "invalid_state" };
           call.state = "active";
+          call.pendingFrames.length = 0;
+          call.pendingCiphertextLength = 0;
           call.calleeEndpoint = input.endpoint;
           call.acceptedAt = current;
           deliveries = [
@@ -202,11 +260,13 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
               message: { type: "call_taken", callId: call.callId },
             },
           ];
+          endRinging(call, "answered");
           break;
         case "ice":
-          if (isCaller && call.state === "ringing")
+          if (isCaller && call.state === "ringing") {
             deliveries = [forward(call.callee)];
-          else if (isCaller && call.state === "active")
+            addFrame(call, input.frame);
+          } else if (isCaller && call.state === "active")
             deliveries = [
               {
                 userId: call.callee,
@@ -251,6 +311,14 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       return result(deliveries);
     },
 
+    pendingFramesFor(userId: string): CallFrame[] {
+      const callId = userCalls.get(userId);
+      const call = callId === undefined ? undefined : calls.get(callId);
+      if (!call || call.callee !== userId || call.state !== "ringing")
+        return [];
+      return call.pendingFrames.map((frame) => ({ ...frame }));
+    },
+
     endpointClosed(input: {
       endpoint: string;
       userId: string;
@@ -260,6 +328,13 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       const call = callId === undefined ? undefined : calls.get(callId);
       if (!call) return [];
       const isCaller = input.userId === call.caller;
+      if (
+        !isCaller &&
+        call.state === "ringing" &&
+        call.calleePushable === true &&
+        input.userHasOtherEndpoints === false
+      )
+        return [];
       const shouldEnd =
         (isCaller && input.endpoint === call.callerEndpoint) ||
         (!isCaller &&
@@ -268,7 +343,8 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
         input.userHasOtherEndpoints === false;
       if (!shouldEnd) return [];
       let deliveries: CallDelivery[];
-      if (isCaller)
+      if (isCaller) {
+        if (call.state === "ringing") endRinging(call, "caller_gone");
         deliveries = [
           ended(
             call.callee,
@@ -277,7 +353,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
             call.state === "active" ? call.calleeEndpoint : undefined,
           ),
         ];
-      else deliveries = [ended(call.caller, call.callId, "peer_offline")];
+      } else deliveries = [ended(call.caller, call.callId, "peer_offline")];
       remove(call, now());
       return deliveries;
     },
@@ -300,6 +376,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
             call.state === "active" ? call.calleeEndpoint : undefined,
           ),
         );
+        if (call.state === "ringing") endRinging(call, "timeout");
         remove(call, current);
       }
       for (const [callId, endedAt] of finished)

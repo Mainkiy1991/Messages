@@ -7,8 +7,8 @@ import { z } from "zod";
 import { createMessageHub, type MessageRow } from "./messages.js";
 import {
   createCallRegistry,
+  type CallFrame,
   type CallDelivery,
-  type CallKind,
 } from "./calls.js";
 import { MAX_CONVERSATIONS } from "@messages/shared";
 import type { PushNotifier } from "./push.js";
@@ -215,20 +215,24 @@ export async function registerWebSocket(
   const batchSize = options.batchSize ?? 200;
   const maxConnections = options.maxConnectionsPerUser ?? 5;
   const hub = createMessageHub(pool, batchSize);
-  const calls = createCallRegistry();
+  const calls = createCallRegistry({
+    onRingingEnd: ({ callId, reason }) => {
+      void Promise.resolve()
+        .then(() => options.push?.stopCallRinging(callId, reason))
+        .catch((error: unknown) =>
+          app.log.error(
+            { errorType: error instanceof Error ? error.name : typeof error },
+            "Call push shutdown failed",
+          ),
+        );
+    },
+  });
   const connections = new Set<Connection>();
   const perUser = new Map<string, Set<Connection>>();
   const perToken = new Map<string, Set<Connection>>();
   function deliverCalls(
     deliveries: CallDelivery[],
-    forwardContext?: {
-      kind: CallKind;
-      callId: string;
-      from: string;
-      counter: number;
-      sentAt: number;
-      ciphertext: string;
-    },
+    forwardContext?: CallFrame,
   ) {
     for (const delivery of deliveries) {
       const frame =
@@ -468,6 +472,7 @@ export async function registerWebSocket(
     }
   }
   app.addHook("onClose", async () => {
+    options.push?.stopAll();
     const userIds = [...perUser.keys()];
     for (const connection of connections) {
       connection.peerIds.clear();
@@ -674,6 +679,18 @@ export async function registerWebSocket(
             }
             socket.send(JSON.stringify({ type: "auth_ok", userId }));
             await hub.sendMailbox(socket, userId);
+            if (socket.readyState === WebSocket.OPEN) {
+              for (const pendingFrame of calls.pendingFramesFor(userId)) {
+                try {
+                  socket.send(
+                    JSON.stringify({ type: "call_signal", ...pendingFrame }),
+                  );
+                } catch {
+                  break;
+                }
+                if (socket.readyState !== WebSocket.OPEN) break;
+              }
+            }
             return;
           }
 
@@ -968,6 +985,20 @@ export async function registerWebSocket(
             }
             if (closed || !connections.has(connection!)) return;
             // For non-invite kinds, to is schema-validated but routing is determined by the registry.
+            const calleeOnline = (perUser.get(input.to)?.size ?? 0) > 0;
+            const calleePushable =
+              input.kind === "invite" && !calleeOnline
+                ? await (options.push?.canRingCall(input.to) ?? false)
+                : false;
+            if (closed || !connections.has(connection!)) return;
+            const forwardContext: CallFrame = {
+              kind: input.kind,
+              callId: input.callId,
+              from: connection!.userId,
+              counter: input.counter,
+              sentAt: input.sentAt,
+              ciphertext: input.ciphertext,
+            };
             const result =
               input.kind === "invite"
                 ? calls.invite({
@@ -977,7 +1008,9 @@ export async function registerWebSocket(
                     endpoint: connection!.endpoint,
                     counter: input.counter,
                     sentAt: input.sentAt,
-                    calleeOnline: (perUser.get(input.to)?.size ?? 0) > 0,
+                    calleeOnline,
+                    calleePushable,
+                    frame: forwardContext,
                   })
                 : calls.signal({
                     kind: input.kind,
@@ -986,6 +1019,7 @@ export async function registerWebSocket(
                     endpoint: connection!.endpoint,
                     counter: input.counter,
                     sentAt: input.sentAt,
+                    frame: forwardContext,
                   });
             if (!result.ok) {
               socket.send(
@@ -997,14 +1031,30 @@ export async function registerWebSocket(
               );
               return;
             }
-            deliverCalls(result.deliveries, {
-              kind: input.kind,
-              callId: input.callId,
-              from: connection!.userId,
-              counter: input.counter,
-              sentAt: input.sentAt,
-              ciphertext: input.ciphertext,
-            });
+            deliverCalls(result.deliveries, forwardContext);
+            if (input.kind === "invite" && options.push) {
+              void Promise.resolve()
+                .then(() =>
+                  options.push!.startCallRinging({
+                    callId: input.callId,
+                    userId: input.to,
+                    isDeviceVisible: (deviceId) =>
+                      [...(perUser.get(input.to) ?? [])].some(
+                        (target) =>
+                          target.deviceId === deviceId && target.visible,
+                      ),
+                  }),
+                )
+                .catch((error: unknown) =>
+                  app.log.error(
+                    {
+                      errorType:
+                        error instanceof Error ? error.name : typeof error,
+                    },
+                    "Call push notification failed",
+                  ),
+                );
+            }
             return;
           }
 
