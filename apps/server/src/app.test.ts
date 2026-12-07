@@ -6,6 +6,7 @@ import pg from "pg";
 import WebSocket from "ws";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -7193,6 +7194,9 @@ suite("server authentication (PostgreSQL)", () => {
       behavior = undefined;
       await pool!.query("DELETE FROM push_subscriptions");
     });
+    afterEach(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
     afterAll(async () => {
       await deliveryApp?.close();
     });
@@ -7272,6 +7276,7 @@ suite("server authentication (PostgreSQL)", () => {
       const { sender, recipient } = await pair();
       const ws = await socket(recipient.token);
       await send(sender, recipient.userId, randomId(), ws);
+      await new Promise((resolve) => setTimeout(resolve, 50));
       expect(calls).toHaveLength(0);
       ws.close();
     });
@@ -7488,10 +7493,14 @@ suite("server authentication (PostgreSQL)", () => {
     it("does not wait for push delivery", async () => {
       const { sender, recipient } = await pair();
       const ws = await socket(recipient.token);
+      sendFrame(ws, { type: "visibility", visible: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
       behavior = () => new Promise(() => {});
       const result = await send(sender, recipient.userId, randomId(), ws);
       expect(result.messageFrame?.type).toBe("message");
       expect(result.sentFrame.type).toBe("sent");
+      await waitCalls(1);
+      expect(calls).toHaveLength(1);
       ws.close();
     });
     it("ignores the visibility frame with an invalid shape", async () => {
@@ -7508,6 +7517,7 @@ suite("server authentication (PostgreSQL)", () => {
       }
       sendFrame(ws, { type: "visibility", visible: true });
       await send(sender, recipient.userId, randomId(), ws);
+      await new Promise((resolve) => setTimeout(resolve, 50));
       expect(calls).toHaveLength(0);
       ws.close();
     });
