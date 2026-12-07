@@ -2058,6 +2058,194 @@ describe("ChatController", () => {
     f.controller.stop();
   });
 
+  it("does not count live frames already included in the conversation summary", async () => {
+    const f = makeController({
+      initialSession: session("token-summary-seq"),
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "10",
+            lastCreatedAt: "2026-11-17T10:00:00.000Z",
+            unreadCount: 2,
+          },
+        ],
+        cleared: [],
+      }),
+    });
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-summary-seq");
+    let sentAt = Date.now();
+    const deliver = (id: string, seq?: string) => {
+      sentAt++;
+      return deliverFrame(f.controller, {
+        type: "message",
+        id,
+        from: bobId,
+        ...(seq === undefined ? {} : { seq }),
+        ciphertext: encryptTextMessage({
+          senderEncryptionPrivateKey: bob.encryption.privateKey,
+          recipientEncryptionPublicKey: alice.encryption.publicKey,
+          senderId: bobId,
+          recipientId: aliceId,
+          text: id,
+          sentAt,
+        }),
+        createdAt: new Date().toISOString(),
+      });
+    };
+
+    await deliver("summary-before", "9");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(2);
+    expect(chatFor(f.controller, bobId)?.messages.at(-1)).toMatchObject({
+      id: "summary-before",
+      text: "summary-before",
+    });
+    expect(chatFor(f.controller, bobId)?.messages.at(-1)).not.toHaveProperty(
+      "countedUnread",
+    );
+
+    await deliver("summary-boundary", "10");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(2);
+    expect(chatFor(f.controller, bobId)?.messages.at(-1)).not.toHaveProperty(
+      "countedUnread",
+    );
+
+    await deliver("summary-after", "11");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(3);
+    expect(chatFor(f.controller, bobId)?.messages.at(-1)).toMatchObject({
+      countedUnread: true,
+    });
+
+    await deliver("summary-no-seq");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(4);
+    expect(chatFor(f.controller, bobId)?.messages.at(-1)).toMatchObject({
+      countedUnread: true,
+    });
+    f.controller.stop();
+  });
+
+  it("counts sequenced live frames for peers absent from the loaded list", async () => {
+    const f = makeController({
+      initialSession: session("token-summary-peer-missing"),
+      getConversations: async () => ({
+        conversations: [],
+        cleared: [],
+      }),
+    });
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-summary-peer-missing");
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "missing-peer-frame",
+      from: bobId,
+      seq: "9",
+      ciphertext: encryptTextMessage({
+        senderEncryptionPrivateKey: bob.encryption.privateKey,
+        recipientEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: bobId,
+        recipientId: aliceId,
+        text: "new peer",
+        sentAt: Date.now(),
+      }),
+      createdAt: new Date().toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(1);
+    expect(chatFor(f.controller, bobId)?.messages[0]).toMatchObject({
+      countedUnread: true,
+    });
+    f.controller.stop();
+  });
+
+  it("keeps messages in the active chat out of the unread count", async () => {
+    const f = makeController({
+      initialSession: session("token-active-summary-peer"),
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "10",
+            lastCreatedAt: "2026-11-17T10:00:00.000Z",
+            unreadCount: 2,
+          },
+        ],
+        cleared: [],
+      }),
+    });
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-active-summary-peer");
+    f.controller.selectChat(bobId);
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "active-summary-frame",
+      from: bobId,
+      seq: "9",
+      ciphertext: encryptTextMessage({
+        senderEncryptionPrivateKey: bob.encryption.privateKey,
+        recipientEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: bobId,
+        recipientId: aliceId,
+        text: "active chat",
+        sentAt: Date.now(),
+      }),
+      createdAt: new Date().toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(0);
+    expect(chatFor(f.controller, bobId)?.messages[0]).not.toHaveProperty(
+      "countedUnread",
+    );
+    f.controller.stop();
+  });
+
+  it("replaces a local live unread count when the server summary is lower", async () => {
+    const f = makeController({
+      initialSession: session("token-summary-lower-unread"),
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "1",
+            lastCreatedAt: "2026-11-17T10:00:00.000Z",
+            unreadCount: 0,
+          },
+        ],
+        cleared: [],
+      }),
+    });
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "unread-before-zero-summary",
+      from: bobId,
+      seq: "1",
+      ciphertext: encryptTextMessage({
+        senderEncryptionPrivateKey: bob.encryption.privateKey,
+        recipientEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: bobId,
+        recipientId: aliceId,
+        text: "live unread",
+        sentAt: Date.now(),
+      }),
+      createdAt: new Date().toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(1);
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-summary-lower-unread");
+    expect(chatFor(f.controller, bobId)?.unreadCount).toBe(0);
+    f.controller.stop();
+  });
+
   it("a new message makes a cleared chat non-cleared", async () => {
     const f = makeController();
     await deliverFrame(f.controller, {
