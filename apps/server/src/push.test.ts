@@ -247,6 +247,44 @@ describe("call push notifier", () => {
     },
   );
 
+  it("sends only one call_end when a second call push resolves after stop", async () => {
+    rows.push(row("deduplicated"));
+    let resolveSecondPush!: () => void;
+    const secondPush = new Promise<void>((resolve) => {
+      resolveSecondPush = resolve;
+    });
+    let callPushCount = 0;
+    const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+      if (JSON.parse(payload).kind !== "call") return;
+      callPushCount++;
+      if (callPushCount === 2) await secondPush;
+    });
+    const { notifier } = makeNotifier(send, {
+      callRinging: { batchSize: 1, intervalMs: 5, pauseMs: 100 },
+    });
+    notifier.startCallRinging({
+      callId: "deduplicated-end",
+      userId: "callee",
+      isDeviceVisible: () => false,
+    });
+    await vi.waitFor(() => expect(callPushCount).toBe(2), { timeout: 1_000 });
+
+    notifier.stopCallRinging("deduplicated-end", "cancelled");
+    resolveSecondPush();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() =>
+      expect(
+        send.mock.calls.filter(
+          ([, payload]) => JSON.parse(payload).kind === "call_end",
+        ),
+      ).toHaveLength(1),
+    );
+    expect(
+      send.mock.calls.map(([, payload]) => JSON.parse(payload).kind),
+    ).toEqual(["call", "call", "call_end"]);
+    notifier.stopAll();
+  });
+
   it("does not send call_end when an in-flight call push fails", async () => {
     rows.push(row("failed-pending"));
     let rejectPush!: (error: Error) => void;
@@ -311,7 +349,7 @@ describe("call push notifier", () => {
     const { notifier } = makeNotifier(send, {
       now: () => now,
       rateLimit: { max: 0, windowMs: 60_000 },
-      callRinging: { intervalMs: 2, pauseMs: 2, maxDurationMs: 10 },
+      callRinging: { intervalMs: 2, pauseMs: 2, maxDurationMs: 250 },
     });
     for (let index = 0; index < 4; index++) {
       expect(await notifier.canRingCall("callee")).toBe(true);
@@ -423,7 +461,7 @@ describe("call push notifier", () => {
       });
     });
     const { notifier } = makeNotifier(send, {
-      callRinging: { batchSize: 1, maxDurationMs: 5 },
+      callRinging: { batchSize: 1, maxDurationMs: 250 },
     });
     expect(() =>
       notifier.startCallRinging({
