@@ -335,8 +335,12 @@ describe("call push notifier", () => {
 
   it("stops call pushes at the duration ceiling but retains state for one call_end", async () => {
     rows.push(row("device"));
-    const send = vi.fn<PushSendFn>(async () => {});
+    let now = 0;
+    const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+      if (JSON.parse(payload).kind === "call") now += 5;
+    });
     const { notifier } = makeNotifier(send, {
+      now: () => now,
       callRinging: {
         intervalMs: 5,
         pauseMs: 5,
@@ -357,6 +361,12 @@ describe("call push notifier", () => {
         ([, payload]) => JSON.parse(payload).kind === "call",
       );
       expect(callPushes.length).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(
+        send.mock.calls.filter(
+          ([, payload]) => JSON.parse(payload).kind === "call",
+        ),
+      ).toHaveLength(callPushes.length);
       notifier.stopCallRinging("duration-cap", "timeout");
       for (let index = 0; index < 10; index++) await Promise.resolve();
       expect(vi.getTimerCount()).toBe(0);
