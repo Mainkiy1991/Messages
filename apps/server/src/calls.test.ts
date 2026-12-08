@@ -331,6 +331,19 @@ describe("call registry", () => {
     ).toEqual([ended("alice", "call-2", "peer_offline")]);
   });
 
+  it("ends a pushable call when its active callee endpoint closes", () => {
+    const r = registry();
+    invite(r, "pushable-active", "alice", "bob", "a1", 1, true, true);
+    signal(r, "accept", "bob", "b1", 1, "pushable-active");
+    expect(
+      r.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([ended("alice", "pushable-active", "peer_offline")]);
+  });
+
   it("accepts an offline callee only when call push is available", () => {
     const r = registry();
     expect(invite(r, "pushable", "alice", "bob", "a1", 1, false, true)).toEqual(
@@ -367,6 +380,7 @@ describe("call registry", () => {
     signal(r, "ice", "alice", "a1", 2, "buffered", time, frame("ice", 2));
     signal(r, "ice", "alice", "a1", 3, "buffered", time, frame("ice", 3));
     const pending = r.pendingFramesFor("bob");
+    expect(r.pendingFramesFor("alice")).toEqual([]);
     expect(pending.map(({ counter }) => counter)).toEqual([1, 2, 3]);
     pending[0]!.ciphertext = "mutated";
     expect(r.pendingFramesFor("bob")[0]!.ciphertext).toBe("cipher-1");

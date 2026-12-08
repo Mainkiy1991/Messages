@@ -56,6 +56,8 @@ type PushRow = {
 type PushLogger = Pick<FastifyBaseLogger, "warn">;
 type RingingSeries = {
   stopped: boolean;
+  ended: { missed: boolean } | undefined;
+  callEndDevices: Set<string>;
   timers: Set<ReturnType<typeof setTimeout>>;
   sentDevices: Map<string, PushRow>;
   startedDevices: Set<string>;
@@ -165,6 +167,30 @@ export function createPushNotifier(deps: {
     });
   }
 
+  async function sendCallEnd(
+    active: RingingSeries,
+    row: PushRow,
+    missed: boolean,
+  ) {
+    if (active.callEndDevices.has(row.device_id)) return;
+    active.callEndDevices.add(row.device_id);
+    try {
+      await deps.send(
+        {
+          endpoint: row.endpoint,
+          keys: { p256dh: row.p256dh, auth: row.auth },
+        },
+        JSON.stringify({ v: 1, kind: "call_end", lang: row.lang, missed }),
+        { TTL: 60, topic: "call", urgency: "high", timeout: 10_000 },
+      );
+    } catch (error) {
+      const statusCode = statusOf(error);
+      if (statusCode === 404 || statusCode === 410)
+        await removeSubscription(row);
+      else logFailure(error);
+    }
+  }
+
   async function sendCallPush(
     active: RingingSeries,
     row: PushRow,
@@ -191,6 +217,7 @@ export function createPushNotifier(deps: {
         { TTL: 60, topic: "call", urgency: "high", timeout: 10_000 },
       );
       active.sentDevices.set(row.device_id, row);
+      if (active.ended) await sendCallEnd(active, row, active.ended.missed);
       return true;
     } catch (error) {
       const statusCode = statusOf(error);
@@ -336,6 +363,8 @@ export function createPushNotifier(deps: {
       if (series.has(input.callId)) return;
       const active: RingingSeries = {
         stopped: false,
+        ended: undefined,
+        callEndDevices: new Set(),
         timers: new Set(),
         sentDevices: new Map(),
         startedDevices: new Set(),
@@ -358,35 +387,15 @@ export function createPushNotifier(deps: {
       const active = series.get(callId);
       if (!active) return;
       series.delete(callId);
-      active.stopped = true;
-      clearSeriesTimers(active);
       const missed =
         reason === "cancelled" ||
         reason === "timeout" ||
         reason === "caller_gone";
+      active.ended = { missed };
+      active.stopped = true;
+      clearSeriesTimers(active);
       for (const row of active.sentDevices.values()) {
-        void Promise.resolve()
-          .then(() =>
-            deps.send(
-              {
-                endpoint: row.endpoint,
-                keys: { p256dh: row.p256dh, auth: row.auth },
-              },
-              JSON.stringify({
-                v: 1,
-                kind: "call_end",
-                lang: row.lang,
-                missed,
-              }),
-              { TTL: 60, topic: "call", urgency: "high", timeout: 10_000 },
-            ),
-          )
-          .catch((error: unknown) => {
-            const statusCode = statusOf(error);
-            if (statusCode === 404 || statusCode === 410)
-              void removeSubscription(row);
-            else logFailure(error);
-          });
+        void sendCallEnd(active, row, missed);
       }
     },
 

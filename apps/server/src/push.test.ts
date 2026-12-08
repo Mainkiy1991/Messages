@@ -193,11 +193,116 @@ describe("call push notifier", () => {
       lang: "ru",
       missed,
     });
+    expect(
+      send.mock.calls.find(
+        ([, payload]) => JSON.parse(payload).kind === "call_end",
+      )?.[2],
+    ).toEqual({
+      TTL: 60,
+      topic: "call",
+      urgency: "high",
+      timeout: 10_000,
+    });
     const callsAfterStop = send.mock.calls.filter(
       ([, payload]) => JSON.parse(payload).kind === "call",
     ).length;
     expect(callsAfterStop).toBeGreaterThanOrEqual(1);
   });
+
+  it.each([
+    ["cancelled", true],
+    ["answered", false],
+  ] as const)(
+    "sends call_end after an in-flight call push resolves (%s)",
+    async (reason, missed) => {
+      rows.push(row("pending"));
+      let resolvePush!: () => void;
+      const pendingPush = new Promise<void>((resolve) => {
+        resolvePush = resolve;
+      });
+      const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+        if (JSON.parse(payload).kind === "call") await pendingPush;
+      });
+      const { notifier } = makeNotifier(send);
+      notifier.startCallRinging({
+        callId: `race-${reason}`,
+        userId: "callee",
+        isDeviceVisible: () => false,
+      });
+      await vi.waitFor(() =>
+        expect(
+          send.mock.calls.some(
+            ([, payload]) => JSON.parse(payload).kind === "call",
+          ),
+        ).toBe(true),
+      );
+      notifier.stopCallRinging(`race-${reason}`, reason);
+      resolvePush();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      expect(
+        send.mock.calls.map(([, payload]) => JSON.parse(payload).kind),
+      ).toEqual(["call", "call_end"]);
+      expect(JSON.parse(send.mock.calls[1]![1]).missed).toBe(missed);
+      notifier.stopAll();
+    },
+  );
+
+  it("does not send call_end when an in-flight call push fails", async () => {
+    rows.push(row("failed-pending"));
+    let rejectPush!: (error: Error) => void;
+    const pendingPush = new Promise<void>((_resolve, reject) => {
+      rejectPush = reject;
+    });
+    const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+      if (JSON.parse(payload).kind === "call") await pendingPush;
+    });
+    const { notifier } = makeNotifier(send);
+    notifier.startCallRinging({
+      callId: "failed-race",
+      userId: "callee",
+      isDeviceVisible: () => false,
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    notifier.stopCallRinging("failed-race", "cancelled");
+    rejectPush(new Error("delivery failed"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(
+      send.mock.calls.map(([, payload]) => JSON.parse(payload).kind),
+    ).toEqual(["call"]);
+    notifier.stopAll();
+  });
+
+  it.each([404, 410])(
+    "removes a subscription when call_end returns %i",
+    async (statusCode) => {
+      rows.push(row("expired-end"));
+      const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+        if (JSON.parse(payload).kind === "call_end")
+          throw Object.assign(new Error("gone"), { statusCode });
+      });
+      const { notifier, pool } = makeNotifier(send);
+      notifier.startCallRinging({
+        callId: `expired-end-${statusCode}`,
+        userId: "callee",
+        isDeviceVisible: () => false,
+      });
+      await vi.waitFor(() =>
+        expect(
+          send.mock.calls.some(
+            ([, payload]) => JSON.parse(payload).kind === "call",
+          ),
+        ).toBe(true),
+      );
+      notifier.stopCallRinging(`expired-end-${statusCode}`, "cancelled");
+      await vi.waitFor(() =>
+        expect(pool.query).toHaveBeenCalledWith(
+          "DELETE FROM push_subscriptions WHERE device_id = $1 AND endpoint = $2",
+          ["expired-end", "https://push.example/expired-end"],
+        ),
+      );
+      notifier.stopAll();
+    },
+  );
 
   it("limits four series starts independently from the message push limit", async () => {
     rows.push(row("device"));

@@ -7335,6 +7335,90 @@ suite("server authentication (PostgreSQL)", () => {
       recipientWs.close();
     });
 
+    it("replays ringing invite and ice once to a second recipient socket", async () => {
+      const { sender, recipient } = await callPairWithSubscription();
+      const senderWs = await socket(sender.token);
+      const firstRecipientWs = await socket(recipient.token);
+      const callId = randomId();
+      sendFrame(senderWs, callSignal("invite", callId, recipient.userId, 0));
+      const liveInvite = nextFrame(
+        firstRecipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      expect((await liveInvite).callId).toBe(callId);
+      sendFrame(senderWs, callSignal("ice", callId, recipient.userId, 1));
+      const liveIce = nextFrame(
+        firstRecipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "ice",
+      );
+      expect((await liveIce).callId).toBe(callId);
+
+      const secondRecipientWs = await socket(recipient.token);
+      const replayedInvite = nextFrame(
+        secondRecipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      const replayedIce = nextFrame(
+        secondRecipientWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "ice",
+      );
+      expect((await replayedInvite).callId).toBe(callId);
+      expect((await replayedIce).callId).toBe(callId);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(callFramesLeft(secondRecipientWs)).toEqual([]);
+      const accepted = nextFrame(
+        senderWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "accept",
+      );
+      sendFrame(
+        secondRecipientWs,
+        callSignal("accept", callId, sender.userId, 0),
+      );
+      await accepted;
+      senderWs.close();
+      firstRecipientWs.close();
+      secondRecipientWs.close();
+    });
+
+    it("keeps a hidden subscribed call ringing through close and reconnect", async () => {
+      const { sender, recipient } = await callPairWithSubscription();
+      const senderWs = await socket(sender.token);
+      const hiddenWs = await socket(recipient.token);
+      sendFrame(hiddenWs, { type: "visibility", visible: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const callId = randomId();
+      const incoming = nextFrame(
+        hiddenWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      sendFrame(senderWs, callSignal("invite", callId, recipient.userId, 0));
+      expect((await incoming).callId).toBe(callId);
+      await waitCalls(1);
+      hiddenWs.close();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(
+        (frameBuffers.get(senderWs) ?? []).some(
+          (frame) => frame.type === "peer_offline",
+        ),
+      ).toBe(false);
+      await waitCalls(2);
+
+      const reconnectedWs = await socket(recipient.token);
+      const replayedInvite = await nextFrame(
+        reconnectedWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "invite",
+      );
+      expect(replayedInvite.callId).toBe(callId);
+      const accepted = nextFrame(
+        senderWs,
+        (frame) => frame.type === "call_signal" && frame.kind === "accept",
+      );
+      sendFrame(reconnectedWs, callSignal("accept", callId, sender.userId, 0));
+      await accepted;
+      senderWs.close();
+      reconnectedWs.close();
+    });
+
     it("sends missed call_end after cancel and does not replay the buffered invite", async () => {
       const { sender, recipient, endpoint } = await callPairWithSubscription();
       const senderWs = await socket(sender.token);

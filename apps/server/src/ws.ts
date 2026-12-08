@@ -678,7 +678,6 @@ export async function registerWebSocket(
               }
             }
             socket.send(JSON.stringify({ type: "auth_ok", userId }));
-            await hub.sendMailbox(socket, userId);
             if (socket.readyState === WebSocket.OPEN) {
               for (const pendingFrame of calls.pendingFramesFor(userId)) {
                 try {
@@ -691,6 +690,7 @@ export async function registerWebSocket(
                 if (socket.readyState !== WebSocket.OPEN) break;
               }
             }
+            await hub.sendMailbox(socket, userId);
             return;
           }
 
@@ -987,7 +987,7 @@ export async function registerWebSocket(
             // For non-invite kinds, to is schema-validated but routing is determined by the registry.
             const calleeOnline = (perUser.get(input.to)?.size ?? 0) > 0;
             const calleePushable =
-              input.kind === "invite" && !calleeOnline
+              input.kind === "invite"
                 ? await (options.push?.canRingCall(input.to) ?? false)
                 : false;
             if (closed || !connections.has(connection!)) return;
