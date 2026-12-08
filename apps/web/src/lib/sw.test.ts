@@ -4,7 +4,7 @@ import swSource from "../../public/sw.js?raw";
 
 type FakeEvent = {
   data?: { json(): unknown };
-  notification?: { close(): void };
+  notification?: { close(): void; data?: { kind?: string } };
   waitUntil: ReturnType<typeof vi.fn>;
 };
 function setup() {
@@ -15,12 +15,33 @@ function setup() {
     void args;
   });
   const getNotifications = vi.fn(
-    async () => [] as Array<{ data?: { count?: unknown } }>,
+    async () =>
+      [] as Array<{
+        data?: { count?: unknown; kind?: unknown };
+        close?: () => void;
+      }>,
   );
   const matchAll = vi.fn(
-    async () => [] as Array<{ focus?: () => Promise<void> }>,
+    async () =>
+      [] as Array<{
+        focus?: () => Promise<void>;
+        visibilityState?: string;
+      }>,
   );
   const openWindow = vi.fn(async () => {});
+  let now = 0;
+  const timers: Array<{ due: number; callback: () => void }> = [];
+  const setTimeout = vi.fn((callback: () => void, delay: number) => {
+    timers.push({ due: now + delay, callback });
+    return timers.length;
+  });
+  const advanceTimersBy = (milliseconds: number) => {
+    now += milliseconds;
+    for (const timer of timers.filter((item) => item.due <= now)) {
+      timers.splice(timers.indexOf(timer), 1);
+      timer.callback();
+    }
+  };
   const fakeSelf = {
     addEventListener: (name: string, listener: (event: FakeEvent) => void) =>
       listeners.set(name, listener),
@@ -28,7 +49,7 @@ function setup() {
     clients: { claim, matchAll, openWindow },
     registration: { showNotification, getNotifications },
   };
-  runInNewContext(swSource, { self: fakeSelf });
+  runInNewContext(swSource, { self: fakeSelf, setTimeout });
   return {
     listeners,
     claim,
@@ -37,6 +58,8 @@ function setup() {
     getNotifications,
     matchAll,
     openWindow,
+    setTimeout,
+    advanceTimersBy,
   };
 }
 function event(
@@ -109,6 +132,186 @@ describe("service worker notifications", () => {
         expect.objectContaining({ body, data: { kind: "message", count: 3 } }),
       );
     }
+  });
+  it("shows incoming calls in the payload language without reading the message counter", async () => {
+    const { listeners, showNotification, getNotifications } = setup();
+    for (const [lang, body] of [
+      ["ru", "Входящий звонок"],
+      ["en", "Incoming call"],
+      ["uk", "Вхідний дзвінок"],
+    ]) {
+      const e = event({ json: () => ({ v: 1, kind: "call", lang }) });
+      listeners.get("push")!(e);
+      expect(e.waitUntil).toHaveBeenCalledOnce();
+      await e.waitUntil.mock.calls[0]![0];
+      expect(showNotification).toHaveBeenLastCalledWith("Messages", {
+        body,
+        tag: "call",
+        renotify: true,
+        icon: "/icon-192.png",
+        data: { kind: "call" },
+      });
+    }
+    expect(getNotifications).not.toHaveBeenCalled();
+  });
+  it("replaces repeated incoming call notifications without counting them", async () => {
+    const { listeners, showNotification, getNotifications } = setup();
+    for (let i = 0; i < 2; i++) {
+      const e = event({ json: () => ({ kind: "call", lang: "en" }) });
+      listeners.get("push")!(e);
+      await e.waitUntil.mock.calls[0]![0];
+    }
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(showNotification.mock.calls.map((call) => call[1])).toEqual([
+      expect.objectContaining({ body: "Incoming call", tag: "call" }),
+      expect.objectContaining({ body: "Incoming call", tag: "call" }),
+    ]);
+    expect(getNotifications).not.toHaveBeenCalled();
+  });
+  it("shows missed call notifications in each supported language", async () => {
+    const { listeners, showNotification, matchAll, getNotifications } = setup();
+    for (const [lang, body] of [
+      ["ru", "Пропущенный звонок"],
+      ["en", "Missed call"],
+      ["uk", "Пропущений дзвінок"],
+    ]) {
+      const e = event({
+        json: () => ({ kind: "call_end", missed: true, lang }),
+      });
+      listeners.get("push")!(e);
+      expect(e.waitUntil).toHaveBeenCalledOnce();
+      await e.waitUntil.mock.calls[0]![0];
+      expect(showNotification).toHaveBeenLastCalledWith("Messages", {
+        body,
+        tag: "call",
+        renotify: false,
+        icon: "/icon-192.png",
+        data: { kind: "call_missed" },
+      });
+    }
+    expect(matchAll).toHaveBeenCalledWith({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    expect(showNotification).toHaveBeenCalledTimes(3);
+    expect(getNotifications).not.toHaveBeenCalled();
+  });
+  it("closes only the timed call-ended notification after 2000 ms", async () => {
+    const {
+      listeners,
+      showNotification,
+      getNotifications,
+      setTimeout,
+      advanceTimersBy,
+    } = setup();
+    const endedClose = vi.fn();
+    const incomingClose = vi.fn();
+    getNotifications.mockResolvedValue([
+      { data: { kind: "call_ended" }, close: endedClose },
+      { data: { kind: "call" }, close: incomingClose },
+    ]);
+    const e = event({
+      json: () => ({ kind: "call_end", missed: false, lang: "ru" }),
+    });
+    listeners.get("push")!(e);
+    expect(e.waitUntil).toHaveBeenCalledOnce();
+    const chain = e.waitUntil.mock.calls[0]![0] as Promise<void>;
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
+    expect(showNotification).toHaveBeenCalledWith("Messages", {
+      body: "Звонок завершён",
+      tag: "call",
+      renotify: false,
+      icon: "/icon-192.png",
+      data: { kind: "call_ended" },
+    });
+    expect(setTimeout).toHaveBeenCalledWith(expect.any(Function), 2000);
+    advanceTimersBy(1999);
+    await Promise.resolve();
+    expect(endedClose).not.toHaveBeenCalled();
+    advanceTimersBy(1);
+    await chain;
+    expect(endedClose).toHaveBeenCalledOnce();
+    expect(incomingClose).not.toHaveBeenCalled();
+  });
+  it("treats a non-boolean missed flag as a completed call", async () => {
+    const { listeners, showNotification, advanceTimersBy } = setup();
+    const e = event({
+      json: () => ({ kind: "call_end", missed: "true", lang: "en" }),
+    });
+    listeners.get("push")!(e);
+    expect(e.waitUntil).toHaveBeenCalledOnce();
+    const chain = e.waitUntil.mock.calls[0]![0] as Promise<void>;
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledOnce());
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({
+        body: "Call ended",
+        data: { kind: "call_ended" },
+      }),
+    );
+    advanceTimersBy(2000);
+    await chain;
+  });
+  it("suppresses call-end notices and closes call notices when a page is visible", async () => {
+    const { listeners, showNotification, matchAll, getNotifications } = setup();
+    matchAll.mockResolvedValue([{ visibilityState: "visible" }]);
+    const close = vi.fn();
+    getNotifications.mockResolvedValue([{ close, data: { kind: "call" } }]);
+    const e = event({
+      json: () => ({ kind: "call_end", missed: true, lang: "en" }),
+    });
+    listeners.get("push")!(e);
+    expect(e.waitUntil).toHaveBeenCalledOnce();
+    await e.waitUntil.mock.calls[0]![0];
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(getNotifications).toHaveBeenCalledWith({ tag: "call" });
+    expect(close).toHaveBeenCalledOnce();
+  });
+  it("shows a call-end notice if checking windows or notifications fails", async () => {
+    const { listeners, showNotification, matchAll } = setup();
+    matchAll.mockRejectedValue(new Error("unavailable"));
+    const e = event({
+      json: () => ({ kind: "call_end", missed: true, lang: "en" }),
+    });
+    listeners.get("push")!(e);
+    expect(e.waitUntil).toHaveBeenCalledOnce();
+    await e.waitUntil.mock.calls[0]![0];
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({
+        body: "Missed call",
+        data: { kind: "call_missed" },
+      }),
+    );
+
+    const second = setup();
+    second.matchAll.mockResolvedValue([{ visibilityState: "visible" }]);
+    second.getNotifications.mockRejectedValue(new Error("unavailable"));
+    const secondEvent = event({
+      json: () => ({ kind: "call_end", missed: true, lang: "en" }),
+    });
+    second.listeners.get("push")!(secondEvent);
+    await secondEvent.waitUntil.mock.calls[0]![0];
+    expect(second.showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({ body: "Missed call" }),
+    );
+  });
+  it("uses English for invalid call languages", async () => {
+    const { listeners, showNotification } = setup();
+    const incoming = event({ json: () => ({ kind: "call", lang: "de" }) });
+    listeners.get("push")!(incoming);
+    await incoming.waitUntil.mock.calls[0]![0];
+    const ended = event({
+      json: () => ({ kind: "call_end", missed: true, lang: "de" }),
+    });
+    listeners.get("push")!(ended);
+    await ended.waitUntil.mock.calls[0]![0];
+    expect(
+      showNotification.mock.calls.map(
+        (call) => (call[1] as { body: string }).body,
+      ),
+    ).toEqual(["Incoming call", "Missed call"]);
   });
   it("starts from one when no notification is shown", async () => {
     const { listeners, showNotification } = setup();
@@ -219,7 +422,7 @@ describe("service worker notifications", () => {
     const focus = vi.fn(async () => {});
     matchAll.mockResolvedValue([{ focus }]);
     const close = vi.fn();
-    const e = event(undefined, { close });
+    const e = event(undefined, { close, data: { kind: "call" } });
     listeners.get("notificationclick")!(e);
     expect(close).toHaveBeenCalledOnce();
     await e.waitUntil.mock.calls[0]![0];
@@ -236,6 +439,18 @@ describe("service worker notifications", () => {
     listeners.get("notificationclick")!(e);
     await e.waitUntil.mock.calls[0]![0];
     expect(openWindow).toHaveBeenCalledWith("/");
+  });
+  it("focuses the app when an incoming call notification is clicked", async () => {
+    const { listeners, matchAll, openWindow } = setup();
+    const focus = vi.fn(async () => {});
+    matchAll.mockResolvedValue([{ focus }]);
+    const close = vi.fn();
+    const e = event(undefined, { close });
+    listeners.get("notificationclick")!(e);
+    await e.waitUntil.mock.calls[0]![0];
+    expect(close).toHaveBeenCalledOnce();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(openWindow).not.toHaveBeenCalled();
   });
   it("ignores any URL in the notification data", async () => {
     const { listeners, matchAll, openWindow } = setup();
