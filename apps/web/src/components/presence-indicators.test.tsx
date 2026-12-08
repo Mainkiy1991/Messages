@@ -39,7 +39,7 @@ describe("chat presence indicators", () => {
   it("formats Ukrainian online and last-seen labels", () => {
     expect(formatPresence(true, null, "uk", now)).toBe("у мережі");
     expect(formatPresence(false, offline.lastSeenAt, "uk", now)).toBe(
-      "був(ла) в мережі 10 хв тому",
+      "був(ла) 10 хв тому",
     );
   });
 

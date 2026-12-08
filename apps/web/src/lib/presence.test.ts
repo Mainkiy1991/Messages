@@ -10,7 +10,7 @@ describe("formatPresence", () => {
     expect(formatPresence(false, null, "ru", now)).toBe("");
     expect(
       formatPresence(false, new Date(now - 30_000).toISOString(), "ru", now),
-    ).toBe("был(а) в сети сейчас");
+    ).toBe("был(а) только что");
     expect(
       formatPresence(false, new Date(now - 30_000).toISOString(), "en", now),
     ).toBe("last seen just now");
@@ -20,11 +20,19 @@ describe("formatPresence", () => {
     expect(
       formatPresence(
         false,
+        new Date(2026, 2, 13, 10, 30).toISOString(),
+        "ru",
+        now,
+      ),
+    ).toContain("был(а) сегодня в");
+    expect(
+      formatPresence(
+        false,
         new Date(now - 5 * 60_000).toISOString(),
         "ru",
         now,
       ),
-    ).toBe("был(а) в сети 5 мин. назад");
+    ).toBe("был(а) 5 мин. назад");
     expect(
       formatPresence(
         false,
@@ -40,7 +48,7 @@ describe("formatPresence", () => {
         "ru",
         now,
       ),
-    ).toContain("был(а) в сети вчера в");
+    ).toContain("был(а) вчера в");
     expect(
       formatPresence(
         false,
@@ -57,7 +65,7 @@ describe("formatPresence", () => {
     ).toContain("last seen March 11");
     expect(
       formatPresence(false, new Date(2025, 2, 11, 12).toISOString(), "ru", now),
-    ).toContain("был(а) в сети 11 марта 2025 г.");
+    ).toContain("был(а) 11 марта 2025 г.");
     expect(
       formatPresence(false, new Date(2025, 2, 11, 12).toISOString(), "en", now),
     ).toContain("last seen March 11, 2025");

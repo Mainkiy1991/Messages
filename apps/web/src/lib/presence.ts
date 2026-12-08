@@ -15,15 +15,15 @@ export function formatPresence(
   const locale = getLanguageLocale(language);
   const prefix =
     language === "ru"
-      ? "был(а) в сети "
+      ? "был(а) "
       : language === "uk"
-        ? "був(ла) в мережі "
+        ? "був(ла) "
         : "last seen ";
   if (age < 60_000)
     return language === "ru"
-      ? "был(а) в сети сейчас"
+      ? "был(а) только что"
       : language === "uk"
-        ? "був(ла) в мережі щойно"
+        ? "був(ла) щойно"
         : "last seen just now";
   if (age < 60 * 60_000) {
     const minutes = Math.floor(age / 60_000);
