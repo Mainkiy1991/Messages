@@ -22,6 +22,17 @@ const CALL_ENDED = {
 };
 const CALL_ENDED_VISIBLE_MS = 2000;
 
+async function closeCallNotifications() {
+  try {
+    const notifications = await self.registration.getNotifications({
+      tag: "call",
+    });
+    notifications.forEach((notification) => notification.close());
+  } catch {
+    // Showing a new call notification must not depend on inspecting old ones.
+  }
+}
+
 self.addEventListener("install", () => {
   self.skipWaiting();
 });
@@ -48,6 +59,7 @@ self.addEventListener("push", (event) => {
     event.waitUntil(
       (async () => {
         if (payload.kind === "call") {
+          await closeCallNotifications();
           await self.registration.showNotification(TITLE, {
             body: CALL_INCOMING[lang],
             tag: "call",
@@ -84,6 +96,7 @@ self.addEventListener("push", (event) => {
         }
 
         if (payload.missed === true) {
+          await closeCallNotifications();
           await self.registration.showNotification(TITLE, {
             body: CALL_MISSED[lang],
             tag: "call",
@@ -94,6 +107,7 @@ self.addEventListener("push", (event) => {
           return;
         }
 
+        await closeCallNotifications();
         await self.registration.showNotification(TITLE, {
           body: CALL_ENDED[lang],
           tag: "call",
