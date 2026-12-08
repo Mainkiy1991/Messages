@@ -67,9 +67,9 @@ type RingingSeries = {
 };
 
 export const CALL_RINGING_DEFAULTS = {
-  batchSize: 3,
+  batchSize: 1,
   intervalMs: 1_000,
-  pauseMs: 3_000,
+  pauseMs: 4_000,
   maxDurationMs: 65_000,
   maxStarts: 4,
   windowMs: 60_000,

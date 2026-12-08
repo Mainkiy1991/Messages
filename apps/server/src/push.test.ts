@@ -26,6 +26,7 @@ function makeNotifier(
       windowMs?: number;
     };
     rateLimit?: { max: number; windowMs: number };
+    useCallRingingDefaults?: boolean;
   } = {},
 ) {
   const pool = {
@@ -39,12 +40,14 @@ function makeNotifier(
     send,
     now: options.now ?? Date.now,
     logger,
-    callRinging: {
-      intervalMs: 5,
-      pauseMs: 20,
-      maxDurationMs: 2_000,
-      ...options.callRinging,
-    },
+    callRinging: options.useCallRingingDefaults
+      ? options.callRinging
+      : {
+          intervalMs: 5,
+          pauseMs: 20,
+          maxDurationMs: 2_000,
+          ...options.callRinging,
+        },
     rateLimit: options.rateLimit,
   });
   notifiers.push(notifier);
@@ -82,7 +85,7 @@ describe("call push notifier", () => {
       expect(JSON.parse(payload)).toEqual({ v: 1, kind: "call", lang: "ru" });
     });
     const { notifier } = makeNotifier(send, {
-      callRinging: { intervalMs: 6 },
+      callRinging: { batchSize: 3, intervalMs: 6 },
     });
     vi.useFakeTimers();
     try {
@@ -108,6 +111,40 @@ describe("call push notifier", () => {
       await vi.advanceTimersByTimeAsync(6);
       expect(send).toHaveBeenCalledTimes(6);
       expect(sentAt).toEqual([0, 6, 12, 32, 38, 44]);
+    } finally {
+      notifier.stopAll();
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses default ringing settings to send one push every four seconds", async () => {
+    rows.push(row("hidden"));
+    const sentAt: number[] = [];
+    const send = vi.fn<PushSendFn>(async (_subscription, payload) => {
+      if (JSON.parse(payload).kind === "call") sentAt.push(Date.now());
+    });
+    const { notifier } = makeNotifier(send, { useCallRingingDefaults: true });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      notifier.startCallRinging({
+        callId: "default-rhythm",
+        userId: "callee",
+        isDeviceVisible: () => false,
+      });
+      for (let index = 0; index < 10; index++) await Promise.resolve();
+      expect(sentAt).toEqual([0]);
+
+      await vi.advanceTimersByTimeAsync(3_999);
+      expect(sentAt).toEqual([0]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sentAt).toEqual([0, 4_000]);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(sentAt).toEqual([0, 4_000, 8_000]);
+
+      notifier.stopCallRinging("default-rhythm", "cancelled");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(sentAt).toEqual([0, 4_000, 8_000]);
     } finally {
       notifier.stopAll();
       vi.useRealTimers();
