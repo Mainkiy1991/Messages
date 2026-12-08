@@ -1,3 +1,5 @@
+> Note: this translation may be outdated. The up-to-date guide is the Russian one (docs/USER-GUIDE.ru.md); translations will be refreshed after the current work is finished.
+
 # Messages User Guide
 
 Messages is an open-source non-commercial messenger without email or phone. Sign in with a seed phrase of 12 or 24 words. Messages are encrypted on your device, and the server cannot read their contents. The interface is available in Russian, English, and Ukrainian.
