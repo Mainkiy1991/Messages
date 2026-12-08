@@ -14,13 +14,13 @@ function setup() {
   const showNotification = vi.fn(async (...args: unknown[]) => {
     void args;
   });
-  const getNotifications = vi.fn(
-    async () =>
-      [] as Array<{
-        data?: { count?: unknown; kind?: unknown };
-        close?: () => void;
-      }>,
-  );
+  const getNotifications = vi.fn(async (filter?: { tag?: string }) => {
+    void filter;
+    return [] as Array<{
+      data?: { count?: unknown; kind?: unknown };
+      close?: () => void;
+    }>;
+  });
   const matchAll = vi.fn(
     async () =>
       [] as Array<{
@@ -152,21 +152,49 @@ describe("service worker notifications", () => {
         data: { kind: "call" },
       });
     }
-    expect(getNotifications).not.toHaveBeenCalled();
+    expect(getNotifications).toHaveBeenCalledTimes(3);
+    expect(getNotifications).toHaveBeenLastCalledWith({ tag: "call" });
   });
   it("replaces repeated incoming call notifications without counting them", async () => {
     const { listeners, showNotification, getNotifications } = setup();
+    const previousCallClose = vi.fn();
+    const messageClose = vi.fn();
+    let notificationReadCount = 0;
+    getNotifications.mockImplementation(async (filter) => {
+      notificationReadCount++;
+      const callNotification = {
+        data: { kind: "call" },
+        close: previousCallClose,
+      };
+      const messageNotification = {
+        data: { kind: "message" },
+        close: messageClose,
+      };
+      if (filter?.tag === "call") {
+        return notificationReadCount === 1 ? [callNotification] : [];
+      }
+      return [callNotification, messageNotification];
+    });
     for (let i = 0; i < 2; i++) {
       const e = event({ json: () => ({ kind: "call", lang: "en" }) });
       listeners.get("push")!(e);
       await e.waitUntil.mock.calls[0]![0];
     }
     expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(previousCallClose).toHaveBeenCalledOnce();
+    expect(messageClose).not.toHaveBeenCalled();
+    expect(getNotifications).toHaveBeenNthCalledWith(1, { tag: "call" });
+    expect(getNotifications.mock.invocationCallOrder[0]).toBeLessThan(
+      showNotification.mock.invocationCallOrder[0]!,
+    );
+    expect(getNotifications.mock.invocationCallOrder[1]).toBeLessThan(
+      showNotification.mock.invocationCallOrder[1]!,
+    );
     expect(showNotification.mock.calls.map((call) => call[1])).toEqual([
       expect.objectContaining({ body: "Incoming call", tag: "call" }),
       expect.objectContaining({ body: "Incoming call", tag: "call" }),
     ]);
-    expect(getNotifications).not.toHaveBeenCalled();
+    expect(getNotifications).toHaveBeenCalledTimes(2);
   });
   it("shows missed call notifications in each supported language", async () => {
     const { listeners, showNotification, matchAll, getNotifications } = setup();
@@ -194,7 +222,11 @@ describe("service worker notifications", () => {
       includeUncontrolled: true,
     });
     expect(showNotification).toHaveBeenCalledTimes(3);
-    expect(getNotifications).not.toHaveBeenCalled();
+    expect(getNotifications).toHaveBeenCalledTimes(3);
+    expect(getNotifications).toHaveBeenLastCalledWith({ tag: "call" });
+    expect(getNotifications.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      showNotification.mock.invocationCallOrder.at(-1)!,
+    );
   });
   it("closes only the timed call-ended notification after 2000 ms", async () => {
     const {
@@ -206,10 +238,12 @@ describe("service worker notifications", () => {
     } = setup();
     const endedClose = vi.fn();
     const incomingClose = vi.fn();
-    getNotifications.mockResolvedValue([
-      { data: { kind: "call_ended" }, close: endedClose },
-      { data: { kind: "call" }, close: incomingClose },
-    ]);
+    getNotifications
+      .mockResolvedValueOnce([{ data: { kind: "call" }, close: incomingClose }])
+      .mockResolvedValueOnce([
+        { data: { kind: "call_ended" }, close: endedClose },
+        { data: { kind: "call" }, close: incomingClose },
+      ]);
     const e = event({
       json: () => ({ kind: "call_end", missed: false, lang: "ru" }),
     });
@@ -225,13 +259,17 @@ describe("service worker notifications", () => {
       data: { kind: "call_ended" },
     });
     expect(setTimeout).toHaveBeenCalledWith(expect.any(Function), 2000);
+    expect(incomingClose).toHaveBeenCalledOnce();
+    expect(getNotifications.mock.invocationCallOrder[0]).toBeLessThan(
+      showNotification.mock.invocationCallOrder[0]!,
+    );
     advanceTimersBy(1999);
     await Promise.resolve();
     expect(endedClose).not.toHaveBeenCalled();
     advanceTimersBy(1);
     await chain;
     expect(endedClose).toHaveBeenCalledOnce();
-    expect(incomingClose).not.toHaveBeenCalled();
+    expect(incomingClose).toHaveBeenCalledOnce();
   });
   it("treats a non-boolean missed flag as a completed call", async () => {
     const { listeners, showNotification, advanceTimersBy } = setup();
@@ -295,6 +333,18 @@ describe("service worker notifications", () => {
     expect(second.showNotification).toHaveBeenCalledWith(
       "Messages",
       expect.objectContaining({ body: "Missed call" }),
+    );
+  });
+  it("shows an incoming call when inspecting old notifications fails", async () => {
+    const { listeners, showNotification, getNotifications } = setup();
+    getNotifications.mockRejectedValue(new Error("unavailable"));
+    const e = event({ json: () => ({ kind: "call", lang: "en" }) });
+    listeners.get("push")!(e);
+    await expect(e.waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(showNotification).toHaveBeenCalledWith(
+      "Messages",
+      expect.objectContaining({ body: "Incoming call", tag: "call" }),
     );
   });
   it("uses English for invalid call languages", async () => {
