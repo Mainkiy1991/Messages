@@ -17,7 +17,7 @@ export const strings = {
     notificationsTitle: "Уведомления",
     notificationsBrowserTitle: "В браузере",
     notificationsIntro:
-      "Когда сайт закрыт или вкладка не на экране, на устройство приходит уведомление «Новое сообщение». В нём нет имени и текста сообщения.",
+      "Когда сайт закрыт или вкладка не на экране, на устройство могут прийти уведомления о новых сообщениях и входящих звонках. В них нет имени и текста сообщения.",
     notificationsLoading: "Проверяем…",
     notificationsStateOn: "Уведомления включены на этом устройстве.",
     notificationsStateOff: "Уведомления на этом устройстве выключены.",
@@ -342,7 +342,7 @@ export const strings = {
     notificationsTitle: "Notifications",
     notificationsBrowserTitle: "In this browser",
     notificationsIntro:
-      "When the site is closed or its tab is out of view, your device may show a “New message” notification. It contains no sender name or message text.",
+      "When the site is closed or its tab is out of view, your device may show notifications for new messages and incoming calls. They contain no sender name or message text.",
     notificationsLoading: "Checking…",
     notificationsStateOn: "Notifications are on for this device.",
     notificationsStateOff: "Notifications are off for this device.",
@@ -667,7 +667,7 @@ export const strings = {
     notificationsTitle: "Сповіщення",
     notificationsBrowserTitle: "У браузері",
     notificationsIntro:
-      "Коли сайт закритий або його вкладка не на екрані, на пристрої може з’явитися сповіщення «Нове повідомлення». У ньому немає імені відправника й тексту повідомлення.",
+      "Коли сайт закритий або його вкладка не на екрані, на пристрої можуть з’явитися сповіщення про нові повідомлення та вхідні дзвінки. У них немає імені відправника й тексту повідомлення.",
     notificationsLoading: "Перевіряємо…",
     notificationsStateOn: "Сповіщення ввімкнені на цьому пристрої.",
     notificationsStateOff: "Сповіщення вимкнені на цьому пристрої.",
