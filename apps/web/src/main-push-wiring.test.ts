@@ -24,9 +24,10 @@ describe("main push wiring", () => {
   it("clears the local push subscription when the device is revoked", () => {
     const body = before(
       mainSource,
-      "onDeviceRevoked: async () => {",
+      "onDeviceRevoked: async (reason) => {",
       "\n        },",
     );
+    expect(body).toContain("localStorage.setItem(lastLogoutReasonKey, reason)");
     expect(body.indexOf("controllerRef.current = null")).toBeGreaterThanOrEqual(
       0,
     );

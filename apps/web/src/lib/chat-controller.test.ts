@@ -1329,6 +1329,8 @@ describe("ChatController", () => {
       initialSession: session("token-a"),
       getConversations: async () => {
         conversationCalls++;
+        if (conversationCalls === 1)
+          throw new ApiError(401, "invalid_credentials");
         if (conversationCalls < 3) throw new TypeError("server starting");
         return {
           conversations: [
@@ -3254,10 +3256,12 @@ describe("ChatController", () => {
     vi.useFakeTimers();
     let attempts = 0;
     const sockets: TestSocket[] = [];
+    const onDeviceRevoked = vi.fn();
     const f = makeController({
+      onDeviceRevoked,
       login: async () => {
         attempts++;
-        if (attempts === 1) throw new Error("offline");
+        if (attempts === 1) throw new ApiError(401, "invalid_credentials");
         return session("online-token");
       },
       socketFactory: () => {
@@ -3273,6 +3277,7 @@ describe("ChatController", () => {
     await vi.advanceTimersByTimeAsync(800);
     await Promise.resolve();
     expect(attempts).toBe(2);
+    expect(onDeviceRevoked).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(1);
     sockets[0]!.open();
     sockets[0]!.frame({ type: "auth_ok" });

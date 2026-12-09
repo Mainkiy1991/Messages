@@ -138,7 +138,14 @@ test("revoke-others signs out another device and allows sign-in again", async ({
     });
   }, session.token);
 
-  await expect(firstPage.getByTestId("device-revoked-notice")).toBeVisible();
+  await expect(firstPage.getByTestId("device-revoked-notice")).toContainText(
+    "(code: revoked_403)",
+  );
+  expect(
+    await firstPage.evaluate(() =>
+      localStorage.getItem("messages.lastLogoutReason"),
+    ),
+  ).toBe("revoked_403");
   expect((await readSessionStore(firstPage)).keys).toHaveLength(0);
   await signIn(firstPage, phrase);
 });

@@ -108,6 +108,8 @@ export const strings = {
     registrationError: "Не удалось войти. Попробуйте ещё раз.",
     deviceRevokedNotice:
       "Этот вход завершён на другом устройстве. Войдите снова по сид-фразе.",
+    previousLogoutReason: (code: string) => `Предыдущий выход: код ${code}`,
+    logoutReasonSuffix: (code: string) => `(код: ${code})`,
     chats: "Чаты",
     profile: "Профиль",
     profileMe: "Мой профиль",
@@ -433,6 +435,8 @@ export const strings = {
     registrationError: "Could not sign in. Please try again.",
     deviceRevokedNotice:
       "This sign-in ended on another device. Sign in again with your seed phrase.",
+    previousLogoutReason: (code: string) => `Previous sign-out: code ${code}`,
+    logoutReasonSuffix: (code: string) => `(code: ${code})`,
     chats: "Chats",
     profile: "Profile",
     profileMe: "My profile",
@@ -758,6 +762,8 @@ export const strings = {
     registrationError: "Не вдалося увійти. Спробуйте ще раз.",
     deviceRevokedNotice:
       "Цей вхід завершено на іншому пристрої. Увійдіть знову за сід-фразою.",
+    previousLogoutReason: (code: string) => `Попередній вихід: код ${code}`,
+    logoutReasonSuffix: (code: string) => `(код: ${code})`,
     chats: "Чати",
     profile: "Профіль",
     profileMe: "Мій профіль",

@@ -54,6 +54,7 @@ import { type AccountKeys, type ServerSession } from "../session.js";
 import {
   ApiError,
   DeviceRevokedError,
+  type LogoutReason,
   getUserKeys,
   loginWithKeys,
   logoutFromServer,
@@ -184,7 +185,7 @@ export type RevokeOtherDevicesResult =
 export type ChatControllerDependencies = {
   fetcher?: FetchLike;
   login?: (keys: AccountKeys, fetcher?: FetchLike) => Promise<ServerSession>;
-  onDeviceRevoked?: () => void | Promise<void>;
+  onDeviceRevoked?: (reason: LogoutReason) => void | Promise<void>;
   fetchPeerKeys?: (
     peerId: string,
     token: string,
@@ -1210,7 +1211,7 @@ export class ChatController {
   private isRetryableAccountError(error: unknown): boolean {
     if (error instanceof DeviceRevokedError) return false;
     if (error instanceof ApiError)
-      return error.status === 0 || error.status >= 500;
+      return error.status === 0 || error.status === 401 || error.status >= 500;
     return error instanceof TypeError;
   }
 

@@ -104,12 +104,16 @@ export class ApiError extends Error {
   }
 }
 
+export type LogoutReason = "revoked_403" | "login_401_x5" | "legacy_keys";
+
 export class DeviceRevokedError extends Error {
-  constructor() {
+  constructor(public readonly reason: LogoutReason = "revoked_403") {
     super("device_revoked");
     this.name = "DeviceRevokedError";
   }
 }
+
+let consecutiveLogin401s = 0;
 
 async function request<T>(
   fetcher: FetchLike,
@@ -276,25 +280,30 @@ export async function deviceLogin(
         error.status === 403 &&
         error.code === "device_revoked"
       )
-        throw new DeviceRevokedError();
+        throw new DeviceRevokedError("revoked_403");
       throw error;
     }
   };
 
   try {
-    return await attempt();
+    const result = await attempt();
+    consecutiveLogin401s = 0;
+    return result;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
+      consecutiveLogin401s += 1;
+      if (consecutiveLogin401s >= 5)
+        throw new DeviceRevokedError("login_401_x5");
       try {
-        return await attempt();
+        const result = await attempt();
+        consecutiveLogin401s = 0;
+        return result;
       } catch (secondError) {
-        if (
-          secondError instanceof ApiError &&
-          (secondError.status === 401 ||
-            (secondError.status === 403 &&
-              secondError.code === "device_revoked"))
-        )
-          throw new DeviceRevokedError();
+        if (secondError instanceof ApiError && secondError.status === 401) {
+          consecutiveLogin401s += 1;
+          if (consecutiveLogin401s >= 5)
+            throw new DeviceRevokedError("login_401_x5");
+        }
         throw secondError;
       }
     }
@@ -307,7 +316,7 @@ export async function loginWithKeys(
   fetcher: FetchLike = fetch,
 ): Promise<ServerSession> {
   if (isDeviceKeys(keys)) return deviceLogin(keys, fetcher);
-  throw new DeviceRevokedError();
+  throw new DeviceRevokedError("legacy_keys");
 }
 
 export async function getUserKeys(
