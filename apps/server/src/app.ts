@@ -552,16 +552,19 @@ export async function buildApp(options: {
     "/auth/device/login",
     { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
     async (request, reply) => {
+      const fail = (reason: string, status = 401) => {
+        app.log.warn({ reason });
+        return reply.code(status).send({
+          error: status === 403 ? "device_revoked" : "invalid_credentials",
+        });
+      };
       const parsed = deviceLoginSchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.code(401).send({ error: "invalid_credentials" });
-      }
+      if (!parsed.success) return fail("bad_request");
       const input = parsed.data;
       const pending = challenges.get(input.challengeId);
       challenges.delete(input.challengeId);
-      if (!pending || pending.expiresAt <= now()) {
-        return reply.code(401).send({ error: "invalid_credentials" });
-      }
+      if (!pending) return fail("challenge_missing");
+      if (pending.expiresAt <= now()) return fail("challenge_expired");
 
       const device = await pool.query<{
         user_id: string;
@@ -569,9 +572,7 @@ export async function buildApp(options: {
       }>("SELECT user_id, revoked_at FROM devices WHERE device_id=$1", [
         input.deviceId,
       ]);
-      if (!device.rowCount) {
-        return reply.code(401).send({ error: "invalid_credentials" });
-      }
+      if (!device.rowCount) return fail("device_unknown");
       const row = device.rows[0]!;
       const valid = verifyDeviceAuth(
         hexToBytes(input.deviceId),
@@ -579,12 +580,8 @@ export async function buildApp(options: {
         pending.challenge,
         hexToBytes(input.signature),
       );
-      if (!valid) {
-        return reply.code(401).send({ error: "invalid_credentials" });
-      }
-      if (row.revoked_at) {
-        return reply.code(403).send({ error: "device_revoked" });
-      }
+      if (!valid) return fail("bad_signature");
+      if (row.revoked_at) return fail("device_revoked", 403);
 
       const expiresAt = new Date(now() + sessionTtl);
       const token = randomBytes(32).toString("base64url");

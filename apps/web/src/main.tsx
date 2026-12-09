@@ -92,6 +92,7 @@ import {
 } from "./lib/long-press.js";
 import "./style.css";
 import { registerDeviceWithRetry, type SignInError } from "./lib/sign-in.js";
+import type { LogoutReason } from "./lib/api.js";
 import { registerServiceWorker } from "./lib/service-worker.js";
 import {
   clearPushSubscriptionLocal,
@@ -106,6 +107,13 @@ type ChatConfirmation = {
   peerId: string;
   origin: "menu" | "list";
 };
+const lastLogoutReasonKey = "messages.lastLogoutReason";
+const logoutReasons = [
+  "revoked_403",
+  "login_401_x5",
+  "legacy_keys",
+  "forgot_pin",
+];
 const CHAT_ROW_DELETE_HOVER_DELAY_MS = 1000;
 function App() {
   const [language, setLanguage] = useState<Language>(() =>
@@ -150,6 +158,12 @@ function App() {
   >(null);
   const [registrationWaking, setRegistrationWaking] = useState(false);
   const [deviceRevokedNotice, setDeviceRevokedNotice] = useState(false);
+  const [deviceRevokedReason, setDeviceRevokedReason] =
+    useState<LogoutReason>("revoked_403");
+  const [previousLogoutReason] = useState(() => {
+    const reason = window.localStorage.getItem(lastLogoutReasonKey);
+    return logoutReasons.includes(reason as LogoutReason) ? reason : null;
+  });
   const [copied, setCopied] = useState(false);
   const [profileCopyFailed, setProfileCopyFailed] = useState(false);
   const [idCopyStatus, setIdCopyStatus] = useState<"" | "copied" | "failed">(
@@ -704,6 +718,7 @@ function App() {
     setShowForgotPinConfirmation(true);
   }
   async function finishForgotPin() {
+    window.localStorage.setItem(lastLogoutReasonKey, "forgot_pin");
     await clearSession();
     setKeys(null);
     setPinEnabled(false);
@@ -789,6 +804,7 @@ function App() {
   }
 
   async function confirmLogout() {
+    window.localStorage.removeItem(lastLogoutReasonKey);
     await clearPushSubscriptionLocal();
     await controllerRef.current?.logout();
     controllerRef.current = null;
@@ -1129,7 +1145,9 @@ function App() {
       const controller = new ChatController(keys, userId, session, {
         onChange: setChatState,
         deferOutgoingUntilConversations: true,
-        onDeviceRevoked: async () => {
+        onDeviceRevoked: async (reason) => {
+          window.localStorage.setItem(lastLogoutReasonKey, reason);
+          setDeviceRevokedReason(reason);
           controllerRef.current?.stop();
           controllerRef.current = null;
           setCallController(null);
@@ -1511,13 +1529,20 @@ function App() {
         {screen === "welcome" && (
           <>
             <h1>{t.welcome}</h1>
+            {!(screen === "welcome" && deviceRevokedNotice) &&
+              previousLogoutReason && (
+                <small className="muted">
+                  {t.previousLogoutReason(previousLogoutReason)}
+                </small>
+              )}
             {deviceRevokedNotice && (
               <p
                 className="error"
                 role="alert"
                 data-testid="device-revoked-notice"
               >
-                {t.deviceRevokedNotice}
+                {t.deviceRevokedNotice}{" "}
+                {t.logoutReasonSuffix(deviceRevokedReason)}
               </p>
             )}
             <button
@@ -1645,6 +1670,11 @@ function App() {
         {screen === "login" && (
           <form onSubmit={handleLogin}>
             <h1>{t.loginTitle}</h1>
+            {previousLogoutReason && (
+              <small className="muted">
+                {t.previousLogoutReason(previousLogoutReason)}
+              </small>
+            )}
             <label>
               {t.phrase}
               <textarea

@@ -22,7 +22,6 @@ import {
   registerDevice,
   deviceLogin,
   loginWithKeys,
-  DeviceRevokedError,
   getDevices,
   revokeDevice,
   revokeOtherDevices,
@@ -196,6 +195,46 @@ describe("server API login", () => {
     );
   });
 
+  it("keeps two consecutive login 401 responses retryable", async () => {
+    const device = generateDeviceKeys();
+    const deviceKeys = {
+      identityPublicKey: keys.identity.publicKey,
+      encryption: keys.encryption,
+      historyKey: keys.historyKey,
+      device,
+    };
+    let loginRequests = 0;
+    const unauthorized: typeof fetch = async (input) => {
+      if (String(input).endsWith("/auth/challenge"))
+        return Response.json({
+          challengeId: "01".repeat(16),
+          challenge: "ab".repeat(32),
+        });
+      loginRequests++;
+      return Response.json({ error: "invalid_credentials" }, { status: 401 });
+    };
+    await expect(deviceLogin(deviceKeys, unauthorized)).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+    expect(loginRequests).toBe(2);
+    const success: typeof fetch = async (input) =>
+      String(input).endsWith("/auth/challenge")
+        ? Response.json({
+            challengeId: "01".repeat(16),
+            challenge: "ab".repeat(32),
+          })
+        : Response.json({
+            token: "device-token",
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            userId: userIdFromPublicKey(keys.identity.publicKey),
+            deviceId: deviceIdFromPublicKey(device.publicKey),
+          });
+    await expect(deviceLogin(deviceKeys, success)).resolves.toMatchObject({
+      deviceId: deviceIdFromPublicKey(device.publicKey),
+    });
+  });
+
   it("device login retries one 401 and converts repeated 401 and 403", async () => {
     const device = generateDeviceKeys();
     const deviceKeys = {
@@ -237,9 +276,9 @@ describe("server API login", () => {
             challenge: "ab".repeat(32),
           })
         : Response.json({ error: "device_revoked" }, { status: 403 });
-    await expect(
-      deviceLogin(deviceKeys, revokedFetcher),
-    ).rejects.toBeInstanceOf(DeviceRevokedError);
+    await expect(deviceLogin(deviceKeys, revokedFetcher)).rejects.toMatchObject(
+      { name: "DeviceRevokedError", reason: "revoked_403" },
+    );
 
     const twiceUnauthorized: typeof fetch = async (input) =>
       String(input).endsWith("/auth/challenge")
@@ -250,7 +289,26 @@ describe("server API login", () => {
         : Response.json({ error: "invalid_credentials" }, { status: 401 });
     await expect(
       deviceLogin(deviceKeys, twiceUnauthorized),
-    ).rejects.toBeInstanceOf(DeviceRevokedError);
+    ).rejects.toMatchObject({ name: "ApiError", status: 401 });
+    await expect(deviceLogin(deviceKeys, retryFetcher)).resolves.toBeDefined();
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "DeviceRevokedError",
+      reason: "login_401_x5",
+    });
 
     const limited: typeof fetch = async (input) =>
       String(input).endsWith("/auth/challenge")
@@ -363,9 +421,10 @@ describe("device login error handling", () => {
 
   it("loginWithKeys throws DeviceRevokedError for legacy keys without any request", async () => {
     const fetcher = vi.fn<typeof fetch>();
-    await expect(loginWithKeys(keys, fetcher)).rejects.toBeInstanceOf(
-      DeviceRevokedError,
-    );
+    await expect(loginWithKeys(keys, fetcher)).rejects.toMatchObject({
+      name: "DeviceRevokedError",
+      reason: "legacy_keys",
+    });
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

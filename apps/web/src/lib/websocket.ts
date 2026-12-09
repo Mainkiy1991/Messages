@@ -4,6 +4,7 @@ import {
   type FetchLike,
   loginWithKeys,
   DeviceRevokedError,
+  type LogoutReason,
   resolveApiUrl,
 } from "./api.js";
 import {
@@ -82,7 +83,7 @@ export class ChatConnection {
       onSend?(clientMsgId: string): void;
       onSent?(clientMsgId: string): void;
       onSendTimeout?(clientMsgId: string): void;
-      onRevoked?(): void | Promise<void>;
+      onRevoked?(reason: LogoutReason): void | Promise<void>;
     },
     private readonly deps: {
       fetcher?: FetchLike;
@@ -162,7 +163,7 @@ export class ChatConnection {
         if (error instanceof DeviceRevokedError && !this.revokedHandled) {
           this.revokedHandled = true;
           this.stop();
-          void this.handlers.onRevoked?.();
+          void this.handlers.onRevoked?.(error.reason);
         }
         throw error;
       })

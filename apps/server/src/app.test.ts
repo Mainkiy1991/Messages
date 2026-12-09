@@ -5972,6 +5972,85 @@ suite("server authentication (PostgreSQL)", () => {
     expect(malformed.statusCode).toBe(401);
   });
 
+  it("logs one redacted reason for every device login rejection", async () => {
+    const warning = vi
+      .spyOn(app.log, "warn")
+      .mockImplementation(() => undefined);
+    const sensitive = new Set<string>();
+    const sendLogin = async (payload: Record<string, string>) => {
+      for (const key of ["deviceId", "challengeId", "signature"])
+        if (payload[key]) sensitive.add(payload[key]!);
+      return app.inject({
+        method: "POST",
+        url: "/auth/device/login",
+        payload,
+      });
+    };
+    try {
+      await sendLogin({
+        challengeId: "a".repeat(32),
+        deviceId: "b".repeat(64),
+        signature: "c".repeat(128),
+        extra: "bad",
+      });
+      await sendLogin({
+        challengeId: "d".repeat(32),
+        deviceId: "e".repeat(64),
+        signature: "f".repeat(128),
+      });
+      const expired = await createChallenge();
+      const expiredPayload = {
+        challengeId: expired.challengeId,
+        deviceId: "1".repeat(64),
+        signature: "2".repeat(128),
+      };
+      clock += 61_000;
+      await sendLogin(expiredPayload);
+      const unknownChallenge = await createChallenge();
+      await sendLogin({
+        challengeId: unknownChallenge.challengeId,
+        deviceId: "3".repeat(64),
+        signature: "4".repeat(128),
+      });
+      const registered = await registerDevice();
+      const badSignatureChallenge = await createChallenge();
+      await sendLogin({
+        challengeId: badSignatureChallenge.challengeId,
+        deviceId: registered.deviceId,
+        signature: "5".repeat(128),
+      });
+      await pool!.query(
+        "UPDATE devices SET revoked_at=now() WHERE device_id=$1",
+        [registered.deviceId],
+      );
+      const revokedChallenge = await createChallenge();
+      await sendLogin({
+        challengeId: revokedChallenge.challengeId,
+        deviceId: registered.deviceId,
+        signature: bytesToHex(
+          signDeviceAuth(
+            registered.device.privateKey,
+            revokedChallenge.challengeId,
+            revokedChallenge.challenge,
+          ),
+        ),
+      });
+      const serialized = JSON.stringify(warning.mock.calls);
+      expect(warning).toHaveBeenCalledTimes(6);
+      expect(warning.mock.calls.map(([entry]) => entry)).toEqual([
+        { reason: "bad_request" },
+        { reason: "challenge_missing" },
+        { reason: "challenge_expired" },
+        { reason: "device_unknown" },
+        { reason: "bad_signature" },
+        { reason: "device_revoked" },
+      ]);
+      for (const value of sensitive) expect(serialized).not.toContain(value);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("logs in with a device and updates last_seen_at", async () => {
     const registered = await registerDevice();
     const before = await pool!.query<{ last_seen_at: Date }>(
