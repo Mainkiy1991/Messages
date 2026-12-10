@@ -7,6 +7,7 @@ import {
   acceptIncomingCall,
   callPanelMode,
   callTabTitle,
+  createPendingCallAccept,
   endReasonKey,
   errorKey,
   formatCallDuration,
@@ -40,6 +41,7 @@ export function CallLayer({
   const [videoActive, setVideoActive] = useState(false);
   const [remoteVideoActive, setRemoteVideoActive] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(false);
+  const [accepting, setAccepting] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -51,6 +53,7 @@ export function CallLayer({
   const controllerRef = useRef(controller);
   const activeStartedRef = useRef<number | null>(null);
   const previousPhaseRef = useRef<CallState["phase"]>("idle");
+  const acceptPendingRef = useRef(createPendingCallAccept(setAccepting));
 
   useEffect(() => {
     const manager = createScreenWakeLock();
@@ -106,6 +109,11 @@ export function CallLayer({
         localStreamRef.current = event.stream;
         if (localVideoRef.current)
           localVideoRef.current.srcObject = event.stream;
+        if (
+          event.stream &&
+          controllerRef.current?.calls.getState().phase === "outgoing"
+        )
+          setVideoActive(true);
       } else if (event.type === "camera") {
         setCameraEnabled(event.enabled);
       } else if (event.type === "remote_video") {
@@ -144,6 +152,9 @@ export function CallLayer({
     } else if (callState.phase === "active") {
       setVideoActive(controller?.callMedia.hasVideo() ?? false);
       setCameraEnabled(controller?.callMedia.isCameraEnabled() ?? false);
+    } else if (callState.phase === "outgoing") {
+      setVideoActive(Boolean(localStreamRef.current));
+      setCameraEnabled(controller?.callMedia.isCameraEnabled() ?? false);
     } else {
       setIncomingHasVideo(false);
       setVideoActive(false);
@@ -152,6 +163,7 @@ export function CallLayer({
     }
     if (["outgoing", "incoming", "idle", "ended"].includes(callState.phase))
       setMinimized(false);
+    if (callState.phase !== "incoming") setAccepting(false);
   }, [callState, onClearStartError]);
 
   useEffect(() => {
@@ -223,13 +235,15 @@ export function CallLayer({
           videoActive={videoActive}
           remoteVideoActive={remoteVideoActive}
           cameraEnabled={cameraEnabled}
+          accepting={accepting}
           remoteVideoRef={remoteVideoRef}
           localVideoRef={localVideoRef}
           onMinimize={() => setMinimized(true)}
           onExpand={() => setMinimized(false)}
           onAccept={() => {
             if (!controller) return;
-            void controller.callMedia.acceptCall().then((result) => {
+            void acceptPendingRef.current.run(async () => {
+              const result = await controller.callMedia.acceptCall();
               if (controllerRef.current !== controller) return;
               if (!result.ok) {
                 const key = errorKey(result.error);
@@ -239,27 +253,31 @@ export function CallLayer({
           }}
           onAcceptVideo={() => {
             if (!controller) return;
-            void acceptIncomingCall(controller.callMedia, "video").then(
-              (result) => {
-                if (controllerRef.current !== controller) return;
-                if (!result.ok) {
-                  const key = errorKey(result.error);
-                  if (key) setNotice(key);
-                }
-              },
-            );
+            void acceptPendingRef.current.run(async () => {
+              const result = await acceptIncomingCall(
+                controller.callMedia,
+                "video",
+              );
+              if (controllerRef.current !== controller) return;
+              if (!result.ok) {
+                const key = errorKey(result.error);
+                if (key) setNotice(key);
+              }
+            });
           }}
           onAcceptAudio={() => {
             if (!controller) return;
-            void acceptIncomingCall(controller.callMedia, "audio").then(
-              (result) => {
-                if (controllerRef.current !== controller) return;
-                if (!result.ok) {
-                  const key = errorKey(result.error);
-                  if (key) setNotice(key);
-                }
-              },
-            );
+            void acceptPendingRef.current.run(async () => {
+              const result = await acceptIncomingCall(
+                controller.callMedia,
+                "audio",
+              );
+              if (controllerRef.current !== controller) return;
+              if (!result.ok) {
+                const key = errorKey(result.error);
+                if (key) setNotice(key);
+              }
+            });
           }}
           onDecline={() => controller?.calls.hangUp()}
           onCancel={() => controller?.calls.hangUp()}

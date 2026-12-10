@@ -18,6 +18,7 @@ export type CallPanelProps = {
   videoActive: boolean;
   remoteVideoActive: boolean;
   cameraEnabled: boolean;
+  accepting: boolean;
   remoteVideoRef: RefObject<HTMLVideoElement | null>;
   localVideoRef: RefObject<HTMLVideoElement | null>;
   onAccept(): void;
@@ -71,7 +72,7 @@ function MicIcon({ muted = false }: { muted?: boolean }) {
   );
 }
 
-function CameraIcon() {
+function CameraIcon({ disabled = false }: { disabled?: boolean }) {
   return (
     <svg
       aria-hidden="true"
@@ -85,6 +86,7 @@ function CameraIcon() {
     >
       <path d="M15 10l4.5-3v10l-4.5-3z" />
       <rect x="3" y="6" width="12" height="12" rx="2" />
+      {disabled && <path d="M3 3l18 18" />}
     </svg>
   );
 }
@@ -119,6 +121,7 @@ export function CallPanel(props: CallPanelProps) {
     videoActive,
     remoteVideoActive,
     cameraEnabled,
+    accepting,
   } = props;
   const active = view === "active";
   const action =
@@ -183,11 +186,11 @@ export function CallPanel(props: CallPanelProps) {
       className={`call-round call-round-camera${cameraEnabled ? "" : " is-off"}`}
       data-testid="call-camera"
       aria-label={cameraEnabled ? t.callCameraOff : t.callCameraOn}
-      aria-pressed={cameraEnabled}
+      aria-pressed={!cameraEnabled}
       onClick={props.onToggleCamera}
     >
       <span className="call-round-icon">
-        <CameraIcon />
+        <CameraIcon disabled={!cameraEnabled} />
       </span>
       {withLabel && (
         <span className="call-round-label">
@@ -268,9 +271,9 @@ export function CallPanel(props: CallPanelProps) {
         </button>
       )}
       <div className="call-window-main">
-        {active && videoActive && (
+        {(active || view === "outgoing") && videoActive && (
           <div className="call-video-stage" data-testid="call-video-stage">
-            {remoteVideoActive ? (
+            {active && remoteVideoActive ? (
               <video
                 ref={props.remoteVideoRef}
                 data-testid="call-remote-video"
@@ -279,7 +282,7 @@ export function CallPanel(props: CallPanelProps) {
                 playsInline
                 muted
               />
-            ) : (
+            ) : active ? (
               <div
                 className="call-video-placeholder"
                 data-testid="call-video-placeholder"
@@ -287,7 +290,7 @@ export function CallPanel(props: CallPanelProps) {
                 <div className="call-avatar">{callAvatarInitial(label)}</div>
                 <div className="call-name">{t.callRemoteVideoOff}</div>
               </div>
-            )}
+            ) : null}
             {cameraEnabled && (
               <video
                 ref={props.localVideoRef}
@@ -349,6 +352,11 @@ export function CallPanel(props: CallPanelProps) {
             {text}
           </div>
         )}
+        {view === "incoming" && text && (
+          <div className="call-notice" data-testid="call-notice">
+            {text}
+          </div>
+        )}
         {showsIpHint(view) && (
           <p className="call-ip-hint" data-testid="call-ip-hint">
             {t.callIpHint}
@@ -378,6 +386,7 @@ export function CallPanel(props: CallPanelProps) {
                   data-testid="call-accept-video"
                   aria-label={t.callAcceptVideo}
                   onClick={props.onAcceptVideo}
+                  disabled={accepting}
                 >
                   <span className="call-round-icon">
                     <CameraIcon />
@@ -390,6 +399,7 @@ export function CallPanel(props: CallPanelProps) {
                   data-testid="call-accept-audio"
                   aria-label={t.callAcceptAudio}
                   onClick={props.onAcceptAudio}
+                  disabled={accepting}
                 >
                   <span className="call-round-icon">
                     <PhoneIcon />
@@ -404,6 +414,7 @@ export function CallPanel(props: CallPanelProps) {
                 data-testid="call-accept"
                 aria-label={t.callAccept}
                 onClick={props.onAccept}
+                disabled={accepting}
               >
                 <span className="call-round-icon">
                   <PhoneIcon />

@@ -111,6 +111,8 @@ class FakePc {
   localDescription: RTCSessionDescriptionInit | null = null;
   answerVideoDirection: RTCRtpTransceiverDirection | null | undefined =
     undefined;
+  framesDecoded = 0;
+  statsError = false;
   addTrack(track: MediaStreamTrack, stream?: MediaStream) {
     void stream;
     this.tracks.push(track);
@@ -170,6 +172,19 @@ class FakePc {
   getTransceivers() {
     return this.transceivers as unknown as RTCRtpTransceiver[];
   }
+  getStats = vi.fn(async () => {
+    if (this.statsError) throw new Error("stats unavailable");
+    return new Map([
+      [
+        "video",
+        {
+          type: "inbound-rtp",
+          kind: "video",
+          framesDecoded: this.framesDecoded,
+        },
+      ],
+    ]) as unknown as RTCStatsReport;
+  });
   ice(candidate: string) {
     this.onicecandidate?.({
       candidate: {
@@ -667,7 +682,112 @@ describe("CallMedia", () => {
       remoteVideo.track.emit("unmute");
       expect(events).toContainEqual({ type: "remote_video", active: true });
       expect(events).toContainEqual({ type: "remote_video", active: false });
+      f.setState({ phase: "idle" });
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses two stale frame checks to detect remote video inactivity", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const f = setup();
+      await f.media.startCall("bob");
+      const events: unknown[] = [];
+      f.media.subscribe((event) => events.push(event));
+      const remoteVideo = new FakeMediaStream();
+      const remoteTrack = new FakeTrack("video");
+      remoteVideo.addTrack(remoteTrack);
+      f.pc.framesDecoded = 10;
+      f.pc.ontrack?.({
+        track: remoteTrack as unknown as MediaStreamTrack,
+        streams: [remoteVideo],
+      } as unknown as RTCTrackEvent);
+      expect(vi.getTimerCount()).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events).not.toContainEqual({
+        type: "remote_video",
+        active: false,
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events).toContainEqual({
+        type: "remote_video",
+        active: false,
+      });
+
+      f.pc.framesDecoded = 11;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events).toContainEqual({
+        type: "remote_video",
+        active: true,
+      });
+      f.setState({ phase: "idle" });
+      expect(vi.getTimerCount()).toBe(0);
+      const calls = f.pc.getStats.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(f.pc.getStats).toHaveBeenCalledTimes(calls);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stops remote video polling when video is declined", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const f = setup();
+      await f.media.startCall("bob", { video: true });
+      const remoteVideo = new FakeMediaStream();
+      const remoteTrack = new FakeTrack("video");
+      remoteVideo.addTrack(remoteTrack);
+      f.pc.ontrack?.({
+        track: remoteTrack as unknown as MediaStreamTrack,
+        streams: [remoteVideo],
+      } as unknown as RTCTrackEvent);
+      f.pc.answerVideoDirection = "inactive";
+      await f.media.handleSignal({
+        kind: "accept",
+        callId: "c1",
+        peerId: "bob",
+        plaintext: encodeCallEnvelope({
+          v: 1,
+          type: "answer",
+          sdp: videoSdp,
+        })!,
+      });
+      const calls = f.pc.getStats.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(f.pc.getStats).toHaveBeenCalledTimes(calls);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores remote video statistics failures", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const f = setup();
+      await f.media.startCall("bob");
+      const remoteVideo = new FakeMediaStream();
+      const remoteTrack = new FakeTrack("video");
+      remoteVideo.addTrack(remoteTrack);
+      f.pc.ontrack?.({
+        track: remoteTrack as unknown as MediaStreamTrack,
+        streams: [remoteVideo],
+      } as unknown as RTCTrackEvent);
+      f.pc.statsError = true;
+
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(f.media.isCameraEnabled()).toBe(false);
+      f.setState({ phase: "idle" });
+    } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });

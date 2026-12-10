@@ -992,9 +992,8 @@ select {
 .contact-name-trigger .presence-label {
   grid-column: 1 / -1;
   max-width: min(72vw, 280px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: #21834d;
   font-size: 0.78rem;
 }
@@ -1349,6 +1348,9 @@ body:has(.call-window) {
 .conversation-menu-panel button {
   width: 100%;
   min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .id-copy-failure {
   max-width: 100%;

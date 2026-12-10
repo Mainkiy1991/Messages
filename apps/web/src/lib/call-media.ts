@@ -74,6 +74,11 @@ type Session = {
     MediaStreamTrack,
     { mute: () => void; unmute: () => void }
   >;
+  remoteVideoTimer: ReturnType<typeof setInterval> | null;
+  remoteVideoFrames: number | null;
+  remoteVideoStaleChecks: number;
+  remoteVideoMuted: boolean;
+  remoteVideoActive: boolean;
 };
 const ok = { ok: true } as const;
 
@@ -156,6 +161,11 @@ export class CallMedia {
       closed: false,
       remoteStream: null,
       remoteVideoListeners: new Map(),
+      remoteVideoTimer: null,
+      remoteVideoFrames: null,
+      remoteVideoStaleChecks: 0,
+      remoteVideoMuted: false,
+      remoteVideoActive: false,
     };
     this.session = session;
     return session;
@@ -182,6 +192,7 @@ export class CallMedia {
   private closeSession(s = this.session) {
     if (!s) return;
     s.closed = true;
+    this.stopRemoteVideoPolling(s);
     for (const [track, listeners] of s.remoteVideoListeners) {
       track.removeEventListener("mute", listeners.mute);
       track.removeEventListener("unmute", listeners.unmute);
@@ -206,6 +217,55 @@ export class CallMedia {
     s.cameraEnabled = false;
     s.remoteStream = null;
     if (this.session === s) this.session = null;
+  }
+  private stopRemoteVideoPolling(s: Session) {
+    if (s.remoteVideoTimer !== null) {
+      clearInterval(s.remoteVideoTimer);
+      s.remoteVideoTimer = null;
+    }
+  }
+  private emitRemoteVideoState(s: Session) {
+    const active = !s.remoteVideoMuted && s.remoteVideoStaleChecks < 2;
+    if (active === s.remoteVideoActive) return;
+    s.remoteVideoActive = active;
+    this.emit({ type: "remote_video", active });
+  }
+  private startRemoteVideoPolling(s: Session) {
+    if (s.remoteVideoTimer !== null || typeof s.pc?.getStats !== "function")
+      return;
+    s.remoteVideoTimer = setInterval(() => {
+      if (s.closed || this.session !== s || !s.pc) return;
+      void s.pc
+        .getStats()
+        .then((report) => {
+          if (s.closed || this.session !== s) return;
+          let framesDecoded: number | null = null;
+          for (const stat of report.values()) {
+            if (
+              stat.type === "inbound-rtp" &&
+              "kind" in stat &&
+              stat.kind === "video" &&
+              "framesDecoded" in stat &&
+              typeof stat.framesDecoded === "number"
+            ) {
+              framesDecoded = stat.framesDecoded;
+              break;
+            }
+          }
+          if (framesDecoded === null) return;
+          if (
+            s.remoteVideoFrames === null ||
+            framesDecoded > s.remoteVideoFrames
+          ) {
+            s.remoteVideoFrames = framesDecoded;
+            s.remoteVideoStaleChecks = 0;
+          } else {
+            s.remoteVideoStaleChecks++;
+          }
+          this.emitRemoteVideoState(s);
+        })
+        .catch(() => undefined);
+    }, 1000);
   }
   private makePc(s: Session): RTCPeerConnection {
     if (this.disposed) throw new Error("unsupported");
@@ -252,12 +312,21 @@ export class CallMedia {
       }
       if (!track || track.kind !== "video" || s.remoteVideoListeners.has(track))
         return;
-      const mute = () => this.emit({ type: "remote_video", active: false });
-      const unmute = () => this.emit({ type: "remote_video", active: true });
+      const mute = () => {
+        s.remoteVideoMuted = true;
+        this.emitRemoteVideoState(s);
+      };
+      const unmute = () => {
+        s.remoteVideoMuted = false;
+        this.emitRemoteVideoState(s);
+      };
       s.remoteVideoListeners.set(track, { mute, unmute });
       track.addEventListener("mute", mute);
       track.addEventListener("unmute", unmute);
-      this.emit({ type: "remote_video", active: !track.muted });
+      s.remoteVideoMuted = track.muted;
+      s.remoteVideoActive = !track.muted;
+      this.emit({ type: "remote_video", active: s.remoteVideoActive });
+      this.startRemoteVideoPolling(s);
     };
     pc.onconnectionstatechange = () => {
       if (s.closed || this.session !== s) return;
@@ -583,6 +652,7 @@ export class CallMedia {
           const direction = s.videoTransceiver?.currentDirection;
           if (direction !== "sendrecv" && direction !== "sendonly") {
             this.stopLocalVideo(s, false);
+            this.stopRemoteVideoPolling(s);
             this.emit({ type: "video_declined" });
           } else {
             s.videoNegotiated = true;

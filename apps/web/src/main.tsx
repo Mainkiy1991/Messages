@@ -43,6 +43,7 @@ import {
 import { peerDisplay } from "./lib/peer-name.js";
 import { canStartCall, errorKey } from "./lib/call-view.js";
 import { CallLayer } from "./components/call-layer.js";
+import { ChatCallMenuItem } from "./components/chat-call-menu-item.js";
 import type { CallState } from "./lib/call-machine.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
@@ -2429,47 +2430,6 @@ function App() {
                             </svg>
                           </button>
                         )}
-                        {!isSavedChat && (
-                          <button
-                            type="button"
-                            className="secondary conversation-menu-toggle call-button call-video-button"
-                            data-testid="call-video-button"
-                            aria-label={
-                              socketState === "connected"
-                                ? t.callVideoButton
-                                : t.callButtonOffline
-                            }
-                            title={
-                              socketState === "connected"
-                                ? t.callVideoButton
-                                : t.callButtonOffline
-                            }
-                            disabled={
-                              !canStartCall({
-                                isSavedChat,
-                                connectionState: socketState,
-                                phase: callPhase,
-                              })
-                            }
-                            onClick={() => void startCallTo(activePeer, true)}
-                          >
-                            <svg
-                              aria-hidden="true"
-                              focusable="false"
-                              viewBox="0 0 24 24"
-                              width="20"
-                              height="20"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            >
-                              <path d="M15 10l4.5-3v10l-4.5-3z" />
-                              <rect x="3" y="6" width="12" height="12" rx="2" />
-                            </svg>
-                          </button>
-                        )}
                         <button
                           type="button"
                           className="secondary conversation-menu-toggle"
@@ -2482,6 +2442,23 @@ function App() {
                         </button>
                         {chatMenuOpen && (
                           <div className="conversation-menu-panel">
+                            {!isSavedChat && (
+                              <ChatCallMenuItem
+                                label={t.callVideoButton}
+                                offlineLabel={t.callButtonOffline}
+                                disabled={
+                                  !canStartCall({
+                                    isSavedChat,
+                                    connectionState: socketState,
+                                    phase: callPhase,
+                                  })
+                                }
+                                onStartVideo={(video) =>
+                                  void startCallTo(activePeer, video)
+                                }
+                                onClose={() => setChatMenuOpen(false)}
+                              />
+                            )}
                             {!isSavedChat && (
                               <button
                                 type="button"

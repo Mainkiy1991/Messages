@@ -117,9 +117,9 @@ describe("localization", () => {
       callCameraOff: ["Выключить камеру", "Turn camera off", "Вимкнути камеру"],
       callCameraOn: ["Включить камеру", "Turn camera on", "Увімкнути камеру"],
       callRemoteVideoOff: [
-        "Собеседник выключил камеру",
-        "The other person turned the camera off",
-        "Співрозмовник вимкнув камеру",
+        "Нет видео от собеседника",
+        "No video from the other person",
+        "Немає відео від співрозмовника",
       ],
       callVideoDeclined: [
         "Собеседник принял только звук",
