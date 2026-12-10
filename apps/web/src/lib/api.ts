@@ -113,7 +113,24 @@ export class DeviceRevokedError extends Error {
   }
 }
 
+export const LOGIN_401_GRACE_MS = 120_000;
 let consecutiveLogin401s = 0;
+let firstLogin401At: number | null = null;
+
+function recordLogin401(): boolean {
+  if (firstLogin401At === null) firstLogin401At = Date.now();
+  consecutiveLogin401s += 1;
+  return (
+    consecutiveLogin401s >= 5 &&
+    firstLogin401At !== null &&
+    Date.now() - firstLogin401At >= LOGIN_401_GRACE_MS
+  );
+}
+
+function resetLogin401s() {
+  consecutiveLogin401s = 0;
+  firstLogin401At = null;
+}
 
 async function request<T>(
   fetcher: FetchLike,
@@ -287,22 +304,18 @@ export async function deviceLogin(
 
   try {
     const result = await attempt();
-    consecutiveLogin401s = 0;
+    resetLogin401s();
     return result;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      consecutiveLogin401s += 1;
-      if (consecutiveLogin401s >= 5)
-        throw new DeviceRevokedError("login_401_x5");
+      if (recordLogin401()) throw new DeviceRevokedError("login_401_x5");
       try {
         const result = await attempt();
-        consecutiveLogin401s = 0;
+        resetLogin401s();
         return result;
       } catch (secondError) {
         if (secondError instanceof ApiError && secondError.status === 401) {
-          consecutiveLogin401s += 1;
-          if (consecutiveLogin401s >= 5)
-            throw new DeviceRevokedError("login_401_x5");
+          if (recordLogin401()) throw new DeviceRevokedError("login_401_x5");
         }
         throw secondError;
       }

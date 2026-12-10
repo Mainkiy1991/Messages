@@ -100,6 +100,17 @@ describe("localization", () => {
     );
     expect(strings.en.eraseChatFailed).toContain("try again");
   });
+  it("provides the login-not-confirmed notice in every language", () => {
+    expect(strings.ru.loginNotConfirmedNotice).toBe(
+      "Не удалось подтвердить вход на этом устройстве. Войдите снова по сид-фразе.",
+    );
+    expect(strings.en.loginNotConfirmedNotice).toBe(
+      "Could not confirm sign-in on this device. Sign in again with your seed phrase.",
+    );
+    expect(strings.uk.loginNotConfirmedNotice).toBe(
+      "Не вдалося підтвердити вхід на цьому пристрої. Увійдіть знову за сід-фразою.",
+    );
+  });
   it("provides all chat deletion strings in every language without peers in Saved messages", () => {
     const savedKeys = [
       "savedClearChatConfirmation",

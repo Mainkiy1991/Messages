@@ -523,6 +523,7 @@ function App() {
     try {
       const { session, deviceKeys } = await registerDeviceWithRetry(derived);
       await saveDeviceAccount(deviceKeys, session);
+      window.localStorage.removeItem(lastLogoutReasonKey);
       derived.identity.privateKey.fill(0);
       setKeys(deviceKeys);
     } catch (error) {
@@ -1541,7 +1542,9 @@ function App() {
                 role="alert"
                 data-testid="device-revoked-notice"
               >
-                {t.deviceRevokedNotice}{" "}
+                {deviceRevokedReason === "revoked_403"
+                  ? t.deviceRevokedNotice
+                  : t.loginNotConfirmedNotice}{" "}
                 {t.logoutReasonSuffix(deviceRevokedReason)}
               </p>
             )}

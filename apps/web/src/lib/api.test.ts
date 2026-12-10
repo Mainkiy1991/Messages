@@ -120,7 +120,10 @@ const keys = deriveKeys(
 );
 
 describe("server API login", () => {
-  afterEach(async () => clearSession());
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await clearSession();
+  });
   it("registers a device with the exact request fields and verifies its signature", async () => {
     const fetcher: typeof fetch = async (input, init) => {
       if (String(input).endsWith("/auth/challenge"))
@@ -235,7 +238,8 @@ describe("server API login", () => {
     });
   });
 
-  it("device login retries one 401 and converts repeated 401 and 403", async () => {
+  it("requires the login 401 grace period and resets it after success", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(0);
     const device = generateDeviceKeys();
     const deviceKeys = {
       identityPublicKey: keys.identity.publicKey,
@@ -297,12 +301,50 @@ describe("server API login", () => {
       name: "ApiError",
       status: 401,
     });
+    now.mockReturnValue(10_000);
     await expect(
       deviceLogin(deviceKeys, twiceUnauthorized),
     ).rejects.toMatchObject({
       name: "ApiError",
       status: 401,
     });
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+
+    now.mockReturnValue(121_000);
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "DeviceRevokedError",
+      reason: "login_401_x5",
+    });
+
+    await expect(deviceLogin(deviceKeys, retryFetcher)).resolves.toBeDefined();
+    now.mockReturnValue(130_000);
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+    await expect(
+      deviceLogin(deviceKeys, twiceUnauthorized),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 401,
+    });
+
+    now.mockReturnValue(251_000);
     await expect(
       deviceLogin(deviceKeys, twiceUnauthorized),
     ).rejects.toMatchObject({
