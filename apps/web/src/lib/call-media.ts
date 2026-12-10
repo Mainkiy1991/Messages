@@ -69,7 +69,7 @@ type Session = {
   sentCandidates: number;
   connectedReported: boolean;
   closed: boolean;
-  remoteStreams: Set<MediaStream>;
+  remoteStream: MediaStream | null;
   remoteVideoListeners: Map<
     MediaStreamTrack,
     { mute: () => void; unmute: () => void }
@@ -154,7 +154,7 @@ export class CallMedia {
       sentCandidates: 0,
       connectedReported: false,
       closed: false,
-      remoteStreams: new Set(),
+      remoteStream: null,
       remoteVideoListeners: new Map(),
     };
     this.session = session;
@@ -204,6 +204,7 @@ export class CallMedia {
     s.videoTransceiver = null;
     s.videoNegotiated = false;
     s.cameraEnabled = false;
+    s.remoteStream = null;
     if (this.session === s) this.session = null;
   }
   private makePc(s: Session): RTCPeerConnection {
@@ -239,12 +240,16 @@ export class CallMedia {
       else s.pendingLocal.push(envelope);
     };
     pc.ontrack = (event) => {
-      const stream = event.streams?.[0];
-      if (stream && !s.remoteStreams.has(stream)) {
-        s.remoteStreams.add(stream);
-        this.emit({ type: "remote_stream", stream });
+      const track = event.track;
+      if (track) {
+        const remoteStream = s.remoteStream ?? new MediaStream();
+        if (!s.remoteStream) {
+          s.remoteStream = remoteStream;
+          this.emit({ type: "remote_stream", stream: remoteStream });
+        }
+        if (!remoteStream.getTracks().includes(track))
+          remoteStream.addTrack(track);
       }
-      const track = event.track ?? stream?.getVideoTracks()[0];
       if (!track || track.kind !== "video" || s.remoteVideoListeners.has(track))
         return;
       const mute = () => this.emit({ type: "remote_video", active: false });

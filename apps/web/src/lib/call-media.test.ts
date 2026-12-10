@@ -39,17 +39,37 @@ class FakeTrack {
 }
 class FakeStream {
   track = new FakeTrack();
+  tracks: FakeTrack[];
   constructor(kind: "audio" | "video" = "audio") {
     this.track = new FakeTrack(kind);
+    this.tracks = [this.track];
   }
   getTracks() {
-    return [this.track];
+    return this.tracks;
   }
   getAudioTracks() {
-    return this.track.kind === "audio" ? [this.track] : [];
+    return this.tracks.filter((track) => track.kind === "audio");
   }
   getVideoTracks() {
-    return this.track.kind === "video" ? [this.track] : [];
+    return this.tracks.filter((track) => track.kind === "video");
+  }
+  addTrack(track: FakeTrack) {
+    if (!this.tracks.includes(track)) this.tracks.push(track);
+  }
+}
+class FakeMediaStream {
+  tracks: FakeTrack[] = [];
+  getTracks() {
+    return this.tracks;
+  }
+  getAudioTracks() {
+    return this.tracks.filter((track) => track.kind === "audio");
+  }
+  getVideoTracks() {
+    return this.tracks.filter((track) => track.kind === "video");
+  }
+  addTrack(track: FakeTrack) {
+    if (!this.tracks.includes(track)) this.tracks.push(track);
   }
 }
 class FakeSender {
@@ -632,19 +652,24 @@ describe("CallMedia", () => {
     });
   });
   it("emits remote video activity for mute and unmute", async () => {
-    const f = setup();
-    await f.media.startCall("bob");
-    const events: unknown[] = [];
-    f.media.subscribe((event) => events.push(event));
-    const remoteVideo = new FakeStream("video");
-    f.pc.ontrack?.({
-      track: remoteVideo.track,
-      streams: [remoteVideo],
-    } as unknown as RTCTrackEvent);
-    remoteVideo.track.emit("mute");
-    remoteVideo.track.emit("unmute");
-    expect(events).toContainEqual({ type: "remote_video", active: true });
-    expect(events).toContainEqual({ type: "remote_video", active: false });
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const f = setup();
+      await f.media.startCall("bob");
+      const events: unknown[] = [];
+      f.media.subscribe((event) => events.push(event));
+      const remoteVideo = new FakeStream("video");
+      f.pc.ontrack?.({
+        track: remoteVideo.track,
+        streams: [remoteVideo],
+      } as unknown as RTCTrackEvent);
+      remoteVideo.track.emit("mute");
+      remoteVideo.track.emit("unmute");
+      expect(events).toContainEqual({ type: "remote_video", active: true });
+      expect(events).toContainEqual({ type: "remote_video", active: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("stops local video when the call ends", async () => {
     const f = setup();
@@ -810,20 +835,230 @@ describe("CallMedia", () => {
     expect(pc.closed).toBe(1);
     expect(stream.track.stops).toBe(1);
   });
-  it("emits each remote stream once and applies mute", async () => {
-    const { media, pc, stream } = setup();
-    await media.startCall("bob");
-    const events: unknown[] = [];
-    media.subscribe((e) => events.push(e));
-    const event = { streams: [stream] } as unknown as RTCTrackEvent;
-    pc.ontrack?.(event);
-    pc.ontrack?.(event);
-    expect(
-      events.filter((e) => (e as { type: string }).type === "remote_stream"),
-    ).toHaveLength(1);
-    media.setMuted(true);
-    expect(stream.track.enabled).toBe(false);
-    expect(media.isMuted()).toBe(true);
+  it.each([
+    ["audio", "video"],
+    ["video", "audio"],
+  ] as const)(
+    "combines remote tracks from separate streams when %s arrives first",
+    async (firstKind, secondKind) => {
+      vi.stubGlobal("MediaStream", FakeMediaStream);
+      try {
+        const { media, pc } = setup();
+        await media.startCall("bob");
+        const events: unknown[] = [];
+        media.subscribe((event) => events.push(event));
+        const first = new FakeStream(firstKind);
+        const second = new FakeStream(secondKind);
+        const tracks = {
+          audio: firstKind === "audio" ? first : second,
+          video: firstKind === "video" ? first : second,
+        };
+
+        pc.ontrack?.({
+          track: tracks[firstKind].track,
+          streams: [tracks[firstKind]],
+        } as unknown as RTCTrackEvent);
+        pc.ontrack?.({
+          track: tracks[secondKind].track,
+          streams: [tracks[secondKind]],
+        } as unknown as RTCTrackEvent);
+
+        const remoteEvents = events.filter(
+          (event) => (event as { type: string }).type === "remote_stream",
+        ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+        expect(remoteEvents).toHaveLength(1);
+        expect(remoteEvents[0]?.stream.getTracks()).toEqual([
+          tracks[firstKind].track,
+          tracks[secondKind].track,
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+  it("adds a remote track when event streams is empty", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const { media, pc } = setup();
+      await media.startCall("bob");
+      const events: unknown[] = [];
+      media.subscribe((event) => events.push(event));
+      const remote = new FakeStream();
+
+      pc.ontrack?.({
+        track: remote.track,
+        streams: [],
+      } as unknown as RTCTrackEvent);
+
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      expect(remoteEvents).toHaveLength(1);
+      expect(remoteEvents[0]?.stream.getTracks()).toEqual([remote.track]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("does not duplicate a remote track on repeated events", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const { media, pc, stream } = setup();
+      await media.startCall("bob");
+      const events: unknown[] = [];
+      media.subscribe((event) => events.push(event));
+      const event = {
+        track: stream.track,
+        streams: [stream],
+      } as unknown as RTCTrackEvent;
+
+      const remoteStream = new FakeMediaStream();
+      const addTrack = vi.spyOn(remoteStream, "addTrack");
+      vi.stubGlobal(
+        "MediaStream",
+        vi.fn(() => remoteStream),
+      );
+      pc.ontrack?.(event);
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      pc.ontrack?.(event);
+
+      expect(remoteEvents).toHaveLength(1);
+      expect(remoteEvents[0]?.stream.getTracks()).toEqual([stream.track]);
+      expect(addTrack).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("emits one remote stream for an ordinary audio call", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const { media, pc, stream } = setup();
+      await media.startCall("bob");
+      const events: unknown[] = [];
+      media.subscribe((event) => events.push(event));
+
+      pc.ontrack?.({
+        track: stream.track,
+        streams: [stream],
+      } as unknown as RTCTrackEvent);
+
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      expect(remoteEvents).toHaveLength(1);
+      expect(remoteEvents[0]?.stream.getTracks()).toEqual([stream.track]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("creates a fresh remote stream after a completed call", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const { media, pc, stream, setState } = setup();
+      await media.startCall("bob");
+      const events: unknown[] = [];
+      media.subscribe((event) => events.push(event));
+      pc.ontrack?.({
+        track: stream.track,
+        streams: [stream],
+      } as unknown as RTCTrackEvent);
+      setState({
+        phase: "ended",
+        callId: "c1",
+        peerId: "bob",
+        reason: "completed",
+      });
+
+      await media.startCall("bob");
+      const next = new FakeStream();
+      pc.ontrack?.({
+        track: next.track,
+        streams: [next],
+      } as unknown as RTCTrackEvent);
+
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      expect(remoteEvents).toHaveLength(2);
+      expect(remoteEvents[1]?.stream).not.toBe(remoteEvents[0]?.stream);
+      expect(remoteEvents[1]?.stream.getTracks()).toEqual([next.track]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("clears the remote stream when the session closes", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const { media, pc, stream } = setup();
+      await media.startCall("bob");
+      const events: unknown[] = [];
+      media.subscribe((event) => events.push(event));
+      const ontrack = pc.ontrack!;
+      pc.ontrack?.({
+        track: stream.track,
+        streams: [stream],
+      } as unknown as RTCTrackEvent);
+      media.handleStateChange({
+        phase: "ended",
+        callId: "c1",
+        peerId: "bob",
+        reason: "completed",
+      });
+      const next = new FakeStream();
+
+      ontrack({
+        track: next.track,
+        streams: [next],
+      } as unknown as RTCTrackEvent);
+
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      expect(remoteEvents).toHaveLength(2);
+      expect(remoteEvents[1]?.stream).not.toBe(remoteEvents[0]?.stream);
+      expect(remoteEvents[1]?.stream.getTracks()).toEqual([next.track]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("combines audio and inactive incoming video tracks", async () => {
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    try {
+      const f = setup();
+      f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+      await f.media.handleSignal({
+        kind: "invite",
+        callId: "c1",
+        peerId: "bob",
+        plaintext: videoOfferBytes,
+      });
+      expect(await f.media.acceptCall({ video: false })).toEqual({ ok: true });
+      const events: unknown[] = [];
+      f.media.subscribe((event) => events.push(event));
+      const audio = new FakeStream("audio");
+      const video = new FakeStream("video");
+
+      f.pc.ontrack?.({
+        track: audio.track,
+        streams: [audio],
+      } as unknown as RTCTrackEvent);
+      f.pc.ontrack?.({
+        track: video.track,
+        streams: [video],
+      } as unknown as RTCTrackEvent);
+
+      const remoteEvents = events.filter(
+        (event) => (event as { type: string }).type === "remote_stream",
+      ) as Array<{ type: "remote_stream"; stream: FakeMediaStream }>;
+      expect(remoteEvents).toHaveLength(1);
+      expect(remoteEvents[0]?.stream.getTracks()).toEqual([
+        audio.track,
+        video.track,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("maps microphone permission, missing device, and unsupported errors", async () => {
     const b = setup();
