@@ -13,11 +13,20 @@ function render(overrides: Partial<CallPanelProps> = {}) {
     text: "Причина",
     durationText: "1:05",
     muted: false,
+    incomingHasVideo: false,
+    videoActive: false,
+    remoteVideoActive: false,
+    cameraEnabled: false,
+    remoteVideoRef: { current: null },
+    localVideoRef: { current: null },
     onAccept() {},
+    onAcceptVideo() {},
+    onAcceptAudio() {},
     onDecline() {},
     onCancel() {},
     onHangUp() {},
     onToggleMute() {},
+    onToggleCamera() {},
     onClose() {},
     onMinimize() {},
     onExpand() {},
@@ -48,6 +57,90 @@ describe("CallPanel markup", () => {
       /class="call-round call-round-accept" data-testid="call-accept"/u,
     );
     expect(html).not.toMatch(/data-testid="call-(?:minimize|mute|hangup)"/u);
+  });
+
+  it("renders three incoming video actions and keeps normal incoming UI unchanged", () => {
+    const video = render({ incomingHasVideo: true });
+    expect(video).toContain(
+      `aria-label="${strings.ru.callIncomingVideo("Имя")}"`,
+    );
+    expect(video).toContain(
+      `data-testid="call-incoming">${strings.ru.callIncomingVideo("Имя")}</div>`,
+    );
+    expect(video).toContain('data-testid="call-accept-video"');
+    expect(video).toContain('data-testid="call-accept-audio"');
+    expect(video).toContain('data-testid="call-decline"');
+    expect(video).not.toContain('data-testid="call-accept"');
+
+    const audio = render();
+    expect(audio).not.toContain('data-testid="call-accept-video"');
+    expect(audio).not.toContain('data-testid="call-accept-audio"');
+    expect(audio).toContain('data-testid="call-accept"');
+  });
+
+  it("renders muted remote and mirrored local video", () => {
+    const html = render({
+      view: "active",
+      videoActive: true,
+      remoteVideoActive: true,
+      cameraEnabled: true,
+    });
+    expect(html).toContain('data-testid="call-remote-video"');
+    expect(html).toContain('data-testid="call-local-video"');
+    expect(html).toMatch(
+      /data-testid="call-remote-video"[^>]*class="call-remote-video"[^>]*autoPlay=""[^>]*playsInline=""[^>]*muted=""/,
+    );
+    expect(html).toMatch(
+      /data-testid="call-local-video"[^>]*class="call-local-video"[^>]*aria-label="Ваша камера"[^>]*autoPlay=""[^>]*playsInline=""[^>]*muted=""/,
+    );
+    expect(html).toContain('data-testid="call-camera"');
+  });
+
+  it("shows the remote camera placeholder and hides local video when off", () => {
+    const html = render({
+      view: "active",
+      videoActive: true,
+      remoteVideoActive: false,
+      cameraEnabled: false,
+    });
+    expect(html).toContain('data-testid="call-video-placeholder"');
+    expect(html).toContain(strings.ru.callRemoteVideoOff);
+    expect(html).not.toContain('data-testid="call-remote-video"');
+    expect(html).not.toContain('data-testid="call-local-video"');
+  });
+
+  it("shows video declined and camera errors without ending the active call", () => {
+    for (const text of [
+      strings.ru.callVideoDeclined,
+      strings.ru.callErr_cameraDenied,
+      strings.ru.callErr_cameraUnavailable,
+    ]) {
+      const html = render({ view: "active", text, videoActive: false });
+      expect(html).toContain(`data-testid="call-notice">${text}</div>`);
+      expect(html).toContain('data-testid="call-hangup"');
+      expect(html).not.toContain('data-testid="call-video-stage"');
+    }
+  });
+
+  it("omits video in strips and non-active phases", () => {
+    expect(
+      render({
+        view: "active",
+        mode: "strip",
+        videoActive: true,
+        remoteVideoActive: true,
+        cameraEnabled: true,
+      }),
+    ).not.toContain("call-remote-video");
+    for (const view of ["incoming", "outgoing", "connecting"] as const)
+      expect(
+        render({
+          view,
+          videoActive: true,
+          remoteVideoActive: true,
+          cameraEnabled: true,
+        }),
+      ).not.toContain("call-remote-video");
   });
 
   it("renders outgoing and connecting status, hint, minimize and controls", () => {

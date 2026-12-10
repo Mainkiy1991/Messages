@@ -45,6 +45,8 @@ describe("call view helpers", () => {
     const pairs = [
       ["mic_denied", "callErr_micDenied"],
       ["mic_unavailable", "callErr_micUnavailable"],
+      ["camera_denied", "callErr_cameraDenied"],
+      ["camera_unavailable", "callErr_cameraUnavailable"],
       ["unsupported", "callErr_unsupported"],
       ["not_connected", "callEnd_connection_lost"],
       ["bad_peer_key", "callEnd_failed"],

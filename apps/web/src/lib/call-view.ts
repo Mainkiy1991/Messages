@@ -67,6 +67,10 @@ export function errorKey(error: string): string | null {
       return "callErr_micDenied";
     case "mic_unavailable":
       return "callErr_micUnavailable";
+    case "camera_denied":
+      return "callErr_cameraDenied";
+    case "camera_unavailable":
+      return "callErr_cameraUnavailable";
     case "unsupported":
       return "callErr_unsupported";
     case "not_connected":

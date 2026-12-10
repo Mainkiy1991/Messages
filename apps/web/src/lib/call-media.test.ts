@@ -89,7 +89,8 @@ class FakePc {
   remote: RTCSessionDescriptionInit[] = [];
   added: RTCIceCandidateInit[] = [];
   localDescription: RTCSessionDescriptionInit | null = null;
-  answerVideoDirection: RTCRtpTransceiverDirection | null = null;
+  answerVideoDirection: RTCRtpTransceiverDirection | null | undefined =
+    undefined;
   addTrack(track: MediaStreamTrack, stream?: MediaStream) {
     void stream;
     this.tracks.push(track);
@@ -130,8 +131,11 @@ class FakePc {
       );
       if (video)
         video.currentDirection =
-          this.answerVideoDirection ??
-          (d.sdp?.includes("m=video") ? "sendrecv" : "inactive");
+          this.answerVideoDirection === undefined
+            ? d.sdp?.includes("m=video")
+              ? "sendrecv"
+              : "inactive"
+            : this.answerVideoDirection;
     }
   }
   async addIceCandidate(c: RTCIceCandidateInit) {
@@ -452,6 +456,36 @@ describe("CallMedia", () => {
     ).toEqual([CALL_MIC_CONSTRAINTS, CALL_VIDEO_CONSTRAINTS]);
     expect(f.media.hasVideo()).toBe(true);
   });
+  it("keeps incoming active after camera denial so audio-only can retry", async () => {
+    const f = setup();
+    let videoRequests = 0;
+    const media = new CallMedia({
+      calls: f.calls as unknown as CallMediaDeps["calls"],
+      getUserMedia: vi.fn(async (constraints: MediaStreamConstraints) => {
+        if (!constraints.video) return f.stream as unknown as MediaStream;
+        videoRequests++;
+        if (videoRequests === 1)
+          throw Object.assign(new Error(), { name: "NotAllowedError" });
+        return f.videoStream as unknown as MediaStream;
+      }),
+      createPeerConnection: () => f.pc as unknown as RTCPeerConnection,
+    });
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: videoOfferBytes,
+    });
+    expect(await media.acceptCall({ video: true })).toEqual({
+      ok: false,
+      error: "camera_denied",
+    });
+    expect(f.calls.hangUp).not.toHaveBeenCalled();
+    expect(media.incomingHasVideo()).toBe(true);
+    expect(await media.acceptCall({ video: false })).toEqual({ ok: true });
+    expect(f.calls.accept).toHaveBeenCalled();
+  });
   it("deactivates offered video when the callee declines it", async () => {
     const f = setup();
     f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
@@ -513,6 +547,38 @@ describe("CallMedia", () => {
       error: "wrong_state",
     });
   });
+  it.each([
+    ["inactive", true],
+    ["recvonly", true],
+    [null, true],
+    ["sendonly", false],
+    ["sendrecv", false],
+  ] as const)(
+    "treats answer video direction %s as %s",
+    async (direction, declined) => {
+      const f = setup();
+      const events: unknown[] = [];
+      await f.media.startCall("bob", { video: true });
+      f.media.subscribe((event) => events.push(event));
+      f.pc.answerVideoDirection = direction;
+      await f.media.handleSignal({
+        kind: "accept",
+        callId: "c1",
+        peerId: "bob",
+        plaintext: encodeCallEnvelope({
+          v: 1,
+          type: "answer",
+          sdp: videoSdp,
+        })!,
+      });
+      expect(
+        events.some(
+          (event) => (event as { type?: string }).type === "video_declined",
+        ),
+      ).toBe(declined);
+      expect(f.media.hasVideo()).toBe(!declined);
+    },
+  );
   it("disables and re-enables the camera without renegotiation", async () => {
     const f = setup();
     const events: unknown[] = [];
