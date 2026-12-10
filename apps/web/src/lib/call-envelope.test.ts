@@ -12,6 +12,10 @@ const offer: CallEnvelope = {
   sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
 };
 const answer: CallEnvelope = { ...offer, type: "answer" };
+const videoOffer: CallEnvelope = {
+  ...offer,
+  sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n",
+};
 const candidate: CallEnvelope = {
   v: 1,
   type: "candidate",
@@ -27,7 +31,7 @@ const encode = (value: unknown) =>
 
 describe("call envelope", () => {
   it("round trips offer, answer, and candidate", () => {
-    for (const value of [offer, answer, candidate])
+    for (const value of [offer, videoOffer, answer, candidate])
       expect(
         decodeCallEnvelope(encodeCallEnvelope(value)!, value.type),
       ).toEqual(value);
