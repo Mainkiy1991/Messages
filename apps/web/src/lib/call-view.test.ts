@@ -9,6 +9,7 @@ import {
   canStartCall,
   canMinimizeCall,
   callTabTitle,
+  createPendingCallAccept,
   endReasonKey,
   errorKey,
   formatCallDuration,
@@ -17,6 +18,30 @@ import {
 } from "./call-view.js";
 
 describe("call view helpers", () => {
+  it("allows only one pending incoming acceptance", async () => {
+    let resolve!: (value: { ok: true }) => void;
+    const action = vi.fn(
+      () =>
+        new Promise<{ ok: true }>((done) => {
+          resolve = done;
+        }),
+    );
+    const secondAction = vi.fn(async () => ({ ok: true }) as const);
+    const pending = vi.fn();
+    const { run } = createPendingCallAccept(pending);
+
+    const first = run(action);
+    const second = run(secondAction);
+    expect(action).toHaveBeenCalledOnce();
+    expect(secondAction).not.toHaveBeenCalled();
+    expect(pending).toHaveBeenCalledWith(true);
+
+    resolve({ ok: true });
+    await first;
+    await second;
+    expect(pending).toHaveBeenLastCalledWith(false);
+  });
+
   it("maps incoming call choices to the requested media mode", async () => {
     const acceptCall = vi.fn(async () => ({ ok: true }) as const);
     const callMedia = { acceptCall, setCameraEnabled: vi.fn() };

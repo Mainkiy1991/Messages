@@ -100,6 +100,25 @@ export function acceptIncomingCall(
   return callMedia.acceptCall({ video: choice === "video" });
 }
 
+export function createPendingCallAccept(
+  onPendingChange: (pending: boolean) => void,
+) {
+  let pending = false;
+  return {
+    async run<T>(action: () => Promise<T>): Promise<T | undefined> {
+      if (pending) return undefined;
+      pending = true;
+      onPendingChange(true);
+      try {
+        return await action();
+      } finally {
+        pending = false;
+        onPendingChange(false);
+      }
+    },
+  };
+}
+
 export function toggleCamera(
   callMedia: CallMediaActions,
   currentlyEnabled: boolean,

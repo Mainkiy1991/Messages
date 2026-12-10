@@ -23,6 +23,7 @@ function render(overrides: Partial<CallPanelProps> = {}) {
     videoActive: false,
     remoteVideoActive: false,
     cameraEnabled: false,
+    accepting: false,
     remoteVideoRef: { current: null },
     localVideoRef: { current: null },
     onAccept() {},
@@ -89,6 +90,7 @@ describe("CallPanel markup", () => {
       videoActive: false,
       remoteVideoActive: false,
       cameraEnabled: false,
+      accepting: false,
       remoteVideoRef: { current: null },
       localVideoRef: { current: null },
       onAccept,
@@ -176,6 +178,7 @@ describe("CallPanel markup", () => {
       remoteVideoActive: true,
       cameraEnabled: true,
     });
+
     expect(html).toContain('data-testid="call-remote-video"');
     expect(html).toContain('data-testid="call-local-video"');
     expect(html).toMatch(
@@ -186,6 +189,25 @@ describe("CallPanel markup", () => {
     );
     expect(html).toContain('data-testid="call-camera"');
   });
+
+  it.each([false, true])(
+    "renders camera state %s with matching pressed and off styles",
+    (cameraEnabled) => {
+      const html = render({
+        view: "active",
+        videoActive: true,
+        cameraEnabled,
+      });
+      const cameraButton = html.match(
+        /<button\b[^>]*data-testid="call-camera"[^>]*>/u,
+      )?.[0];
+      expect(cameraButton).toContain(`aria-pressed="${!cameraEnabled}"`);
+      expect(cameraButton).toContain(
+        `class="call-round call-round-camera${cameraEnabled ? "" : " is-off"}"`,
+      );
+      expect(html.includes('d="M3 3l18 18"')).toBe(!cameraEnabled);
+    },
+  );
 
   it("shows the remote camera placeholder and hides local video when off", () => {
     const html = render({
@@ -211,6 +233,34 @@ describe("CallPanel markup", () => {
       expect(html).toContain('data-testid="call-hangup"');
       expect(html).not.toContain('data-testid="call-video-stage"');
     }
+  });
+
+  it("shows incoming camera errors beside accepting controls", () => {
+    const html = render({
+      view: "incoming",
+      incomingHasVideo: true,
+      text: strings.ru.callErr_cameraDenied,
+      accepting: false,
+    });
+    expect(html).toContain(
+      `data-testid="call-notice">${strings.ru.callErr_cameraDenied}</div>`,
+    );
+    expect(html).not.toMatch(/data-testid="call-accept-video"[^>]*disabled/u);
+    expect(html).not.toMatch(/data-testid="call-accept-audio"[^>]*disabled/u);
+  });
+
+  it("disables incoming acceptance while a choice is pending", () => {
+    const html = render({
+      view: "incoming",
+      incomingHasVideo: true,
+      accepting: true,
+    });
+    expect(html).toMatch(
+      /data-testid="call-accept-video"[^>]*disabled=""[^>]*>/u,
+    );
+    expect(html).toMatch(
+      /data-testid="call-accept-audio"[^>]*disabled=""[^>]*>/u,
+    );
   });
 
   it("omits video in strips and non-active phases", () => {
@@ -256,6 +306,23 @@ describe("CallPanel markup", () => {
     expect(connecting).toMatch(
       /class="call-round call-round-end" data-testid="call-hangup"/u,
     );
+  });
+
+  it("shows the local preview in outgoing but not incoming", () => {
+    const outgoing = render({
+      view: "outgoing",
+      videoActive: true,
+      cameraEnabled: true,
+    });
+    expect(outgoing).toContain('data-testid="call-local-video"');
+    expect(outgoing).not.toContain('data-testid="call-remote-video"');
+
+    const incoming = render({
+      view: "incoming",
+      videoActive: true,
+      cameraEnabled: true,
+    });
+    expect(incoming).not.toContain('data-testid="call-local-video"');
   });
 
   it.each([false, true])(
