@@ -1,5 +1,11 @@
+import {
+  Children,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { strings, type Language } from "../i18n.js";
 import { CALL_END_REASONS } from "../lib/call-view.js";
 import { CallPanel, type CallPanelProps } from "./call-panel.js";
@@ -13,11 +19,20 @@ function render(overrides: Partial<CallPanelProps> = {}) {
     text: "Причина",
     durationText: "1:05",
     muted: false,
+    incomingHasVideo: false,
+    videoActive: false,
+    remoteVideoActive: false,
+    cameraEnabled: false,
+    remoteVideoRef: { current: null },
+    localVideoRef: { current: null },
     onAccept() {},
+    onAcceptVideo() {},
+    onAcceptAudio() {},
     onDecline() {},
     onCancel() {},
     onHangUp() {},
     onToggleMute() {},
+    onToggleCamera() {},
     onClose() {},
     onMinimize() {},
     onExpand() {},
@@ -26,7 +41,92 @@ function render(overrides: Partial<CallPanelProps> = {}) {
   return renderToStaticMarkup(<CallPanel {...props} />);
 }
 
+function findByTestId(
+  node: ReactNode,
+  testId: string,
+): ReactNode & {
+  props: { onClick?: () => void };
+} {
+  if (!isValidElement(node)) throw new Error(`Missing ${testId}`);
+  const element = node as ReactElement<{
+    "data-testid"?: string;
+    children?: ReactNode;
+  }>;
+  if (element.props["data-testid"] === testId) {
+    return element as ReactNode & {
+      props: { onClick?: () => void };
+    };
+  }
+  let match: ReturnType<typeof findByTestId> | undefined;
+  Children.forEach(element.props.children, (child) => {
+    if (!match) {
+      try {
+        match = findByTestId(child, testId);
+      } catch {
+        // Continue searching sibling elements.
+      }
+    }
+  });
+  if (!match) throw new Error(`Missing ${testId}`);
+  return match;
+}
+
 describe("CallPanel markup", () => {
+  it("wires each action button to its matching callback", () => {
+    const onAccept = vi.fn();
+    const onAcceptVideo = vi.fn();
+    const onAcceptAudio = vi.fn();
+    const onToggleCamera = vi.fn();
+    const props: CallPanelProps = {
+      view: "incoming",
+      mode: "window",
+      t: strings.ru,
+      label: "Имя",
+      text: "Причина",
+      durationText: "1:05",
+      muted: false,
+      incomingHasVideo: true,
+      videoActive: false,
+      remoteVideoActive: false,
+      cameraEnabled: false,
+      remoteVideoRef: { current: null },
+      localVideoRef: { current: null },
+      onAccept,
+      onAcceptVideo,
+      onAcceptAudio,
+      onDecline: vi.fn(),
+      onCancel: vi.fn(),
+      onHangUp: vi.fn(),
+      onToggleMute: vi.fn(),
+      onToggleCamera,
+      onClose: vi.fn(),
+      onMinimize: vi.fn(),
+      onExpand: vi.fn(),
+    };
+
+    const incoming = CallPanel(props);
+    findByTestId(incoming, "call-accept-video").props.onClick?.();
+    expect(onAcceptVideo).toHaveBeenCalledOnce();
+    expect(onAcceptAudio).not.toHaveBeenCalled();
+
+    findByTestId(incoming, "call-accept-audio").props.onClick?.();
+    expect(onAcceptAudio).toHaveBeenCalledOnce();
+    expect(onAcceptVideo).toHaveBeenCalledOnce();
+
+    const normalIncoming = CallPanel({ ...props, incomingHasVideo: false });
+    findByTestId(normalIncoming, "call-accept").props.onClick?.();
+    expect(onAccept).toHaveBeenCalledOnce();
+
+    const active = CallPanel({
+      ...props,
+      view: "active",
+      videoActive: true,
+      cameraEnabled: true,
+    });
+    findByTestId(active, "call-camera").props.onClick?.();
+    expect(onToggleCamera).toHaveBeenCalledOnce();
+  });
+
   it("renders incoming as a full window with IP hint and red/green actions", () => {
     const html = render();
     expect(html).toContain('data-mode="window"');
@@ -48,6 +148,90 @@ describe("CallPanel markup", () => {
       /class="call-round call-round-accept" data-testid="call-accept"/u,
     );
     expect(html).not.toMatch(/data-testid="call-(?:minimize|mute|hangup)"/u);
+  });
+
+  it("renders three incoming video actions and keeps normal incoming UI unchanged", () => {
+    const video = render({ incomingHasVideo: true });
+    expect(video).toContain(
+      `aria-label="${strings.ru.callIncomingVideo("Имя")}"`,
+    );
+    expect(video).toContain(
+      `data-testid="call-incoming">${strings.ru.callIncomingVideo("Имя")}</div>`,
+    );
+    expect(video).toContain('data-testid="call-accept-video"');
+    expect(video).toContain('data-testid="call-accept-audio"');
+    expect(video).toContain('data-testid="call-decline"');
+    expect(video).not.toContain('data-testid="call-accept"');
+
+    const audio = render();
+    expect(audio).not.toContain('data-testid="call-accept-video"');
+    expect(audio).not.toContain('data-testid="call-accept-audio"');
+    expect(audio).toContain('data-testid="call-accept"');
+  });
+
+  it("renders muted remote and mirrored local video", () => {
+    const html = render({
+      view: "active",
+      videoActive: true,
+      remoteVideoActive: true,
+      cameraEnabled: true,
+    });
+    expect(html).toContain('data-testid="call-remote-video"');
+    expect(html).toContain('data-testid="call-local-video"');
+    expect(html).toMatch(
+      /data-testid="call-remote-video"[^>]*class="call-remote-video"[^>]*autoPlay=""[^>]*playsInline=""[^>]*muted=""/,
+    );
+    expect(html).toMatch(
+      /data-testid="call-local-video"[^>]*class="call-local-video"[^>]*aria-label="Ваша камера"[^>]*autoPlay=""[^>]*playsInline=""[^>]*muted=""/,
+    );
+    expect(html).toContain('data-testid="call-camera"');
+  });
+
+  it("shows the remote camera placeholder and hides local video when off", () => {
+    const html = render({
+      view: "active",
+      videoActive: true,
+      remoteVideoActive: false,
+      cameraEnabled: false,
+    });
+    expect(html).toContain('data-testid="call-video-placeholder"');
+    expect(html).toContain(strings.ru.callRemoteVideoOff);
+    expect(html).not.toContain('data-testid="call-remote-video"');
+    expect(html).not.toContain('data-testid="call-local-video"');
+  });
+
+  it("shows video declined and camera errors without ending the active call", () => {
+    for (const text of [
+      strings.ru.callVideoDeclined,
+      strings.ru.callErr_cameraDenied,
+      strings.ru.callErr_cameraUnavailable,
+    ]) {
+      const html = render({ view: "active", text, videoActive: false });
+      expect(html).toContain(`data-testid="call-notice">${text}</div>`);
+      expect(html).toContain('data-testid="call-hangup"');
+      expect(html).not.toContain('data-testid="call-video-stage"');
+    }
+  });
+
+  it("omits video in strips and non-active phases", () => {
+    expect(
+      render({
+        view: "active",
+        mode: "strip",
+        videoActive: true,
+        remoteVideoActive: true,
+        cameraEnabled: true,
+      }),
+    ).not.toContain("call-remote-video");
+    for (const view of ["incoming", "outgoing", "connecting"] as const)
+      expect(
+        render({
+          view,
+          videoActive: true,
+          remoteVideoActive: true,
+          cameraEnabled: true,
+        }),
+      ).not.toContain("call-remote-video");
   });
 
   it("renders outgoing and connecting status, hint, minimize and controls", () => {

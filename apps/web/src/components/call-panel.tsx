@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import type { Strings } from "../i18n.js";
 import { callAvatarInitial, showsIpHint } from "../lib/call-view.js";
 
@@ -13,11 +14,20 @@ export type CallPanelProps = {
   text: string;
   durationText: string;
   muted: boolean;
+  incomingHasVideo: boolean;
+  videoActive: boolean;
+  remoteVideoActive: boolean;
+  cameraEnabled: boolean;
+  remoteVideoRef: RefObject<HTMLVideoElement | null>;
+  localVideoRef: RefObject<HTMLVideoElement | null>;
   onAccept(): void;
+  onAcceptVideo(): void;
+  onAcceptAudio(): void;
   onDecline(): void;
   onCancel(): void;
   onHangUp(): void;
   onToggleMute(): void;
+  onToggleCamera(): void;
   onClose(): void;
   onMinimize(): void;
   onExpand(): void;
@@ -61,6 +71,24 @@ function MicIcon({ muted = false }: { muted?: boolean }) {
   );
 }
 
+function CameraIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M15 10l4.5-3v10l-4.5-3z" />
+      <rect x="3" y="6" width="12" height="12" rx="2" />
+    </svg>
+  );
+}
+
 function MinimizeIcon() {
   return (
     <svg
@@ -79,7 +107,19 @@ function MinimizeIcon() {
 }
 
 export function CallPanel(props: CallPanelProps) {
-  const { view, mode, t, label, text, durationText, muted } = props;
+  const {
+    view,
+    mode,
+    t,
+    label,
+    text,
+    durationText,
+    muted,
+    incomingHasVideo,
+    videoActive,
+    remoteVideoActive,
+    cameraEnabled,
+  } = props;
   const active = view === "active";
   const action =
     view === "incoming"
@@ -137,6 +177,25 @@ export function CallPanel(props: CallPanelProps) {
       {withLabel && <span className="call-round-label">{action.title}</span>}
     </button>
   );
+  const cameraButton = (withLabel: boolean) => (
+    <button
+      type="button"
+      className={`call-round call-round-camera${cameraEnabled ? "" : " is-off"}`}
+      data-testid="call-camera"
+      aria-label={cameraEnabled ? t.callCameraOff : t.callCameraOn}
+      aria-pressed={cameraEnabled}
+      onClick={props.onToggleCamera}
+    >
+      <span className="call-round-icon">
+        <CameraIcon />
+      </span>
+      {withLabel && (
+        <span className="call-round-label">
+          {cameraEnabled ? t.callCameraOff : t.callCameraOn}
+        </span>
+      )}
+    </button>
+  );
 
   if (mode === "strip") {
     const status =
@@ -175,7 +234,9 @@ export function CallPanel(props: CallPanelProps) {
 
   const status =
     view === "incoming"
-      ? t.callStatusIncoming
+      ? incomingHasVideo
+        ? t.callIncomingVideo(label)
+        : t.callStatusIncoming
       : view === "outgoing"
         ? t.callStatusOutgoing
         : view === "connecting"
@@ -187,7 +248,13 @@ export function CallPanel(props: CallPanelProps) {
       data-testid="call-panel"
       data-mode="window"
       role={view === "incoming" ? "alertdialog" : "dialog"}
-      aria-label={view === "incoming" ? t.callIncoming(label) : label || text}
+      aria-label={
+        view === "incoming"
+          ? incomingHasVideo
+            ? t.callIncomingVideo(label)
+            : t.callIncoming(label)
+          : label || text
+      }
     >
       {(view === "outgoing" || view === "connecting" || active) && (
         <button
@@ -201,7 +268,40 @@ export function CallPanel(props: CallPanelProps) {
         </button>
       )}
       <div className="call-window-main">
-        {label && (
+        {active && videoActive && (
+          <div className="call-video-stage" data-testid="call-video-stage">
+            {remoteVideoActive ? (
+              <video
+                ref={props.remoteVideoRef}
+                data-testid="call-remote-video"
+                className="call-remote-video"
+                autoPlay
+                playsInline
+                muted
+              />
+            ) : (
+              <div
+                className="call-video-placeholder"
+                data-testid="call-video-placeholder"
+              >
+                <div className="call-avatar">{callAvatarInitial(label)}</div>
+                <div className="call-name">{t.callRemoteVideoOff}</div>
+              </div>
+            )}
+            {cameraEnabled && (
+              <video
+                ref={props.localVideoRef}
+                data-testid="call-local-video"
+                className="call-local-video"
+                aria-label={t.callLocalVideoLabel}
+                autoPlay
+                playsInline
+                muted
+              />
+            )}
+          </div>
+        )}
+        {label && (!active || !videoActive) && (
           <>
             <div className="call-avatar" data-testid="call-avatar">
               {callAvatarInitial(label)}
@@ -211,7 +311,17 @@ export function CallPanel(props: CallPanelProps) {
             </div>
           </>
         )}
-        {active ? (
+        {active && videoActive ? (
+          <div
+            className="call-status call-video-status"
+            data-testid="call-active"
+          >
+            <span className="sr-only">{t.callActive(label)}</span>
+            <span className="call-panel-timer" data-testid="call-timer">
+              {durationText}
+            </span>
+          </div>
+        ) : active ? (
           <div className="call-status" data-testid="call-active">
             <span className="sr-only">{t.callActive(label)}</span>
             <span className="call-panel-timer" data-testid="call-timer">
@@ -229,6 +339,14 @@ export function CallPanel(props: CallPanelProps) {
         ) : (
           <div className="call-status" data-testid={`call-${view}`}>
             {status}
+          </div>
+        )}
+        {active && text && (
+          <div
+            className="call-notice call-active-notice"
+            data-testid="call-notice"
+          >
+            {text}
           </div>
         )}
         {showsIpHint(view) && (
@@ -252,24 +370,54 @@ export function CallPanel(props: CallPanelProps) {
               </span>
               <span className="call-round-label">{t.callDecline}</span>
             </button>
-            <button
-              type="button"
-              className="call-round call-round-accept"
-              data-testid="call-accept"
-              aria-label={t.callAccept}
-              onClick={props.onAccept}
-            >
-              <span className="call-round-icon">
-                <PhoneIcon />
-              </span>
-              <span className="call-round-label">{t.callAccept}</span>
-            </button>
+            {incomingHasVideo ? (
+              <>
+                <button
+                  type="button"
+                  className="call-round call-round-accept"
+                  data-testid="call-accept-video"
+                  aria-label={t.callAcceptVideo}
+                  onClick={props.onAcceptVideo}
+                >
+                  <span className="call-round-icon">
+                    <CameraIcon />
+                  </span>
+                  <span className="call-round-label">{t.callAcceptVideo}</span>
+                </button>
+                <button
+                  type="button"
+                  className="call-round call-round-accept"
+                  data-testid="call-accept-audio"
+                  aria-label={t.callAcceptAudio}
+                  onClick={props.onAcceptAudio}
+                >
+                  <span className="call-round-icon">
+                    <PhoneIcon />
+                  </span>
+                  <span className="call-round-label">{t.callAcceptAudio}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="call-round call-round-accept"
+                data-testid="call-accept"
+                aria-label={t.callAccept}
+                onClick={props.onAccept}
+              >
+                <span className="call-round-icon">
+                  <PhoneIcon />
+                </span>
+                <span className="call-round-label">{t.callAccept}</span>
+              </button>
+            )}
           </>
         )}
         {view === "outgoing" && endButton(true)}
         {(view === "connecting" || active) && (
           <>
             {muteButton(true)}
+            {videoActive && cameraButton(true)}
             {endButton(true)}
           </>
         )}

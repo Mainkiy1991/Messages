@@ -1,4 +1,7 @@
 import type { CallEndReason, CallState } from "./call-machine.js";
+import type { CallMedia } from "./call-media.js";
+
+type CallMediaActions = Pick<CallMedia, "acceptCall" | "setCameraEnabled">;
 
 export type CallPanelViewName =
   "incoming" | "outgoing" | "connecting" | "active" | "ended" | "notice";
@@ -67,6 +70,10 @@ export function errorKey(error: string): string | null {
       return "callErr_micDenied";
     case "mic_unavailable":
       return "callErr_micUnavailable";
+    case "camera_denied":
+      return "callErr_cameraDenied";
+    case "camera_unavailable":
+      return "callErr_cameraUnavailable";
     case "unsupported":
       return "callErr_unsupported";
     case "not_connected":
@@ -84,6 +91,20 @@ export function errorKey(error: string): string | null {
     default:
       return "callEnd_failed";
   }
+}
+
+export function acceptIncomingCall(
+  callMedia: CallMediaActions,
+  choice: "video" | "audio",
+) {
+  return callMedia.acceptCall({ video: choice === "video" });
+}
+
+export function toggleCamera(
+  callMedia: CallMediaActions,
+  currentlyEnabled: boolean,
+) {
+  return callMedia.setCameraEnabled(!currentlyEnabled);
 }
 
 export function canStartCall(input: {

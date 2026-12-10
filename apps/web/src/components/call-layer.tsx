@@ -4,11 +4,13 @@ import type { ChatController } from "../lib/chat-controller.js";
 import type { CallState } from "../lib/call-machine.js";
 import { callWakeLockActive, createScreenWakeLock } from "../lib/wake-lock.js";
 import {
+  acceptIncomingCall,
   callPanelMode,
   callTabTitle,
   endReasonKey,
   errorKey,
   formatCallDuration,
+  toggleCamera,
 } from "../lib/call-view.js";
 import { CallPanel, type CallPanelView } from "./call-panel.js";
 
@@ -34,7 +36,15 @@ export function CallLayer({
   const [notice, setNotice] = useState<string | null>(null);
   const [durationText, setDurationText] = useState("0:00");
   const [minimized, setMinimized] = useState(false);
+  const [incomingHasVideo, setIncomingHasVideo] = useState(false);
+  const [videoActive, setVideoActive] = useState(false);
+  const [remoteVideoActive, setRemoteVideoActive] = useState(false);
+  const [cameraEnabled, setCameraEnabled] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
   const wakeLockManagerRef = useRef<ReturnType<
     typeof createScreenWakeLock
   > | null>(null);
@@ -61,6 +71,10 @@ export function CallLayer({
       setCallState(idle);
       setMuted(false);
       setNotice(null);
+      setIncomingHasVideo(false);
+      setVideoActive(false);
+      setRemoteVideoActive(false);
+      setCameraEnabled(false);
       previousPhaseRef.current = "idle";
       setMinimized(false);
       return;
@@ -68,11 +82,18 @@ export function CallLayer({
 
     setMuted(false);
     setNotice(null);
+    setIncomingHasVideo(false);
+    setVideoActive(false);
+    setRemoteVideoActive(false);
+    setCameraEnabled(false);
     previousPhaseRef.current = "idle";
     setCallState(controller.calls.getState());
     const unsubscribeCalls = controller.subscribeCalls(setCallState);
     const unsubscribeMedia = controller.callMedia.subscribe((event) => {
       if (event.type === "remote_stream") {
+        remoteStreamRef.current = event.stream;
+        if (remoteVideoRef.current)
+          remoteVideoRef.current.srcObject = event.stream;
         if (!audioRef.current) return;
         audioRef.current.srcObject = event.stream;
         void audioRef.current.play().catch(() => undefined);
@@ -81,12 +102,31 @@ export function CallLayer({
         if (key) setNotice(key);
       } else if (event.type === "muted") {
         setMuted(event.muted);
+      } else if (event.type === "local_video") {
+        localStreamRef.current = event.stream;
+        if (localVideoRef.current)
+          localVideoRef.current.srcObject = event.stream;
+      } else if (event.type === "camera") {
+        setCameraEnabled(event.enabled);
+      } else if (event.type === "remote_video") {
+        if (!event.active && remoteVideoRef.current)
+          remoteVideoRef.current.srcObject = null;
+        setRemoteVideoActive(event.active);
+      } else if (event.type === "video_declined") {
+        setVideoActive(false);
+        setRemoteVideoActive(false);
+        setCameraEnabled(false);
+        setNotice("callVideoDeclined");
       }
     });
     return () => {
       unsubscribeCalls();
       unsubscribeMedia();
       if (audioRef.current) audioRef.current.srcObject = null;
+      if (remoteVideoRef.current) remoteVideoRef.current.srcObject = null;
+      if (localVideoRef.current) localVideoRef.current.srcObject = null;
+      remoteStreamRef.current = null;
+      localStreamRef.current = null;
     };
   }, [controller]);
 
@@ -99,9 +139,27 @@ export function CallLayer({
       onClearStartError();
     }
     previousPhaseRef.current = callState.phase;
+    if (callState.phase === "incoming") {
+      setIncomingHasVideo(controller?.callMedia.incomingHasVideo() ?? false);
+    } else if (callState.phase === "active") {
+      setVideoActive(controller?.callMedia.hasVideo() ?? false);
+      setCameraEnabled(controller?.callMedia.isCameraEnabled() ?? false);
+    } else {
+      setIncomingHasVideo(false);
+      setVideoActive(false);
+      setRemoteVideoActive(false);
+      setCameraEnabled(false);
+    }
     if (["outgoing", "incoming", "idle", "ended"].includes(callState.phase))
       setMinimized(false);
   }, [callState, onClearStartError]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current)
+      remoteVideoRef.current.srcObject = remoteStreamRef.current;
+    if (localVideoRef.current)
+      localVideoRef.current.srcObject = localStreamRef.current;
+  }, [videoActive, remoteVideoActive, cameraEnabled]);
 
   useEffect(() => {
     if (callState.phase !== "active") {
@@ -125,7 +183,7 @@ export function CallLayer({
         state: callState,
         label: label(callState.peerId),
         baseTitle: t.title,
-        incomingText: t.callIncoming,
+        incomingText: incomingHasVideo ? t.callIncomingVideo : t.callIncoming,
       });
     } else {
       document.title = t.title;
@@ -133,7 +191,7 @@ export function CallLayer({
     return () => {
       document.title = t.title;
     };
-  }, [callState, label, t]);
+  }, [callState, incomingHasVideo, label, t]);
 
   const keyText = (key: string | null) => {
     if (!key) return "";
@@ -161,6 +219,12 @@ export function CallLayer({
           text={text}
           durationText={durationText}
           muted={muted}
+          incomingHasVideo={incomingHasVideo}
+          videoActive={videoActive}
+          remoteVideoActive={remoteVideoActive}
+          cameraEnabled={cameraEnabled}
+          remoteVideoRef={remoteVideoRef}
+          localVideoRef={localVideoRef}
           onMinimize={() => setMinimized(true)}
           onExpand={() => setMinimized(false)}
           onAccept={() => {
@@ -173,10 +237,46 @@ export function CallLayer({
               }
             });
           }}
+          onAcceptVideo={() => {
+            if (!controller) return;
+            void acceptIncomingCall(controller.callMedia, "video").then(
+              (result) => {
+                if (controllerRef.current !== controller) return;
+                if (!result.ok) {
+                  const key = errorKey(result.error);
+                  if (key) setNotice(key);
+                }
+              },
+            );
+          }}
+          onAcceptAudio={() => {
+            if (!controller) return;
+            void acceptIncomingCall(controller.callMedia, "audio").then(
+              (result) => {
+                if (controllerRef.current !== controller) return;
+                if (!result.ok) {
+                  const key = errorKey(result.error);
+                  if (key) setNotice(key);
+                }
+              },
+            );
+          }}
           onDecline={() => controller?.calls.hangUp()}
           onCancel={() => controller?.calls.hangUp()}
           onHangUp={() => controller?.calls.hangUp()}
           onToggleMute={() => controller?.callMedia.setMuted(!muted)}
+          onToggleCamera={() => {
+            if (!controller) return;
+            void toggleCamera(controller.callMedia, cameraEnabled).then(
+              (result) => {
+                if (controllerRef.current !== controller) return;
+                if (!result.ok) {
+                  const key = errorKey(result.error);
+                  if (key) setNotice(key);
+                }
+              },
+            );
+          }}
           onClose={() => {
             controller?.calls.dismiss();
             setNotice(null);

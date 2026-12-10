@@ -1225,10 +1225,10 @@ function App() {
     return callController.subscribeCalls((state) => setCallPhase(state.phase));
   }, [callController]);
 
-  async function startCallTo(peerId: string) {
+  async function startCallTo(peerId: string, video = false) {
     const controller = controllerRef.current;
     if (!controller) return;
-    const result = await controller.callMedia.startCall(peerId);
+    const result = await controller.callMedia.startCall(peerId, { video });
     if (controllerRef.current !== controller) return;
     if (!result.ok) {
       const key = errorKey(result.error);
@@ -2426,6 +2426,47 @@ function App() {
                               strokeLinejoin="round"
                             >
                               <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.2 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.35 1.9.7 2.8a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.35 1.84.58 2.8.7A2 2 0 0 1 22 16.92z" />
+                            </svg>
+                          </button>
+                        )}
+                        {!isSavedChat && (
+                          <button
+                            type="button"
+                            className="secondary conversation-menu-toggle call-button call-video-button"
+                            data-testid="call-video-button"
+                            aria-label={
+                              socketState === "connected"
+                                ? t.callVideoButton
+                                : t.callButtonOffline
+                            }
+                            title={
+                              socketState === "connected"
+                                ? t.callVideoButton
+                                : t.callButtonOffline
+                            }
+                            disabled={
+                              !canStartCall({
+                                isSavedChat,
+                                connectionState: socketState,
+                                phase: callPhase,
+                              })
+                            }
+                            onClick={() => void startCallTo(activePeer, true)}
+                          >
+                            <svg
+                              aria-hidden="true"
+                              focusable="false"
+                              viewBox="0 0 24 24"
+                              width="20"
+                              height="20"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M15 10l4.5-3v10l-4.5-3z" />
+                              <rect x="3" y="6" width="12" height="12" rx="2" />
                             </svg>
                           </button>
                         )}

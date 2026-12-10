@@ -100,6 +100,58 @@ describe("localization", () => {
     );
     expect(strings.en.eraseChatFailed).toContain("try again");
   });
+  it("provides every video-call label and error in all languages", () => {
+    const expected = {
+      callVideoButton: ["Видеозвонок", "Video call", "Відеодзвінок"],
+      callIncomingVideo: [
+        "Видеозвонок от Имя",
+        "Video call from Name",
+        "Відеодзвінок від Ім’я",
+      ],
+      callAcceptVideo: [
+        "Принять с видео",
+        "Accept with video",
+        "Прийняти з відео",
+      ],
+      callAcceptAudio: ["Только звук", "Audio only", "Лише звук"],
+      callCameraOff: ["Выключить камеру", "Turn camera off", "Вимкнути камеру"],
+      callCameraOn: ["Включить камеру", "Turn camera on", "Увімкнути камеру"],
+      callRemoteVideoOff: [
+        "Собеседник выключил камеру",
+        "The other person turned the camera off",
+        "Співрозмовник вимкнув камеру",
+      ],
+      callVideoDeclined: [
+        "Собеседник принял только звук",
+        "The other person joined with audio only",
+        "Співрозмовник прийняв лише звук",
+      ],
+      callLocalVideoLabel: ["Ваша камера", "Your camera", "Ваша камера"],
+      callErr_cameraDenied: [
+        "Нет доступа к камере. Разрешите камеру в настройках браузера",
+        "No camera access. Allow the camera in your browser settings",
+        "Немає доступу до камери. Дозвольте камеру в налаштуваннях браузера",
+      ],
+      callErr_cameraUnavailable: [
+        "Камера не найдена или занята другим приложением",
+        "Camera not found or used by another app",
+        "Камеру не знайдено або її використовує інша програма",
+      ],
+    } as const;
+    const names = ["Имя", "Name", "Ім’я"];
+    const languages = ["ru", "en", "uk"] as const;
+    for (const [index, language] of languages.entries()) {
+      for (const [key, translations] of Object.entries(expected)) {
+        const value: unknown =
+          strings[language][key as keyof (typeof strings)["ru"]];
+        const translated =
+          typeof value === "function"
+            ? (value as (name: string) => string)(names[index])
+            : value;
+        expect(translated).toBe(translations[index]);
+      }
+    }
+  });
   it("provides the login-not-confirmed notice in every language", () => {
     expect(strings.ru.loginNotConfirmedNotice).toBe(
       "Не удалось подтвердить вход на этом устройстве. Войдите снова по сид-фразе.",

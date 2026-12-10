@@ -482,7 +482,6 @@ export class CallMedia {
         if (options?.video) {
           const cameraFailure = await this.addVideo(s, pc);
           if (cameraFailure) {
-            this.deps.calls.hangUp();
             this.closeSession(s);
             return { ok: false, error: cameraFailure };
           }
@@ -577,7 +576,7 @@ export class CallMedia {
         if (this.currentSession() !== s) return;
         if (s.videoSender) {
           const direction = s.videoTransceiver?.currentDirection;
-          if (direction === "inactive" || direction === "recvonly") {
+          if (direction !== "sendrecv" && direction !== "sendonly") {
             this.stopLocalVideo(s, false);
             this.emit({ type: "video_declined" });
           } else {

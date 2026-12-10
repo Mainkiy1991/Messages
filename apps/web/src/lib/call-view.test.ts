@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { strings } from "../i18n.js";
 import type { CallState } from "./call-machine.js";
 import {
   CALL_END_REASONS,
+  acceptIncomingCall,
   callAvatarInitial,
   callPanelMode,
   canStartCall,
@@ -12,9 +13,32 @@ import {
   errorKey,
   formatCallDuration,
   showsIpHint,
+  toggleCamera,
 } from "./call-view.js";
 
 describe("call view helpers", () => {
+  it("maps incoming call choices to the requested media mode", async () => {
+    const acceptCall = vi.fn(async () => ({ ok: true }) as const);
+    const callMedia = { acceptCall, setCameraEnabled: vi.fn() };
+
+    await acceptIncomingCall(callMedia, "video");
+    expect(acceptCall).toHaveBeenLastCalledWith({ video: true });
+
+    await acceptIncomingCall(callMedia, "audio");
+    expect(acceptCall).toHaveBeenLastCalledWith({ video: false });
+  });
+
+  it("toggles camera state", async () => {
+    const setCameraEnabled = vi.fn(async () => ({ ok: true }) as const);
+    const callMedia = { acceptCall: vi.fn(), setCameraEnabled };
+
+    await toggleCamera(callMedia, true);
+    expect(setCameraEnabled).toHaveBeenLastCalledWith(false);
+
+    await toggleCamera(callMedia, false);
+    expect(setCameraEnabled).toHaveBeenLastCalledWith(true);
+  });
+
   it.each([
     [0, "0:00"],
     [999, "0:00"],
@@ -45,6 +69,8 @@ describe("call view helpers", () => {
     const pairs = [
       ["mic_denied", "callErr_micDenied"],
       ["mic_unavailable", "callErr_micUnavailable"],
+      ["camera_denied", "callErr_cameraDenied"],
+      ["camera_unavailable", "callErr_cameraUnavailable"],
       ["unsupported", "callErr_unsupported"],
       ["not_connected", "callEnd_connection_lost"],
       ["bad_peer_key", "callEnd_failed"],
