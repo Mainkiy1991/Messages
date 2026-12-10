@@ -51,6 +51,26 @@ describe("main push wiring", () => {
       body.indexOf("registerDeviceWithRetry"),
     );
   });
+  it("clears the previous logout reason after a successful seed phrase entry", () => {
+    const body = before(
+      mainSource,
+      "async function enter(mnemonic: string)",
+      "\n  function ",
+    );
+    expect(
+      body.indexOf("localStorage.removeItem(lastLogoutReasonKey)"),
+    ).toBeGreaterThan(body.indexOf("registerDeviceWithRetry"));
+  });
+  it("uses the login-not-confirmed notice for login and legacy-key reasons", () => {
+    const body = before(
+      mainSource,
+      'data-testid="device-revoked-notice"',
+      "\n              </p>",
+    );
+    expect(body).toMatch(
+      /deviceRevokedReason === "revoked_403"\s+\? t\.deviceRevokedNotice\s+: t\.loginNotConfirmedNotice/,
+    );
+  });
   it("refreshes the push language on language change and on startup", () => {
     const change = before(
       mainSource,
