@@ -8,17 +8,23 @@ import {
   CALL_MAX_LOCAL_CANDIDATES,
   CALL_MIC_CONSTRAINTS,
   CALL_RTC_CONFIG,
+  CALL_VIDEO_CONSTRAINTS,
+  CALL_VIDEO_MAX_BITRATE,
+  CALL_VIDEO_MAX_FRAMERATE,
 } from "./call-config.js";
 import {
   CALL_SIGNAL_EXPECTED,
   decodeCallEnvelope,
   encodeCallEnvelope,
 } from "./call-envelope.js";
+import { applyVideoCodecPreferences } from "./call-video.js";
 
 export type CallMediaError =
   | "unsupported"
   | "mic_denied"
   | "mic_unavailable"
+  | "camera_denied"
+  | "camera_unavailable"
   | "bad_signal"
   | "negotiation_failed"
   | "ice_failed"
@@ -26,7 +32,11 @@ export type CallMediaError =
 export type CallMediaEvent =
   | { type: "remote_stream"; stream: MediaStream }
   | { type: "error"; error: CallMediaError; callId: string | null }
-  | { type: "muted"; muted: boolean };
+  | { type: "muted"; muted: boolean }
+  | { type: "local_video"; stream: MediaStream | null }
+  | { type: "camera"; enabled: boolean }
+  | { type: "remote_video"; active: boolean }
+  | { type: "video_declined" };
 export type CallMediaSignal = {
   kind: CallSignalKind;
   callId: string;
@@ -45,6 +55,12 @@ export type CallMediaDeps = {
 type Session = {
   pc: RTCPeerConnection | null;
   stream: MediaStream | null;
+  videoStream: MediaStream | null;
+  videoSender: RTCRtpSender | null;
+  videoTransceiver: RTCRtpTransceiver | null;
+  videoNegotiated: boolean;
+  cameraEnabled: boolean;
+  cameraOperation: Promise<void>;
   callId: string | null;
   role: "caller" | "callee";
   remoteReady: boolean;
@@ -54,6 +70,10 @@ type Session = {
   connectedReported: boolean;
   closed: boolean;
   remoteStreams: Set<MediaStream>;
+  remoteVideoListeners: Map<
+    MediaStreamTrack,
+    { mute: () => void; unmute: () => void }
+  >;
 };
 const ok = { ok: true } as const;
 
@@ -61,6 +81,7 @@ export class CallMedia {
   private session: Session | null = null;
   private incomingOffer: { callId: string; sdp: string } | null = null;
   private muted = false;
+  private incomingVideo = false;
   private disposed = false;
   private readonly listeners = new Set<(event: CallMediaEvent) => void>();
   constructor(private readonly deps: CallMediaDeps) {}
@@ -81,6 +102,16 @@ export class CallMedia {
       return "unsupported";
     return "mic_unavailable";
   }
+  private cameraError(error: unknown): CallMediaError {
+    if (
+      error instanceof Error &&
+      (error.name === "NotAllowedError" || error.name === "SecurityError")
+    )
+      return "camera_denied";
+    if (error instanceof Error && error.message === "unsupported")
+      return "camera_unavailable";
+    return "camera_unavailable";
+  }
   private async microphone(): Promise<MediaStream> {
     if (this.deps.getUserMedia)
       return this.deps.getUserMedia(CALL_MIC_CONSTRAINTS);
@@ -91,6 +122,16 @@ export class CallMedia {
       throw new Error("unsupported");
     return navigator.mediaDevices.getUserMedia(CALL_MIC_CONSTRAINTS);
   }
+  private async camera(): Promise<MediaStream> {
+    if (this.deps.getUserMedia)
+      return this.deps.getUserMedia(CALL_VIDEO_CONSTRAINTS);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    )
+      throw new Error("unsupported");
+    return navigator.mediaDevices.getUserMedia(CALL_VIDEO_CONSTRAINTS);
+  }
   private newSession(role: Session["role"], callId: string | null): Session {
     if (this.muted) {
       this.muted = false;
@@ -99,6 +140,12 @@ export class CallMedia {
     const session: Session = {
       pc: null,
       stream: null,
+      videoStream: null,
+      videoSender: null,
+      videoTransceiver: null,
+      videoNegotiated: false,
+      cameraEnabled: false,
+      cameraOperation: Promise.resolve(),
       callId,
       role,
       remoteReady: false,
@@ -108,6 +155,7 @@ export class CallMedia {
       connectedReported: false,
       closed: false,
       remoteStreams: new Set(),
+      remoteVideoListeners: new Map(),
     };
     this.session = session;
     return session;
@@ -134,6 +182,11 @@ export class CallMedia {
   private closeSession(s = this.session) {
     if (!s) return;
     s.closed = true;
+    for (const [track, listeners] of s.remoteVideoListeners) {
+      track.removeEventListener("mute", listeners.mute);
+      track.removeEventListener("unmute", listeners.unmute);
+    }
+    s.remoteVideoListeners.clear();
     if (s.pc) {
       s.pc.onicecandidate = null;
       s.pc.ontrack = null;
@@ -145,6 +198,12 @@ export class CallMedia {
       }
     }
     this.stopStream(s.stream);
+    this.stopStream(s.videoStream);
+    s.videoStream = null;
+    s.videoSender = null;
+    s.videoTransceiver = null;
+    s.videoNegotiated = false;
+    s.cameraEnabled = false;
     if (this.session === s) this.session = null;
   }
   private makePc(s: Session): RTCPeerConnection {
@@ -185,15 +244,116 @@ export class CallMedia {
         s.remoteStreams.add(stream);
         this.emit({ type: "remote_stream", stream });
       }
+      const track = event.track ?? stream?.getVideoTracks()[0];
+      if (!track || track.kind !== "video" || s.remoteVideoListeners.has(track))
+        return;
+      const mute = () => this.emit({ type: "remote_video", active: false });
+      const unmute = () => this.emit({ type: "remote_video", active: true });
+      s.remoteVideoListeners.set(track, { mute, unmute });
+      track.addEventListener("mute", mute);
+      track.addEventListener("unmute", unmute);
+      this.emit({ type: "remote_video", active: !track.muted });
     };
     pc.onconnectionstatechange = () => {
       if (s.closed || this.session !== s) return;
       if (pc.connectionState === "connected" && !s.connectedReported) {
         s.connectedReported = true;
+        this.applySenderPreferences(s);
         this.deps.calls.markConnected();
       } else if (pc.connectionState === "failed") this.fail("ice_failed", s);
     };
     return pc;
+  }
+  private applySenderPreferences(s: Session) {
+    const senders = s.pc?.getSenders?.() ?? [];
+    for (const sender of senders) {
+      const kind = sender.track?.kind;
+      if (kind !== "audio" && kind !== "video") continue;
+      try {
+        const parameters = sender.getParameters();
+        const encoding = parameters.encodings?.[0];
+        if (!encoding) continue;
+        if (kind === "audio") {
+          encoding.priority = "high";
+          encoding.networkPriority = "high";
+        } else {
+          encoding.maxBitrate = CALL_VIDEO_MAX_BITRATE;
+          encoding.maxFramerate = CALL_VIDEO_MAX_FRAMERATE;
+        }
+        void sender.setParameters(parameters).catch(() => undefined);
+      } catch {
+        // Sender parameter support varies by browser.
+      }
+    }
+  }
+  private videoTransceiver(pc: RTCPeerConnection) {
+    return (
+      pc
+        .getTransceivers()
+        .find(
+          (transceiver) =>
+            transceiver.receiver.track.kind === "video" ||
+            transceiver.sender.track?.kind === "video",
+        ) ?? null
+    );
+  }
+  private stopLocalVideo(s: Session, negotiated = true) {
+    const track = s.videoStream?.getVideoTracks()[0] ?? null;
+    this.stopStream(s.videoStream);
+    s.videoStream = null;
+    s.cameraEnabled = false;
+    s.videoNegotiated = negotiated;
+    void s.videoSender?.replaceTrack(null).catch(() => undefined);
+    if (track) this.emit({ type: "local_video", stream: null });
+    this.emit({ type: "camera", enabled: false });
+  }
+  private async addVideo(
+    s: Session,
+    pc: RTCPeerConnection,
+  ): Promise<CallMediaError | null> {
+    let stream: MediaStream;
+    try {
+      stream = await this.camera();
+    } catch (error) {
+      return this.cameraError(error);
+    }
+    if (this.currentSession() !== s) {
+      this.stopStream(stream);
+      return "aborted";
+    }
+    const track = stream.getVideoTracks()[0];
+    if (!track) {
+      this.stopStream(stream);
+      return "camera_unavailable";
+    }
+    try {
+      s.videoStream = stream;
+      s.videoSender = pc.addTrack(track, stream);
+      s.videoTransceiver = this.videoTransceiver(pc);
+      s.cameraEnabled = true;
+      s.videoNegotiated = true;
+      applyVideoCodecPreferences(s.videoTransceiver!);
+      this.emit({ type: "local_video", stream });
+      this.emit({ type: "camera", enabled: true });
+      return null;
+    } catch {
+      this.stopStream(stream);
+      s.videoStream = null;
+      s.videoSender = null;
+      s.videoTransceiver = null;
+      s.cameraEnabled = false;
+      s.videoNegotiated = false;
+      return "camera_unavailable";
+    }
+  }
+  private incomingVideoFrom(sdp: string) {
+    return /^m=video ([1-9]\d*)(?: |$)/m.test(sdp);
+  }
+  incomingHasVideo() {
+    return this.incomingVideo;
+  }
+  hasVideo() {
+    return this.session?.videoNegotiated ?? false;
   }
   private canSendIce(s: Session) {
     const state = this.deps.calls.getState();
@@ -225,6 +385,7 @@ export class CallMedia {
   }
   async startCall(
     peerId: string,
+    options?: { video?: boolean },
   ): Promise<{ ok: true } | { ok: false; error: CallError | CallMediaError }> {
     if (
       this.session ||
@@ -248,8 +409,16 @@ export class CallMedia {
     try {
       const pc = this.makePc(s);
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (options?.video) {
+        const cameraFailure = await this.addVideo(s, pc);
+        if (cameraFailure) {
+          this.closeSession(s);
+          return { ok: false, error: cameraFailure };
+        }
+      }
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      this.applySenderPreferences(s);
       if (this.session !== s) {
         this.closeSession(s);
         return { ok: false, error: "aborted" };
@@ -278,9 +447,9 @@ export class CallMedia {
       return { ok: false, error: failure };
     }
   }
-  async acceptCall(): Promise<
-    { ok: true } | { ok: false; error: CallError | CallMediaError }
-  > {
+  async acceptCall(options?: {
+    video?: boolean;
+  }): Promise<{ ok: true } | { ok: false; error: CallError | CallMediaError }> {
     const state = this.deps.calls.getState(),
       offer = this.incomingOffer;
     if (state.phase !== "incoming" || !offer || offer.callId !== state.callId)
@@ -305,14 +474,36 @@ export class CallMedia {
       this.closeSession(s);
       return { ok: false, error: "aborted" };
     }
+    const offerHasVideo = this.incomingVideoFrom(offer.sdp);
     try {
       const pc = this.makePc(s);
       for (const track of stream.getTracks()) pc.addTrack(track, stream);
+      if (offerHasVideo) {
+        if (options?.video) {
+          const cameraFailure = await this.addVideo(s, pc);
+          if (cameraFailure) {
+            this.deps.calls.hangUp();
+            this.closeSession(s);
+            return { ok: false, error: cameraFailure };
+          }
+        }
+      }
       await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
+      if (offerHasVideo && !options?.video) {
+        const transceiver = this.videoTransceiver(pc);
+        if (transceiver) {
+          transceiver.direction = "inactive";
+          s.videoTransceiver = transceiver;
+        }
+      } else if (offerHasVideo) {
+        s.videoTransceiver = this.videoTransceiver(pc);
+        applyVideoCodecPreferences(s.videoTransceiver!);
+      }
       s.remoteReady = true;
       await this.flushRemote(s);
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      this.applySenderPreferences(s);
       const latest = this.deps.calls.getState();
       if (
         this.currentSession() !== s ||
@@ -366,6 +557,7 @@ export class CallMedia {
         return;
       }
       this.incomingOffer = { callId: signal.callId, sdp: env.sdp };
+      this.incomingVideo = this.incomingVideoFrom(env.sdp);
       return;
     }
     const s = this.session;
@@ -383,6 +575,15 @@ export class CallMedia {
       try {
         await s.pc.setRemoteDescription({ type: "answer", sdp: env.sdp });
         if (this.currentSession() !== s) return;
+        if (s.videoSender) {
+          const direction = s.videoTransceiver?.currentDirection;
+          if (direction === "inactive" || direction === "recvonly") {
+            this.stopLocalVideo(s, false);
+            this.emit({ type: "video_declined" });
+          } else {
+            s.videoNegotiated = true;
+          }
+        }
         s.remoteReady = true;
         await this.flushRemote(s);
       } catch {
@@ -411,6 +612,7 @@ export class CallMedia {
     if (state.phase === "idle" || state.phase === "ended") {
       this.closeSession();
       this.incomingOffer = null;
+      this.incomingVideo = false;
       return;
     }
     if (
@@ -441,6 +643,73 @@ export class CallMedia {
   }
   isMuted() {
     return this.muted;
+  }
+  async setCameraEnabled(
+    enabled: boolean,
+  ): Promise<
+    { ok: true } | { ok: false; error: CallMediaError | "wrong_state" }
+  > {
+    const s = this.session;
+    if (!s?.videoSender || !s.videoNegotiated)
+      return { ok: false, error: "wrong_state" };
+    const operation = s.cameraOperation.then(async () => {
+      if (this.session !== s || !s.videoSender || !s.videoNegotiated)
+        throw new Error("wrong_state");
+      if (!enabled) {
+        this.stopLocalVideo(s);
+        return;
+      }
+      let stream: MediaStream;
+      try {
+        stream = await this.camera();
+      } catch (error) {
+        throw new Error(this.cameraError(error));
+      }
+      if (this.session !== s || !s.videoSender) {
+        this.stopStream(stream);
+        throw new Error("wrong_state");
+      }
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        this.stopStream(stream);
+        throw new Error("camera_unavailable");
+      }
+      try {
+        await s.videoSender.replaceTrack(track);
+        this.stopStream(s.videoStream);
+        s.videoStream = stream;
+        s.cameraEnabled = true;
+        s.videoNegotiated = true;
+        this.emit({ type: "local_video", stream });
+        this.emit({ type: "camera", enabled: true });
+      } catch {
+        this.stopStream(stream);
+        throw new Error("camera_unavailable");
+      }
+    });
+    s.cameraOperation = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      await operation;
+      return ok;
+    } catch (error) {
+      if (error instanceof Error && error.message === "wrong_state")
+        return { ok: false, error: "wrong_state" };
+      return {
+        ok: false,
+        error:
+          error instanceof Error &&
+          (error.message === "camera_denied" ||
+            error.message === "camera_unavailable")
+            ? error.message
+            : "camera_unavailable",
+      };
+    }
+  }
+  isCameraEnabled() {
+    return this.session?.cameraEnabled ?? false;
   }
   dispose() {
     this.disposed = true;

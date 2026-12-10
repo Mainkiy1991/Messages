@@ -3,6 +3,9 @@ import { bytesToHex, deriveKeys } from "@messages/crypto";
 import { CallMachine, type CallState } from "./call-machine.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import {
+  CALL_VIDEO_CONSTRAINTS,
+  CALL_VIDEO_MAX_BITRATE,
+  CALL_VIDEO_MAX_FRAMERATE,
   CALL_MAX_LOCAL_CANDIDATES,
   CALL_MIC_CONSTRAINTS,
   CALL_RTC_CONFIG,
@@ -10,17 +13,68 @@ import {
 import { decodeCallEnvelope, encodeCallEnvelope } from "./call-envelope.js";
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+const videoSdp =
+  "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n";
 class FakeTrack {
+  constructor(readonly kind: "audio" | "video" = "audio") {}
   enabled: boolean = true;
+  muted = false;
   stops = 0;
+  private listeners = new Map<string, Set<() => void>>();
   stop() {
     this.stops++;
+  }
+  addEventListener(type: "mute" | "unmute", listener: () => void) {
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+  removeEventListener(type: "mute" | "unmute", listener: () => void) {
+    this.listeners.get(type)?.delete(listener);
+  }
+  emit(type: "mute" | "unmute") {
+    this.muted = type === "mute";
+    for (const listener of this.listeners.get(type) ?? []) listener();
   }
 }
 class FakeStream {
   track = new FakeTrack();
+  constructor(kind: "audio" | "video" = "audio") {
+    this.track = new FakeTrack(kind);
+  }
   getTracks() {
     return [this.track];
+  }
+  getAudioTracks() {
+    return this.track.kind === "audio" ? [this.track] : [];
+  }
+  getVideoTracks() {
+    return this.track.kind === "video" ? [this.track] : [];
+  }
+}
+class FakeSender {
+  constructor(public track: MediaStreamTrack | null) {}
+  parameters = {
+    encodings: [{}] as RTCRtpEncodingParameters[],
+  };
+  replaceTrack = vi.fn(async (track: MediaStreamTrack | null) => {
+    this.track = track;
+  });
+  getParameters() {
+    return this.parameters;
+  }
+  setParameters = vi.fn(async () => undefined);
+}
+class FakeTransceiver {
+  direction: RTCRtpTransceiverDirection = "sendrecv";
+  currentDirection: RTCRtpTransceiverDirection | null = "sendrecv";
+  codecPreferences: RTCRtpCodec[] = [];
+  constructor(
+    readonly sender: FakeSender,
+    readonly receiver: { track: MediaStreamTrack },
+  ) {}
+  setCodecPreferences(codecs: RTCRtpCodec[]) {
+    this.codecPreferences = codecs;
   }
 }
 class FakePc {
@@ -30,12 +84,23 @@ class FakePc {
   connectionState: RTCPeerConnectionState = "new";
   closed = 0;
   tracks: MediaStreamTrack[] = [];
+  senders: FakeSender[] = [];
+  transceivers: FakeTransceiver[] = [];
   remote: RTCSessionDescriptionInit[] = [];
   added: RTCIceCandidateInit[] = [];
   localDescription: RTCSessionDescriptionInit | null = null;
-  addTrack(track: MediaStreamTrack) {
+  answerVideoDirection: RTCRtpTransceiverDirection | null = null;
+  addTrack(track: MediaStreamTrack, stream?: MediaStream) {
+    void stream;
     this.tracks.push(track);
-    return {} as RTCRtpSender;
+    const sender = new FakeSender(track);
+    this.senders.push(sender);
+    const receiver = new FakeTrack(
+      track.kind === "video" ? "video" : "audio",
+    ) as unknown as MediaStreamTrack;
+    const transceiver = new FakeTransceiver(sender, { track: receiver });
+    this.transceivers.push(transceiver);
+    return sender as unknown as RTCRtpSender;
   }
   async createOffer() {
     return { type: "offer" as const, sdp };
@@ -48,12 +113,38 @@ class FakePc {
   }
   async setRemoteDescription(d: RTCSessionDescriptionInit) {
     this.remote.push(d);
+    if (d.type === "offer" && d.sdp?.includes("m=video")) {
+      const video = this.transceivers.find(
+        (transceiver) => transceiver.receiver.track.kind === "video",
+      );
+      if (!video) {
+        const receiver = new FakeTrack("video") as unknown as MediaStreamTrack;
+        this.transceivers.push(
+          new FakeTransceiver(new FakeSender(null), { track: receiver }),
+        );
+      }
+    }
+    if (d.type === "answer") {
+      const video = this.transceivers.find(
+        (transceiver) => transceiver.receiver.track.kind === "video",
+      );
+      if (video)
+        video.currentDirection =
+          this.answerVideoDirection ??
+          (d.sdp?.includes("m=video") ? "sendrecv" : "inactive");
+    }
   }
   async addIceCandidate(c: RTCIceCandidateInit) {
     this.added.push(c);
   }
   close() {
     this.closed++;
+  }
+  getSenders() {
+    return this.senders as unknown as RTCRtpSender[];
+  }
+  getTransceivers() {
+    return this.transceivers as unknown as RTCRtpTransceiver[];
   }
   ice(candidate: string) {
     this.onicecandidate?.({
@@ -77,7 +168,17 @@ function setup() {
   let state: CallState = { phase: "idle" };
   const frames: Array<{ kind: string; bytes: Uint8Array }> = [];
   const stream = new FakeStream(),
+    videoStream = new FakeStream("video"),
+    secondVideoStream = new FakeStream("video"),
     pc = new FakePc();
+  let videoRequests = 0;
+  const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
+    if (!constraints.video) return stream as unknown as MediaStream;
+    videoRequests++;
+    return (videoRequests === 1
+      ? videoStream
+      : secondVideoStream) as unknown as MediaStream;
+  });
   const calls = {
     getState: () => state,
     start: vi.fn(
@@ -115,19 +216,22 @@ function setup() {
   };
   const media = new CallMedia({
     calls: calls as unknown as CallMediaDeps["calls"],
-    getUserMedia: vi.fn(async () => stream as unknown as MediaStream),
+    getUserMedia,
     createPeerConnection: vi.fn(() => pc as unknown as RTCPeerConnection),
   });
   return {
     media,
     calls,
     stream,
+    videoStream,
+    secondVideoStream,
     pc,
     frames,
     setState: (s: CallState) => {
       state = s;
       media.handleStateChange(s);
     },
+    getUserMedia,
   };
 }
 const aliceKeys = deriveKeys(
@@ -229,10 +333,15 @@ function setupRealPair(bobMic?: () => Promise<MediaStream>) {
 const env = (bytes: Uint8Array, type: "offer" | "answer" | "candidate") =>
   decodeCallEnvelope(bytes, type);
 const offerBytes = encodeCallEnvelope({ v: 1, type: "offer", sdp })!;
+const videoOfferBytes = encodeCallEnvelope({
+  v: 1,
+  type: "offer",
+  sdp: videoSdp,
+})!;
 
 describe("CallMedia", () => {
   it("starts audio only and queues local ICE until connecting", async () => {
-    const { media, calls, pc, frames, setState } = setup();
+    const { media, calls, pc, frames, setState, getUserMedia } = setup();
     expect(await media.startCall("bob")).toEqual({ ok: true });
     expect(calls.start).toHaveBeenCalledWith("bob", expect.any(Uint8Array));
     expect(env(frames[0]!.bytes, "offer")).toEqual({
@@ -247,6 +356,305 @@ describe("CallMedia", () => {
     expect(frames.filter((f) => f.kind === "ice")).toHaveLength(1);
     expect(CALL_MIC_CONSTRAINTS.video).toBe(false);
     expect(CALL_RTC_CONFIG.bundlePolicy).toBe("max-bundle");
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledWith(CALL_MIC_CONSTRAINTS);
+  });
+  it("starts with microphone first and adds a requested video track", async () => {
+    const { media, calls, pc, videoStream, getUserMedia } = setup();
+    const events: unknown[] = [];
+    media.subscribe((event) => events.push(event));
+    expect(await media.startCall("bob", { video: true })).toEqual({ ok: true });
+    expect(getUserMedia.mock.calls.map(([constraints]) => constraints)).toEqual(
+      [CALL_MIC_CONSTRAINTS, CALL_VIDEO_CONSTRAINTS],
+    );
+    expect(pc.tracks.map((track) => track.kind)).toEqual(["audio", "video"]);
+    expect(calls.start).toHaveBeenCalled();
+    expect(events).toContainEqual({
+      type: "local_video",
+      stream: videoStream,
+    });
+    expect(media.hasVideo()).toBe(true);
+    expect(media.isCameraEnabled()).toBe(true);
+  });
+  it("cleans up audio and closes the session when camera access is denied", async () => {
+    const f = setup();
+    const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
+      if (constraints.video)
+        throw Object.assign(new Error(), { name: "NotAllowedError" });
+      return f.stream as unknown as MediaStream;
+    });
+    const media = new CallMedia({
+      calls: f.calls as unknown as CallMediaDeps["calls"],
+      getUserMedia,
+      createPeerConnection: () => f.pc as unknown as RTCPeerConnection,
+    });
+    expect(await media.startCall("bob", { video: true })).toEqual({
+      ok: false,
+      error: "camera_denied",
+    });
+    expect(f.stream.track.stops).toBe(1);
+    expect(f.calls.start).not.toHaveBeenCalled();
+    expect(f.pc.closed).toBe(1);
+  });
+  it("reports camera unavailable errors separately", async () => {
+    const f = setup();
+    const media = new CallMedia({
+      calls: f.calls as unknown as CallMediaDeps["calls"],
+      getUserMedia: vi.fn(async (constraints: MediaStreamConstraints) => {
+        if (constraints.video)
+          throw Object.assign(new Error(), { name: "NotFoundError" });
+        return f.stream as unknown as MediaStream;
+      }),
+      createPeerConnection: () => f.pc as unknown as RTCPeerConnection,
+    });
+    expect(await media.startCall("bob", { video: true })).toEqual({
+      ok: false,
+      error: "camera_unavailable",
+    });
+  });
+  it("detects active and disabled incoming video media lines", async () => {
+    for (const [plaintext, expected] of [
+      [videoOfferBytes, true],
+      [
+        encodeCallEnvelope({
+          v: 1,
+          type: "offer",
+          sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 0 UDP/TLS/RTP/SAVPF 96\r\n",
+        })!,
+        false,
+      ],
+      [offerBytes, false],
+    ] as const) {
+      const f = setup();
+      f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+      await f.media.handleSignal({
+        kind: "invite",
+        callId: "c1",
+        peerId: "bob",
+        plaintext,
+      });
+      expect(f.media.incomingHasVideo()).toBe(expected);
+    }
+  });
+  it("accepts video when requested and adds it to the peer connection", async () => {
+    const f = setup();
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await f.media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: videoOfferBytes,
+    });
+    expect(await f.media.acceptCall({ video: true })).toEqual({ ok: true });
+    expect(f.pc.tracks.map((track) => track.kind)).toEqual(["audio", "video"]);
+    expect(
+      f.getUserMedia.mock.calls.map(([constraints]) => constraints),
+    ).toEqual([CALL_MIC_CONSTRAINTS, CALL_VIDEO_CONSTRAINTS]);
+    expect(f.media.hasVideo()).toBe(true);
+  });
+  it("deactivates offered video when the callee declines it", async () => {
+    const f = setup();
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await f.media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: videoOfferBytes,
+    });
+    expect(await f.media.acceptCall({ video: false })).toEqual({ ok: true });
+    const video = f.pc.transceivers.find(
+      (transceiver) => transceiver.receiver.track.kind === "video",
+    );
+    expect(video?.direction).toBe("inactive");
+    expect(f.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(f.media.hasVideo()).toBe(false);
+  });
+  it("does not request a camera when the offer has no video", async () => {
+    const f = setup();
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await f.media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: offerBytes,
+    });
+    expect(await f.media.acceptCall({ video: true })).toEqual({ ok: true });
+    expect(f.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(f.pc.tracks.map((track) => track.kind)).toEqual(["audio"]);
+  });
+  it("stops a declined local camera after applying the answer", async () => {
+    const f = setup();
+    const events: unknown[] = [];
+    await f.media.startCall("bob", { video: true });
+    f.media.subscribe((event) => events.push(event));
+    f.pc.answerVideoDirection = "inactive";
+    await f.media.handleSignal({
+      kind: "accept",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({
+        v: 1,
+        type: "answer",
+        sdp: videoSdp,
+      })!,
+    });
+    expect(f.videoStream.track.stops).toBe(1);
+    const video = f.pc.transceivers.find(
+      (transceiver) => transceiver.receiver.track.kind === "video",
+    );
+    expect(video?.sender.track).toBeNull();
+    expect(events).toContainEqual({ type: "video_declined" });
+    expect(events).toContainEqual({ type: "local_video", stream: null });
+    expect(events).toContainEqual({ type: "camera", enabled: false });
+    expect(f.media.isCameraEnabled()).toBe(false);
+    expect(f.media.hasVideo()).toBe(false);
+    expect(await f.media.setCameraEnabled(true)).toEqual({
+      ok: false,
+      error: "wrong_state",
+    });
+  });
+  it("disables and re-enables the camera without renegotiation", async () => {
+    const f = setup();
+    const events: unknown[] = [];
+    await f.media.startCall("bob", { video: true });
+    f.media.subscribe((event) => events.push(event));
+    const videoSender = f.pc.senders.find(
+      (sender) => sender.track?.kind === "video",
+    )!;
+    expect(await f.media.setCameraEnabled(false)).toEqual({ ok: true });
+    expect(f.videoStream.track.stops).toBe(1);
+    expect(videoSender.replaceTrack).toHaveBeenCalledWith(null);
+    expect(events).toContainEqual({ type: "local_video", stream: null });
+    expect(events).toContainEqual({ type: "camera", enabled: false });
+    expect(await f.media.setCameraEnabled(true)).toEqual({ ok: true });
+    expect(videoSender.replaceTrack).toHaveBeenCalledWith(
+      f.secondVideoStream.track,
+    );
+    expect(f.media.isCameraEnabled()).toBe(true);
+    expect(f.media.hasVideo()).toBe(true);
+    expect(f.pc.remote).toHaveLength(0);
+  });
+  it("returns camera errors without ending a call when re-enabling", async () => {
+    const f = setup();
+    let videoRequests = 0;
+    const media = new CallMedia({
+      calls: f.calls as unknown as CallMediaDeps["calls"],
+      getUserMedia: vi.fn(async (constraints: MediaStreamConstraints) => {
+        if (!constraints.video) return f.stream as unknown as MediaStream;
+        videoRequests++;
+        if (videoRequests === 2)
+          throw Object.assign(new Error(), { name: "SecurityError" });
+        return f.videoStream as unknown as MediaStream;
+      }),
+      createPeerConnection: () => f.pc as unknown as RTCPeerConnection,
+    });
+    await media.startCall("bob", { video: true });
+    expect(await media.setCameraEnabled(false)).toEqual({ ok: true });
+    expect(await media.setCameraEnabled(true)).toEqual({
+      ok: false,
+      error: "camera_denied",
+    });
+    expect(media.hasVideo()).toBe(true);
+    expect(f.pc.closed).toBe(0);
+  });
+  it("rejects camera changes without a video sender", async () => {
+    const f = setup();
+    await f.media.startCall("bob");
+    expect(await f.media.setCameraEnabled(false)).toEqual({
+      ok: false,
+      error: "wrong_state",
+    });
+  });
+  it("emits remote video activity for mute and unmute", async () => {
+    const f = setup();
+    await f.media.startCall("bob");
+    const events: unknown[] = [];
+    f.media.subscribe((event) => events.push(event));
+    const remoteVideo = new FakeStream("video");
+    f.pc.ontrack?.({
+      track: remoteVideo.track,
+      streams: [remoteVideo],
+    } as unknown as RTCTrackEvent);
+    remoteVideo.track.emit("mute");
+    remoteVideo.track.emit("unmute");
+    expect(events).toContainEqual({ type: "remote_video", active: true });
+    expect(events).toContainEqual({ type: "remote_video", active: false });
+  });
+  it("stops local video when the call ends", async () => {
+    const f = setup();
+    await f.media.startCall("bob", { video: true });
+    f.setState({
+      phase: "ended",
+      callId: "c1",
+      peerId: "bob",
+      reason: "completed",
+    });
+    expect(f.videoStream.track.stops).toBe(1);
+    expect(f.media.isCameraEnabled()).toBe(false);
+  });
+  it("prefers only VP8, H264, and RTX for the video transceiver", async () => {
+    const f = setup();
+    vi.stubGlobal("RTCRtpReceiver", {
+      getCapabilities: () => ({
+        codecs: [
+          { mimeType: "video/VP8" },
+          { mimeType: "video/H264" },
+          { mimeType: "video/rtx" },
+          { mimeType: "video/AV1" },
+        ],
+      }),
+    });
+    try {
+      await f.media.startCall("bob", { video: true });
+      const video = f.pc.transceivers.find(
+        (transceiver) => transceiver.receiver.track.kind === "video",
+      );
+      const audio = f.pc.transceivers.find(
+        (transceiver) => transceiver.receiver.track.kind === "audio",
+      );
+      expect(video?.codecPreferences.map((codec) => codec.mimeType)).toEqual([
+        "video/VP8",
+        "video/H264",
+        "video/rtx",
+      ]);
+      expect(audio?.codecPreferences).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("applies audio and video sender priorities and bitrates", async () => {
+    const f = setup();
+    await f.media.startCall("bob", { video: true });
+    const audio = f.pc.senders.find(
+      (sender) => sender.track?.kind === "audio",
+    )!;
+    const video = f.pc.senders.find(
+      (sender) => sender.track?.kind === "video",
+    )!;
+    expect(audio.parameters.encodings[0]).toMatchObject({
+      priority: "high",
+      networkPriority: "high",
+    });
+    expect(video.parameters.encodings[0]).toMatchObject({
+      maxBitrate: CALL_VIDEO_MAX_BITRATE,
+      maxFramerate: CALL_VIDEO_MAX_FRAMERATE,
+    });
+    expect(audio.setParameters).toHaveBeenCalled();
+    expect(video.setParameters).toHaveBeenCalled();
+  });
+  it("does not fail when sender parameter updates are rejected", async () => {
+    const f = setup();
+    const originalAddTrack = f.pc.addTrack.bind(f.pc);
+    f.pc.addTrack = (track: MediaStreamTrack, stream?: MediaStream) => {
+      const sender = originalAddTrack(track, stream);
+      (sender as unknown as FakeSender).setParameters.mockRejectedValueOnce(
+        new Error("unsupported"),
+      );
+      return sender;
+    };
+    await expect(f.media.startCall("bob", { video: true })).resolves.toEqual({
+      ok: true,
+    });
   });
   it("bounds local ICE candidates to 25", async () => {
     const { media, pc, frames, setState } = setup();
