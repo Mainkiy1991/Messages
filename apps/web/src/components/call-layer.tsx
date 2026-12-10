@@ -4,11 +4,13 @@ import type { ChatController } from "../lib/chat-controller.js";
 import type { CallState } from "../lib/call-machine.js";
 import { callWakeLockActive, createScreenWakeLock } from "../lib/wake-lock.js";
 import {
+  acceptIncomingCall,
   callPanelMode,
   callTabTitle,
   endReasonKey,
   errorKey,
   formatCallDuration,
+  toggleCamera,
 } from "../lib/call-view.js";
 import { CallPanel, type CallPanelView } from "./call-panel.js";
 
@@ -237,27 +239,27 @@ export function CallLayer({
           }}
           onAcceptVideo={() => {
             if (!controller) return;
-            void controller.callMedia
-              .acceptCall({ video: false })
-              .then((result) => {
+            void acceptIncomingCall(controller.callMedia, "video").then(
+              (result) => {
                 if (controllerRef.current !== controller) return;
                 if (!result.ok) {
                   const key = errorKey(result.error);
                   if (key) setNotice(key);
                 }
-              });
+              },
+            );
           }}
           onAcceptAudio={() => {
             if (!controller) return;
-            void controller.callMedia
-              .acceptCall({ video: true })
-              .then((result) => {
+            void acceptIncomingCall(controller.callMedia, "audio").then(
+              (result) => {
                 if (controllerRef.current !== controller) return;
                 if (!result.ok) {
                   const key = errorKey(result.error);
                   if (key) setNotice(key);
                 }
-              });
+              },
+            );
           }}
           onDecline={() => controller?.calls.hangUp()}
           onCancel={() => controller?.calls.hangUp()}
@@ -265,15 +267,15 @@ export function CallLayer({
           onToggleMute={() => controller?.callMedia.setMuted(!muted)}
           onToggleCamera={() => {
             if (!controller) return;
-            void controller.callMedia
-              .setCameraEnabled(!cameraEnabled)
-              .then((result) => {
+            void toggleCamera(controller.callMedia, cameraEnabled).then(
+              (result) => {
                 if (controllerRef.current !== controller) return;
                 if (!result.ok) {
                   const key = errorKey(result.error);
                   if (key) setNotice(key);
                 }
-              });
+              },
+            );
           }}
           onClose={() => {
             controller?.calls.dismiss();

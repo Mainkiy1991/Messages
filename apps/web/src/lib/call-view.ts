@@ -1,4 +1,7 @@
 import type { CallEndReason, CallState } from "./call-machine.js";
+import type { CallMedia } from "./call-media.js";
+
+type CallMediaActions = Pick<CallMedia, "acceptCall" | "setCameraEnabled">;
 
 export type CallPanelViewName =
   "incoming" | "outgoing" | "connecting" | "active" | "ended" | "notice";
@@ -88,6 +91,20 @@ export function errorKey(error: string): string | null {
     default:
       return "callEnd_failed";
   }
+}
+
+export function acceptIncomingCall(
+  callMedia: CallMediaActions,
+  choice: "video" | "audio",
+) {
+  return callMedia.acceptCall({ video: choice === "video" });
+}
+
+export function toggleCamera(
+  callMedia: CallMediaActions,
+  currentlyEnabled: boolean,
+) {
+  return callMedia.setCameraEnabled(!currentlyEnabled);
 }
 
 export function canStartCall(input: {

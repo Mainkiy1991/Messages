@@ -1,5 +1,11 @@
+import {
+  Children,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { strings, type Language } from "../i18n.js";
 import { CALL_END_REASONS } from "../lib/call-view.js";
 import { CallPanel, type CallPanelProps } from "./call-panel.js";
@@ -35,7 +41,92 @@ function render(overrides: Partial<CallPanelProps> = {}) {
   return renderToStaticMarkup(<CallPanel {...props} />);
 }
 
+function findByTestId(
+  node: ReactNode,
+  testId: string,
+): ReactNode & {
+  props: { onClick?: () => void };
+} {
+  if (!isValidElement(node)) throw new Error(`Missing ${testId}`);
+  const element = node as ReactElement<{
+    "data-testid"?: string;
+    children?: ReactNode;
+  }>;
+  if (element.props["data-testid"] === testId) {
+    return element as ReactNode & {
+      props: { onClick?: () => void };
+    };
+  }
+  let match: ReturnType<typeof findByTestId> | undefined;
+  Children.forEach(element.props.children, (child) => {
+    if (!match) {
+      try {
+        match = findByTestId(child, testId);
+      } catch {
+        // Continue searching sibling elements.
+      }
+    }
+  });
+  if (!match) throw new Error(`Missing ${testId}`);
+  return match;
+}
+
 describe("CallPanel markup", () => {
+  it("wires each action button to its matching callback", () => {
+    const onAccept = vi.fn();
+    const onAcceptVideo = vi.fn();
+    const onAcceptAudio = vi.fn();
+    const onToggleCamera = vi.fn();
+    const props: CallPanelProps = {
+      view: "incoming",
+      mode: "window",
+      t: strings.ru,
+      label: "Имя",
+      text: "Причина",
+      durationText: "1:05",
+      muted: false,
+      incomingHasVideo: true,
+      videoActive: false,
+      remoteVideoActive: false,
+      cameraEnabled: false,
+      remoteVideoRef: { current: null },
+      localVideoRef: { current: null },
+      onAccept,
+      onAcceptVideo,
+      onAcceptAudio,
+      onDecline: vi.fn(),
+      onCancel: vi.fn(),
+      onHangUp: vi.fn(),
+      onToggleMute: vi.fn(),
+      onToggleCamera,
+      onClose: vi.fn(),
+      onMinimize: vi.fn(),
+      onExpand: vi.fn(),
+    };
+
+    const incoming = CallPanel(props);
+    findByTestId(incoming, "call-accept-video").props.onClick?.();
+    expect(onAcceptVideo).toHaveBeenCalledOnce();
+    expect(onAcceptAudio).not.toHaveBeenCalled();
+
+    findByTestId(incoming, "call-accept-audio").props.onClick?.();
+    expect(onAcceptAudio).toHaveBeenCalledOnce();
+    expect(onAcceptVideo).toHaveBeenCalledOnce();
+
+    const normalIncoming = CallPanel({ ...props, incomingHasVideo: false });
+    findByTestId(normalIncoming, "call-accept").props.onClick?.();
+    expect(onAccept).toHaveBeenCalledOnce();
+
+    const active = CallPanel({
+      ...props,
+      view: "active",
+      videoActive: true,
+      cameraEnabled: true,
+    });
+    findByTestId(active, "call-camera").props.onClick?.();
+    expect(onToggleCamera).toHaveBeenCalledOnce();
+  });
+
   it("renders incoming as a full window with IP hint and red/green actions", () => {
     const html = render();
     expect(html).toContain('data-mode="window"');
