@@ -8,6 +8,24 @@ function before(source: string, start: string, end: string) {
   return source.slice(from, to < 0 ? source.length : to);
 }
 describe("main push wiring", () => {
+  it("keeps wake indicators and busy controls without wake-up text", () => {
+    expect(mainSource).not.toContain("t.registrationWaking");
+    expect(mainSource).not.toContain("t.serverWaking");
+    expect(mainSource).toContain('data-testid="connection-status"');
+    expect(mainSource).toContain("registrationBusy &&");
+    expect(mainSource).toMatch(
+      /<button className="primary" disabled=\{registrationBusy\}>/,
+    );
+  });
+  it("keeps the profile ID out of the menu and copies the account ID", () => {
+    expect(mainSource).not.toContain('data-testid="profile-id"');
+    expect(mainSource).toContain("if (await copyText(userId))");
+  });
+  it("renders logout as a focused dialog window", () => {
+    expect(mainSource).toContain('className="contacts-overlay logout-window"');
+    expect(mainSource).toContain('role="dialog"');
+    expect(mainSource).toContain('data-testid="logout-window"');
+  });
   it("clears the local push subscription on logout", () => {
     const body = before(
       mainSource,

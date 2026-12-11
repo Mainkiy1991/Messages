@@ -16,6 +16,10 @@ function render(
       ownProfile={ownProfile}
       ready={ready}
       strings={strings.en}
+      userId="abc123"
+      copied={false}
+      copyFailed={false}
+      onCopy={() => {}}
     />,
   );
 }
@@ -30,6 +34,11 @@ describe("my profile screen", () => {
 
   it("renders loaded values and hint without autofocus", () => {
     const html = render(true, { name: "Alice", about: "Hi" });
+    expect(html).toContain('data-testid="user-id"');
+    expect(html).toContain(">abc123</code>");
+    expect(html.indexOf('data-testid="user-id"')).toBeLessThan(
+      html.indexOf('data-testid="profile-me-form"'),
+    );
     expect(html).toContain('data-testid="profile-name-input"');
     expect(html).toContain(">Alice</textarea>");
     expect(html).toContain('data-testid="profile-about-input"');

@@ -215,7 +215,6 @@ function App() {
   const [contactsOpen, setContactsOpen] = useState(false);
   const [profileView, setProfileViewState] = useState<
     | "root"
-    | "id"
     | "contacts"
     | "devices"
     | "pin"
@@ -239,6 +238,8 @@ function App() {
   const [presenceClock, setPresenceClock] = useState(Date.now());
   const pinErrorTimerRef = useRef<number | null>(null);
   const profileCopyTimerRef = useRef<number | null>(null);
+  const logoutDialogRef = useRef<HTMLDivElement | null>(null);
+  const logoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const idCopyTimerRef = useRef<number | null>(null);
   const idCopyRequestRef = useRef(0);
   const idCopyPendingRef = useRef(false);
@@ -471,6 +472,16 @@ function App() {
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [profileOpen, showForgotPinConfirmation]);
+
+  useEffect(() => {
+    if (!showLogoutConfirmation) return;
+    const focusTarget =
+      logoutDialogRef.current?.querySelector<HTMLElement>("[data-autofocus]");
+    focusTarget?.focus();
+    return () => {
+      if (profileOpen) logoutTriggerRef.current?.focus();
+    };
+  }, [profileOpen, showLogoutConfirmation, showLogoutSkipWarning]);
 
   useEffect(() => {
     const updateVisibility = () => controllerRef.current?.visibilityChanged();
@@ -1606,7 +1617,10 @@ function App() {
           </>
         )}
         {screen === "verify" && (
-          <form onSubmit={finishCreate}>
+          <form
+            onSubmit={finishCreate}
+            aria-busy={registrationBusy || registrationWaking}
+          >
             <h1>{t.verify}</h1>
             <p className="warning">{t.warning}</p>
             <ol className="seed-list" data-testid="seed-phrase">
@@ -1661,18 +1675,16 @@ function App() {
                 {t.loggingIn}
               </p>
             )}
-            {registrationWaking && (
-              <p className="muted" role="status">
-                {t.registrationWaking}
-              </p>
-            )}
             <button className="primary" disabled={registrationBusy}>
               {t.finish}
             </button>
           </form>
         )}
         {screen === "login" && (
-          <form onSubmit={handleLogin}>
+          <form
+            onSubmit={handleLogin}
+            aria-busy={registrationBusy || registrationWaking}
+          >
             <h1>{t.loginTitle}</h1>
             {previousLogoutReason && (
               <small className="muted">
@@ -1709,11 +1721,6 @@ function App() {
             {registrationBusy && (
               <p className="muted" role="status">
                 {t.loggingIn}
-              </p>
-            )}
-            {registrationWaking && (
-              <p className="muted" role="status">
-                {t.registrationWaking}
               </p>
             )}
             <button className="primary" disabled={registrationBusy}>
@@ -1759,17 +1766,15 @@ function App() {
                       ? t.profile
                       : profileView === "me"
                         ? t.profileMe
-                        : profileView === "id"
-                          ? t.userId
-                          : profileView === "devices"
-                            ? t.devicesTitle
-                            : profileView === "notifications"
-                              ? t.notificationsTitle
-                              : profileView === "pin"
-                                ? t.pinTitle
-                                : profileView === "language"
-                                  ? t.language
-                                  : t.contactsTitle}
+                        : profileView === "devices"
+                          ? t.devicesTitle
+                          : profileView === "notifications"
+                            ? t.notificationsTitle
+                            : profileView === "pin"
+                              ? t.pinTitle
+                              : profileView === "language"
+                                ? t.language
+                                : t.contactsTitle}
                   </h2>
                 </header>
                 <div className="profile-window-body">
@@ -1782,13 +1787,6 @@ function App() {
                           onClick={() => changeProfileView("me")}
                         >
                           {t.profileMe}
-                        </button>
-                        <button
-                          className="secondary profile-item"
-                          data-testid="profile-id"
-                          onClick={() => changeProfileView("id")}
-                        >
-                          {t.userId}
                         </button>
                         <button
                           className="secondary profile-item"
@@ -1830,6 +1828,7 @@ function App() {
                         </button>
                         <button
                           data-testid="logout"
+                          ref={logoutTriggerRef}
                           className="danger profile-item profile-logout"
                           onClick={openLogoutCheck}
                         >
@@ -2021,62 +2020,28 @@ function App() {
                         ownProfile={chatState.ownProfile}
                         ready={chatState.ownProfileReady}
                         strings={t}
+                        userId={userId}
+                        copied={copied}
+                        copyFailed={profileCopyFailed}
+                        onCopy={async () => {
+                          if (profileCopyTimerRef.current !== null) {
+                            window.clearTimeout(profileCopyTimerRef.current);
+                            profileCopyTimerRef.current = null;
+                          }
+                          setCopied(false);
+                          setProfileCopyFailed(false);
+                          if (await copyText(userId)) {
+                            setCopied(true);
+                            profileCopyTimerRef.current = window.setTimeout(
+                              () => {
+                                setCopied(false);
+                                profileCopyTimerRef.current = null;
+                              },
+                              1600,
+                            );
+                          } else setProfileCopyFailed(true);
+                        }}
                       />
-                    )}
-                    {profileView === "id" && (
-                      <div className="profile-id">
-                        <button
-                          className="contact-id-button"
-                          type="button"
-                          aria-label={t.contactsCopyId}
-                          title={t.contactsCopyId}
-                          onClick={async () => {
-                            if (profileCopyTimerRef.current !== null) {
-                              window.clearTimeout(profileCopyTimerRef.current);
-                              profileCopyTimerRef.current = null;
-                            }
-                            setCopied(false);
-                            setProfileCopyFailed(false);
-                            if (await copyText(userId)) {
-                              setCopied(true);
-                              profileCopyTimerRef.current = window.setTimeout(
-                                () => {
-                                  setCopied(false);
-                                  profileCopyTimerRef.current = null;
-                                },
-                                1600,
-                              );
-                            } else setProfileCopyFailed(true);
-                          }}
-                        >
-                          <code data-testid="user-id">{userId}</code>
-                          <svg
-                            aria-hidden="true"
-                            focusable="false"
-                            viewBox="0 0 24 24"
-                            width="16"
-                            height="16"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <rect x="9" y="9" width="13" height="13" rx="2" />
-                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                          </svg>
-                        </button>
-                        {copied && <span role="status">{t.copied}</span>}
-                        {profileCopyFailed && (
-                          <p
-                            className="error profile-copy-error"
-                            role="alert"
-                            data-testid="profile-id-copy-failed"
-                          >
-                            {t.idCopyFailed}
-                          </p>
-                        )}
-                      </div>
                     )}
                   </div>
                 </div>
@@ -2759,84 +2724,147 @@ function App() {
             {chatState.contactsError && !chatState.waking && (
               <p className="error">{t.contactsDecryptError}</p>
             )}
-            {chatState.waking && (
-              <p className="muted" role="status">
-                {t.serverWaking}
-              </p>
-            )}
             {chatState.error === "outbox_clear_failed" && (
               <p className="error">{t.outboxClearFailed}</p>
             )}
             {showLogoutConfirmation && !showLogoutSkipWarning && (
               <div
-                className="confirm-panel confirm-stack"
-                role="alertdialog"
+                ref={logoutDialogRef}
+                className="contacts-overlay logout-window"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.logout}
+                data-testid="logout-window"
                 aria-labelledby="logout-check-title"
                 aria-describedby="logout-check-hint"
               >
-                <h2 id="logout-check-title">{t.logoutCheckTitle}</h2>
-                <p id="logout-check-hint">{t.logoutCheckHint}</p>
-                <label>
-                  {t.phrase}
-                  <textarea
-                    data-testid="logout-phrase"
-                    rows={4}
-                    value={logoutPhrase}
-                    onChange={(e) => {
-                      setLogoutPhrase(e.target.value);
-                      setLogoutError(false);
+                <header className="contacts-header">
+                  <button
+                    className="text-button"
+                    data-testid="logout-back"
+                    onClick={cancelLogout}
+                    aria-label={t.back}
+                    title={t.back}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      focusable="false"
+                      viewBox="0 0 24 24"
+                      width="24"
+                      height="24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M19 12H5M12 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <h2>{t.logout}</h2>
+                </header>
+                <main className="contacts-body confirm-stack">
+                  <h2 id="logout-check-title">{t.logoutCheckTitle}</h2>
+                  <p id="logout-check-hint">{t.logoutCheckHint}</p>
+                  <label>
+                    {t.phrase}
+                    <textarea
+                      data-autofocus
+                      data-testid="logout-phrase"
+                      rows={4}
+                      value={logoutPhrase}
+                      onChange={(e) => {
+                        setLogoutPhrase(e.target.value);
+                        setLogoutError(false);
+                      }}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                    />
+                  </label>
+                  {logoutError && (
+                    <p
+                      className="error"
+                      data-testid="logout-error"
+                      role="alert"
+                    >
+                      {t.logoutCheckWrong}
+                    </p>
+                  )}
+                  <button
+                    data-testid="logout-verify"
+                    className="primary"
+                    onClick={verifyAndLogout}
+                  >
+                    {t.logoutCheckSubmit}
+                  </button>
+                  <button
+                    data-testid="logout-skip"
+                    className="danger"
+                    onClick={() => {
+                      logoutSkipRef.current = true;
+                      setShowLogoutSkipWarning(true);
                     }}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                  />
-                </label>
-                {logoutError && (
-                  <p className="error" data-testid="logout-error" role="alert">
-                    {t.logoutCheckWrong}
-                  </p>
-                )}
-                <button
-                  data-testid="logout-verify"
-                  className="primary"
-                  onClick={verifyAndLogout}
-                >
-                  {t.logoutCheckSubmit}
-                </button>
-                <button
-                  data-testid="logout-skip"
-                  className="danger"
-                  onClick={() => {
-                    logoutSkipRef.current = true;
-                    setShowLogoutSkipWarning(true);
-                  }}
-                >
-                  {t.logoutSkip}
-                </button>
-                <button className="secondary" onClick={cancelLogout}>
-                  {t.cancel}
-                </button>
+                  >
+                    {t.logoutSkip}
+                  </button>
+                  <button className="secondary" onClick={cancelLogout}>
+                    {t.cancel}
+                  </button>
+                </main>
               </div>
             )}
             {showLogoutConfirmation && showLogoutSkipWarning && (
               <div
-                className="confirm-panel confirm-stack"
-                role="alertdialog"
+                ref={logoutDialogRef}
+                className="contacts-overlay logout-window"
+                role="dialog"
+                aria-modal="true"
+                aria-label={t.logout}
+                data-testid="logout-window"
                 aria-labelledby="logout-skip-warning"
               >
-                <p id="logout-skip-warning" className="warning">
-                  {t.logoutSkipWarning}
-                </p>
-                <button
-                  data-testid="confirm-logout"
-                  className="danger"
-                  onClick={() => void confirmLogout()}
-                >
-                  {t.logoutSkipConfirm}
-                </button>
-                <button className="secondary" onClick={backToLogoutCheck}>
-                  {t.back}
-                </button>
+                <header className="contacts-header">
+                  <button
+                    className="text-button"
+                    data-testid="logout-back"
+                    onClick={backToLogoutCheck}
+                    aria-label={t.back}
+                    title={t.back}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      focusable="false"
+                      viewBox="0 0 24 24"
+                      width="24"
+                      height="24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M19 12H5M12 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <h2>{t.logout}</h2>
+                </header>
+                <main className="contacts-body confirm-stack">
+                  <p id="logout-skip-warning" className="warning">
+                    {t.logoutSkipWarning}
+                  </p>
+                  <button
+                    data-testid="confirm-logout"
+                    className="danger"
+                    data-autofocus
+                    onClick={() => void confirmLogout()}
+                  >
+                    {t.logoutSkipConfirm}
+                  </button>
+                  <button className="secondary" onClick={backToLogoutCheck}>
+                    {t.back}
+                  </button>
+                </main>
               </div>
             )}
             {chatConfirmation && (

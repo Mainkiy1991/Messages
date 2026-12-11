@@ -358,7 +358,7 @@ test("enabling PIN confirms and clears queued unsent messages", async ({
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await page.getByTestId("profile").click();
-  await page.getByTestId("profile-id").click();
+  await page.getByTestId("profile-me").click();
   const userId = await page.getByTestId("user-id").innerText();
   await page.evaluate(async (id) => {
     const request = indexedDB.open("messages-outbox", 1);

@@ -228,7 +228,7 @@ test("does not reopen the previous account chat after the device is ended", asyn
   const accountAPhrase = await createAccount(first.page);
   const profileButton = first.page.getByTestId("profile");
   await profileButton.click();
-  await first.page.getByTestId("profile-id").click();
+  await first.page.getByTestId("profile-me").click();
   const accountAId = await first.page.getByTestId("user-id").innerText();
   await first.page.getByTestId("profile-back").click();
   await expect(first.page.getByTestId("profile-contacts")).toBeVisible();

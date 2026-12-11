@@ -115,7 +115,6 @@ export const strings = {
     signIn: "Войти",
     invalid: "Неверная сид-фраза. Проверьте слова и попробуйте снова.",
     loggingIn: "Входим…",
-    registrationWaking: "Сервер просыпается, это может занять до минуты…",
     registrationNetworkError:
       "Не удалось связаться с сервером. Проверьте интернет и попробуйте ещё раз. Данные не сохранены.",
     registrationError: "Не удалось войти. Попробуйте ещё раз.",
@@ -299,7 +298,6 @@ export const strings = {
     contactSaveFailed: "Не удалось сохранить имя",
     contactsDecryptError:
       "Не удалось загрузить контакты. Для чатов показаны ID.",
-    serverWaking: "Сервер просыпается, подождите до минуты…",
     loadMore: "Загрузить ещё",
     loading: "Загрузка…",
     presenceOnline: "в сети",
@@ -455,8 +453,6 @@ export const strings = {
     signIn: "Sign in",
     invalid: "Invalid seed phrase. Check the words and try again.",
     loggingIn: "Signing in…",
-    registrationWaking:
-      "The server is waking up; this may take up to a minute…",
     registrationNetworkError:
       "Could not reach the server. Check your internet connection and try again. No data was saved.",
     registrationError: "Could not sign in. Please try again.",
@@ -641,7 +637,6 @@ export const strings = {
       "If you add a name, the contact is saved to your contacts.",
     contactSaveFailed: "Could not save contact name",
     contactsDecryptError: "Could not load contacts. Chats are shown with IDs.",
-    serverWaking: "The server is waking up, please wait up to a minute…",
     loadMore: "Load more",
     loading: "Loading…",
     presenceOnline: "online",
@@ -798,7 +793,6 @@ export const strings = {
     signIn: "Увійти",
     invalid: "Невірна сід-фраза. Перевірте слова й спробуйте ще раз.",
     loggingIn: "Входимо…",
-    registrationWaking: "Сервер запускається, це може зайняти до хвилини…",
     registrationNetworkError:
       "Не вдалося зв’язатися з сервером. Перевірте інтернет і спробуйте ще раз. Дані не збережено.",
     registrationError: "Не вдалося увійти. Спробуйте ще раз.",
@@ -985,7 +979,6 @@ export const strings = {
     contactSaveFailed: "Не вдалося зберегти ім’я контакту",
     contactsDecryptError:
       "Не вдалося завантажити контакти. У чатах показано ID.",
-    serverWaking: "Сервер запускається, зачекайте до хвилини…",
     loadMore: "Завантажити ще",
     loading: "Завантаження…",
     presenceOnline: "у мережі",
