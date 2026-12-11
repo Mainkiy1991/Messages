@@ -2861,7 +2861,10 @@ function App() {
                   >
                     {t.logoutSkipConfirm}
                   </button>
-                  <button className="secondary" onClick={backToLogoutCheck}>
+                  <button
+                    className="secondary"
+                    onClick={backToLogoutCheck}
+                  >
                     {t.back}
                   </button>
                 </main>
