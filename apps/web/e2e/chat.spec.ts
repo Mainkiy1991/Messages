@@ -2106,7 +2106,10 @@ test.describe("real browser chat", () => {
     await expect(skipPanel).toContainText(
       "you will not be able to sign in to this account again",
     );
-    await skipPanel.getByRole("button", { name: "Back" }).click();
+    await skipPanel
+      .locator("main")
+      .getByRole("button", { name: "Back", exact: true })
+      .click();
     await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
     await user.page.getByTestId("logout-skip").click();
     await user.page.getByTestId("confirm-logout").click();
@@ -2152,6 +2155,7 @@ test.describe("real browser chat", () => {
         page.getByTestId("confirm-logout"),
         page
           .getByTestId("logout-window")
+          .locator("main")
           .getByRole("button", { name: "Back", exact: true }),
       ]);
       expect(await buttonColors(page.getByTestId("confirm-logout"))).toEqual(
