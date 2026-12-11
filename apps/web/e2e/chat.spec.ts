@@ -2109,7 +2109,7 @@ test.describe("real browser chat", () => {
     const skipBackButton = skipPanel
       .locator("main")
       .getByRole("button", { name: "Back", exact: true });
-    await expect(skipBackButton).toHaveAttribute("data-autofocus", "");
+    await expect(skipBackButton).toHaveAttribute("data-autofocus", "true");
     await expect(skipBackButton).toBeFocused();
     await expect(user.page.getByTestId("confirm-logout")).not.toBeFocused();
     await skipBackButton.click();
