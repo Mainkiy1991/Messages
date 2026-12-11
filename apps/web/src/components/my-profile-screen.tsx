@@ -12,11 +12,19 @@ export function MyProfileView({
   ownProfile,
   ready,
   strings,
+  userId,
+  copied,
+  copyFailed,
+  onCopy,
 }: {
   controller: Pick<ChatController, "saveOwnProfile" | "reloadProfiles">;
   ownProfile: ProfileFields | null;
   ready: boolean;
   strings: Strings;
+  userId: string;
+  copied: boolean;
+  copyFailed: boolean;
+  onCopy: () => void;
 }) {
   const [fields, setFields] = useState<ProfileFields>(() =>
     nextProfileFields({
@@ -94,6 +102,42 @@ export function MyProfileView({
 
   return (
     <div className="profile-me">
+      <div className="profile-id">
+        <button
+          className="contact-id-button"
+          type="button"
+          aria-label={strings.contactsCopyId}
+          title={strings.contactsCopyId}
+          onClick={onCopy}
+        >
+          <code data-testid="user-id">{userId}</code>
+          <svg
+            aria-hidden="true"
+            focusable="false"
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="9" y="9" width="13" height="13" rx="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+        </button>
+        {copied && <span role="status">{strings.copied}</span>}
+        {copyFailed && (
+          <p
+            className="error profile-copy-error"
+            role="alert"
+            data-testid="profile-id-copy-failed"
+          >
+            {strings.idCopyFailed}
+          </p>
+        )}
+      </div>
       {!ready ? (
         <>
           <p data-testid="profile-not-loaded" role="status">

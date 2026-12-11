@@ -196,7 +196,7 @@ async function createAccount(
 
 async function revealUserId(page: Page): Promise<string> {
   await page.getByTestId("profile").click();
-  await page.getByTestId("profile-id").click();
+  await page.getByTestId("profile-me").click();
   const id = (await page.getByTestId("user-id").innerText()).trim();
   await page.getByTestId("profile-back").click();
   await expect(page.getByTestId("profile-contacts")).toBeVisible();
@@ -229,7 +229,7 @@ async function expectStackedButtons(
   page: Page,
   buttons: Locator[],
 ): Promise<void> {
-  const panel = page.locator(".confirm-panel");
+  const panel = page.locator(".logout-window .contacts-body");
   await expect(panel).toHaveCount(1);
   const panelBox = await panel.boundingBox();
   if (!panelBox) throw new Error("The confirmation panel is not visible");
@@ -788,7 +788,8 @@ test.describe("real browser chat", () => {
     await expect(user.page.getByTestId("copy-peer-id")).toHaveCount(0);
     await user.page.getByTestId("chat-menu").click();
     await user.page.getByTestId("profile").click();
-    await user.page.getByTestId("profile-id").click();
+    await expect(user.page.getByTestId("profile-id")).toHaveCount(0);
+    await user.page.getByTestId("profile-me").click();
     await user.page.getByTestId("user-id").click();
 
     await expect(
@@ -867,7 +868,7 @@ test.describe("real browser chat", () => {
     });
 
     await user.page.getByTestId("profile").click();
-    await user.page.getByTestId("profile-id").click();
+    await user.page.getByTestId("profile-me").click();
     await user.page.getByTestId("user-id").click();
 
     await expect(user.page.getByTestId("profile-id-copy-failed")).toContainText(
@@ -2101,11 +2102,17 @@ test.describe("real browser chat", () => {
     await user.page.getByTestId("profile").click();
     await user.page.getByTestId("logout").click();
     await user.page.getByTestId("logout-skip").click();
-    const skipPanel = user.page.getByRole("alertdialog");
+    const skipPanel = user.page.getByTestId("logout-window");
     await expect(skipPanel).toContainText(
       "you will not be able to sign in to this account again",
     );
-    await skipPanel.getByRole("button", { name: "Back" }).click();
+    const skipBackButton = skipPanel
+      .locator("main")
+      .getByRole("button", { name: "Back", exact: true });
+    await expect(skipBackButton).toHaveAttribute("data-autofocus", "true");
+    await expect(skipBackButton).toBeFocused();
+    await expect(user.page.getByTestId("confirm-logout")).not.toBeFocused();
+    await skipBackButton.click();
     await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
     await user.page.getByTestId("logout-skip").click();
     await user.page.getByTestId("confirm-logout").click();
@@ -2150,7 +2157,8 @@ test.describe("real browser chat", () => {
       await expectStackedButtons(page, [
         page.getByTestId("confirm-logout"),
         page
-          .getByRole("alertdialog")
+          .getByTestId("logout-window")
+          .locator("main")
           .getByRole("button", { name: "Back", exact: true }),
       ]);
       expect(await buttonColors(page.getByTestId("confirm-logout"))).toEqual(
@@ -2442,13 +2450,13 @@ test.describe("real browser chat", () => {
     );
     await a.page.getByLabel("Язык").selectOption("en");
     await a.page.getByTestId("profile-back").click();
-    await expect(a.page.getByTestId("profile-id")).toBeVisible();
-    await a.page.getByTestId("profile-id").click();
+    await expect(a.page.getByTestId("profile-me")).toBeVisible();
+    await a.page.getByTestId("profile-me").click();
     await expect(a.page.getByTestId("user-id")).toBeVisible();
     await a.page.getByTestId("profile-back").click();
     await expect(a.page.getByTestId("logout")).toBeVisible();
     await a.page.getByTestId("logout").click();
-    await expect(a.page.getByRole("alertdialog")).toBeVisible();
+    await expect(a.page.getByTestId("logout-window")).toBeVisible();
     await a.page.getByRole("button", { name: "Cancel" }).click();
     await expect(a.page.getByTestId("profile")).toBeVisible();
     expect(alice.id).toHaveLength(64);
@@ -2896,13 +2904,13 @@ test.describe("real browser chat", () => {
       await user.page.getByTestId("profile").click();
       const ids = [
         "profile-me",
-        "profile-id",
         "profile-contacts",
         "profile-devices",
         "profile-pin",
         "profile-language",
         "logout",
       ];
+      await expect(user.page.getByTestId("profile-id")).toHaveCount(0);
       const rows = await Promise.all(
         ids.map(async (id) => {
           const button = user.page.getByTestId(id);
@@ -2974,7 +2982,7 @@ test.describe("real browser chat", () => {
         ),
       ).toBe(pushesBefore + 1);
       await page.goBack();
-      await expect(page.getByTestId("profile-id")).toBeVisible();
+      await expect(page.getByTestId("profile-me")).toBeVisible();
       await expect(page.getByTestId("profile-window")).toBeVisible();
       await page.goBack();
       await expect(page.getByTestId("profile-window")).toHaveCount(0);
@@ -3309,7 +3317,7 @@ test.describe("real browser chat", () => {
       );
     });
 
-    test("profile Back steps through the ID screen and closes after the menu", async ({
+    test("profile Back steps through My profile and closes after the menu", async ({
       browser,
     }) => {
       const user = await openUser(browser);
@@ -3332,16 +3340,16 @@ test.describe("real browser chat", () => {
       const initial = await pushCount();
       for (const back of ["history", "arrow", "escape"] as const) {
         await user.page.getByTestId("profile").click();
-        await user.page.getByTestId("profile-id").click();
+        await user.page.getByTestId("profile-me").click();
         await expect(
-          user.page.getByRole("heading", { name: "My ID" }),
+          user.page.getByRole("heading", { name: "My profile" }),
         ).toBeVisible();
         await expect(user.page.getByTestId("user-id")).toBeVisible();
         if (back === "history") await user.page.goBack();
         else if (back === "arrow")
           await user.page.getByTestId("profile-back").click();
         else await user.page.keyboard.press("Escape");
-        await expect(user.page.getByTestId("profile-contacts")).toBeVisible();
+        await expect(user.page.getByTestId("profile-me")).toBeVisible();
         await expect(user.page.getByTestId("user-id")).toHaveCount(0);
         await expect(user.page.getByTestId("profile-window")).toBeVisible();
         expect(
@@ -3386,7 +3394,7 @@ test.describe("real browser chat", () => {
         "clipboard-write",
       ]);
       await user.page.getByTestId("profile").click();
-      await user.page.getByTestId("profile-id").click();
+      await user.page.getByTestId("profile-me").click();
       const id = (await user.page.getByTestId("user-id").innerText()).trim();
       await user.page.getByTestId("user-id").click();
       await expect(
@@ -3404,46 +3412,21 @@ test.describe("real browser chat", () => {
       ).toHaveCount(0);
     });
 
-    test("Escape cancels logout confirmation before closing the window", async ({
+    test("logout opens as a window and Escape closes it with focus restored", async ({
       browser,
     }) => {
       const user = await openUser(browser);
       await createAccount(user.page);
       await user.page.getByTestId("profile").click();
       await expect(user.page.getByTestId("profile-window")).toBeVisible();
-      await user.page.getByTestId("profile-id").click();
-      await user.page.keyboard.press("Escape");
-      await expect(user.page.getByTestId("profile-contacts")).toBeVisible();
-      await user.page.keyboard.press("Escape");
-      await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
-
-      await user.page.getByTestId("profile").click();
       await user.page.getByTestId("logout").click();
-      const dialog = user.page.getByRole("alertdialog");
+      const dialog = user.page.getByTestId("logout-window");
       await expect(dialog).toBeVisible();
-      const cancel = dialog.getByRole("button", { name: "Cancel" });
-      const cancelBounds = await cancel.boundingBox();
-      expect(cancelBounds).not.toBeNull();
-      expect(
-        await user.page.evaluate(
-          ({ x, y }) => {
-            const hit = document.elementFromPoint(x, y);
-            return Boolean(
-              hit &&
-              document.querySelector('[role="alertdialog"]')?.contains(hit),
-            );
-          },
-          {
-            x: cancelBounds!.x + cancelBounds!.width / 2,
-            y: cancelBounds!.y + cancelBounds!.height / 2,
-          },
-        ),
-      ).toBe(true);
+      await expect(user.page.getByTestId("logout-phrase")).toBeFocused();
       await user.page.keyboard.press("Escape");
-      await expect(user.page.getByTestId("profile-window")).toBeVisible();
-      await expect(user.page.getByTestId("logout")).toBeVisible();
-      await expect(user.page.getByTestId("profile-id")).toBeVisible();
       await expect(dialog).toHaveCount(0);
+      await expect(user.page.getByTestId("profile-window")).toBeVisible();
+      await expect(user.page.getByTestId("logout")).toBeFocused();
       await user.page.keyboard.press("Escape");
       await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
     });
@@ -3480,13 +3463,13 @@ test.describe("real browser chat", () => {
       await expect(user.page.getByTestId("profile-window")).toBeVisible();
       await user.page.waitForFunction(() => history.state?.profile === true);
       await expect(user.page.getByTestId("logout")).toBeVisible();
-      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("logout-window")).toHaveCount(0);
       expect(await pushCount()).toBe(initialPushCount + 1);
 
       await user.page.goBack();
       await expect(user.page.getByTestId("chat-list")).toBeVisible();
       await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
-      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("logout-window")).toHaveCount(0);
     });
 
     test("phone Back from the logout warning returns to the phrase check", async ({
@@ -3509,12 +3492,12 @@ test.describe("real browser chat", () => {
       await user.page.goBack();
       await expect(user.page.getByTestId("logout")).toBeVisible();
       await expect(user.page.getByTestId("profile-window")).toBeVisible();
-      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("logout-window")).toHaveCount(0);
 
       await user.page.goBack();
       await expect(user.page.getByTestId("chat-list")).toBeVisible();
       await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
-      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("logout-window")).toHaveCount(0);
     });
 
     test("closing the profile from its header cancels logout confirmation", async ({
@@ -3525,7 +3508,7 @@ test.describe("real browser chat", () => {
       await createAccount(user.page);
       await user.page.getByTestId("profile").click();
       await user.page.getByTestId("logout").click();
-      await expect(user.page.getByRole("alertdialog")).toBeVisible();
+      await expect(user.page.getByTestId("logout-window")).toBeVisible();
       const profileButton = user.page.getByTestId("profile");
       const bounds = await profileButton.boundingBox();
       expect(bounds).not.toBeNull();
@@ -3543,7 +3526,7 @@ test.describe("real browser chat", () => {
       expect(buttonIsHitTarget).toBe(true);
       await profileButton.click();
       await expect(user.page.getByTestId("chat-list")).toBeVisible();
-      await expect(user.page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(user.page.getByTestId("logout-window")).toHaveCount(0);
       await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
     });
 
