@@ -5022,9 +5022,9 @@ test.describe("real browser chat", () => {
     test("full call, minimize, mute, hang up and a second call without stale mute", async ({
       browser,
     }) => {
-      const a = await openUser(browser);
+      const a = await openUser(browser, undefined, true);
       const alice = await createAccount(a.page);
-      const b = await openUser(browser);
+      const b = await openUser(browser, undefined, true);
       const bob = await createAccount(b.page);
       await mutualChat(a, b, alice, bob);
 
