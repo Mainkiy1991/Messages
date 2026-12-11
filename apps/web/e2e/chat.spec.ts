@@ -2106,10 +2106,13 @@ test.describe("real browser chat", () => {
     await expect(skipPanel).toContainText(
       "you will not be able to sign in to this account again",
     );
-    await skipPanel
+    const skipBackButton = skipPanel
       .locator("main")
-      .getByRole("button", { name: "Back", exact: true })
-      .click();
+      .getByRole("button", { name: "Back", exact: true });
+    await expect(skipBackButton).toHaveAttribute("data-autofocus", "");
+    await expect(skipBackButton).toBeFocused();
+    await expect(user.page.getByTestId("confirm-logout")).not.toBeFocused();
+    await skipBackButton.click();
     await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
     await user.page.getByTestId("logout-skip").click();
     await user.page.getByTestId("confirm-logout").click();

@@ -2856,13 +2856,13 @@ function App() {
                   <button
                     data-testid="confirm-logout"
                     className="danger"
-                    data-autofocus
                     onClick={() => void confirmLogout()}
                   >
                     {t.logoutSkipConfirm}
                   </button>
                   <button
                     className="secondary"
+                    data-autofocus
                     onClick={backToLogoutCheck}
                   >
                     {t.back}
