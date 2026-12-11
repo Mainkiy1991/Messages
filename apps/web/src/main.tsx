@@ -100,6 +100,8 @@ import {
   refreshPushLanguage,
 } from "./lib/push-browser.js";
 import { NotificationsView } from "./components/notifications-screen.js";
+import { formatDayLabel, needsDaySeparator } from "./day-label.js";
+import { createFloatingDayHideTimer } from "./floating-day.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -210,6 +212,8 @@ function App() {
   const [deleteError, setDeleteError] = useState("");
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
+  const [floatingDayLabel, setFloatingDayLabel] = useState("");
+  const [floatingDayVisible, setFloatingDayVisible] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileChatOpened, setProfileChatOpened] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
@@ -1097,6 +1101,48 @@ function App() {
     if (preserveScrollRef.current) return;
     if (wasNearBottomRef.current) list.scrollTop = list.scrollHeight;
   }, [activePeer, activeMessages]);
+  useEffect(() => {
+    const list = messageListRef.current;
+    if (!list) return;
+
+    let animationFrame: number | null = null;
+    const hideTimer = createFloatingDayHideTimer(() =>
+      setFloatingDayVisible(false),
+    );
+    setFloatingDayVisible(false);
+
+    const updateFloatingDate = () => {
+      animationFrame = null;
+      if (list.scrollHeight <= list.clientHeight) return;
+
+      const listTop = list.getBoundingClientRect().top;
+      const row = Array.from(
+        list.querySelectorAll<HTMLElement>(
+          '[data-testid="message-row"][data-created-at]',
+        ),
+      ).find((candidate) => candidate.getBoundingClientRect().bottom > listTop);
+      if (!row) return;
+
+      setFloatingDayLabel(
+        formatDayLabel(row.dataset.createdAt ?? "", language, new Date()),
+      );
+      setFloatingDayVisible(true);
+      hideTimer.schedule();
+    };
+    const handleScroll = () => {
+      wasNearBottomRef.current =
+        list.scrollHeight - list.scrollTop - list.clientHeight <= 80;
+      if (animationFrame !== null) return;
+      animationFrame = requestAnimationFrame(updateFloatingDate);
+    };
+
+    list.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      list.removeEventListener("scroll", handleScroll);
+      if (animationFrame !== null) cancelAnimationFrame(animationFrame);
+      hideTimer.dispose();
+    };
+  }, [activeMessages, activePeer, language]);
   const errorText = (code: string) =>
     code === "invalid_id"
       ? t.invalidId
@@ -2498,18 +2544,16 @@ function App() {
                         <code data-testid="id-copy-fallback">{activePeer}</code>
                       </p>
                     )}
-                    <div
-                      className="message-list"
-                      ref={messageListRef}
-                      onScroll={(event) => {
-                        const list = event.currentTarget;
-                        wasNearBottomRef.current =
-                          list.scrollHeight -
-                            list.scrollTop -
-                            list.clientHeight <=
-                          80;
-                      }}
-                    >
+                    <div className="message-list" ref={messageListRef}>
+                      <div
+                        className={`floating-day-label${
+                          floatingDayVisible ? " visible" : ""
+                        }`}
+                        data-testid="floating-day-label"
+                        aria-hidden={!floatingDayVisible}
+                      >
+                        <span>{floatingDayLabel}</span>
+                      </div>
                       {activeChat?.hasMore && !isClearedChat(activeChat) && (
                         <button
                           className="secondary load-more"
@@ -2555,90 +2599,112 @@ function App() {
                           {t.clearedChatNotice}
                         </p>
                       )}
-                      {displayMessages.map(({ message, deletedCount }) => (
-                        <div
-                          className={`message-row ${message.direction}${
-                            activeEditId === message.id ? " active" : ""
-                          }`}
-                          data-testid="message-row"
-                          key={message.id}
-                        >
-                          {message.direction === "out" && (
-                            <div className="message-actions">
-                              <EditMessageButton
-                                message={message}
-                                userId={userId}
-                                label={t.edit}
-                                onEdit={beginEdit}
-                              />
-                              <DeleteMessageButton
-                                message={message}
-                                label={t.deleteMessage}
-                                editing={Boolean(editState)}
-                                onDelete={beginDeleteMessage}
-                              />
+                      {displayMessages.flatMap(
+                        ({ message, deletedCount }, index) => [
+                          needsDaySeparator(
+                            message.createdAt,
+                            displayMessages[index - 1]?.message.createdAt,
+                          ) && (
+                            <div
+                              className="day-separator"
+                              data-testid="day-separator"
+                              key={`${message.id}-day`}
+                            >
+                              {formatDayLabel(
+                                message.createdAt,
+                                language,
+                                new Date(),
+                              )}
                             </div>
-                          )}
-                          <article
-                            data-testid="message"
-                            data-status={message.status}
-                            data-direction={message.direction}
-                            className={`message ${message.direction}${
-                              isEditingMessage(editState, message)
-                                ? " message-editing"
-                                : ""
+                          ),
+                          <div
+                            className={`message-row ${message.direction}${
+                              activeEditId === message.id ? " active" : ""
                             }`}
-                            onClick={() => selectMessageForEdit(message)}
+                            data-testid="message-row"
+                            data-created-at={message.createdAt}
                           >
-                            <div className="message-text">
-                              {message.deleted ? (
-                                <DeletedMessageText
-                                  label={deletedMessageLabel(
-                                    message.direction,
-                                    deletedCount,
-                                    isSavedChat,
-                                    {
-                                      own: t.deletedOwnMessage,
-                                      ownPlural: t.deletedOwnMessages,
-                                      peer: t.deletedPeerMessage,
-                                      peerPlural: t.deletedPeerMessages,
-                                      saved: t.savedDeletedMessage,
-                                      savedPlural: t.savedDeletedMessages,
-                                    },
-                                  )}
+                            {message.direction === "out" && (
+                              <div className="message-actions">
+                                <EditMessageButton
+                                  message={message}
+                                  userId={userId}
+                                  label={t.edit}
+                                  onEdit={beginEdit}
                                 />
-                              ) : message.decryptFailed ? (
-                                t.decryptFailed
-                              ) : (
-                                message.text
-                              )}
-                            </div>
-                            <small data-testid="message-status">
-                              {new Date(message.createdAt).toLocaleTimeString(
-                                getLanguageLocale(language),
-                                { hour: "2-digit", minute: "2-digit" },
-                              )}
-                              {statusText(message) && ` ${statusText(message)}`}
-                            </small>
-                            {message.edited && !message.deleted && (
-                              <EditedMark label={t.edited} />
+                                <DeleteMessageButton
+                                  message={message}
+                                  label={t.deleteMessage}
+                                  editing={Boolean(editState)}
+                                  onDelete={beginDeleteMessage}
+                                />
+                              </div>
                             )}
-                            {message.status === "error" && !message.deleted && (
-                              <>
-                                <span className="error">
-                                  {errorText(message.error ?? "send_failed")}
-                                </span>
-                                <button
-                                  className="text-button"
-                                  onClick={() => retryMessage(message)}
-                                >
-                                  {t.retry}
-                                </button>
-                              </>
-                            )}
-                          </article>
-                        </div>
-                      ))}
+                            <article
+                              data-testid="message"
+                              data-status={message.status}
+                              data-direction={message.direction}
+                              className={`message ${message.direction}${
+                                isEditingMessage(editState, message)
+                                  ? " message-editing"
+                                  : ""
+                              }`}
+                              onClick={() => selectMessageForEdit(message)}
+                            >
+                              <div className="message-text">
+                                {message.deleted ? (
+                                  <DeletedMessageText
+                                    label={deletedMessageLabel(
+                                      message.direction,
+                                      deletedCount,
+                                      isSavedChat,
+                                      {
+                                        own: t.deletedOwnMessage,
+                                        ownPlural: t.deletedOwnMessages,
+                                        peer: t.deletedPeerMessage,
+                                        peerPlural: t.deletedPeerMessages,
+                                        saved: t.savedDeletedMessage,
+                                        savedPlural: t.savedDeletedMessages,
+                                      },
+                                    )}
+                                  />
+                                ) : message.decryptFailed ? (
+                                  t.decryptFailed
+                                ) : (
+                                  message.text
+                                )}
+                              </div>
+                              <small data-testid="message-status">
+                                {new Date(message.createdAt).toLocaleTimeString(
+                                  getLanguageLocale(language),
+                                  { hour: "2-digit", minute: "2-digit" },
+                                )}
+                                {statusText(message) &&
+                                  ` ${statusText(message)}`}
+                              </small>
+                              {message.edited && !message.deleted && (
+                                <EditedMark label={t.edited} />
+                              )}
+                              {message.status === "error" &&
+                                !message.deleted && (
+                                  <>
+                                    <span className="error">
+                                      {errorText(
+                                        message.error ?? "send_failed",
+                                      )}
+                                    </span>
+                                    <button
+                                      className="text-button"
+                                      onClick={() => retryMessage(message)}
+                                    >
+                                      {t.retry}
+                                    </button>
+                                  </>
+                                )}
+                            </article>
+                          </div>,
+                        ],
+                      )}
                     </div>
                     {deleteError && (
                       <p

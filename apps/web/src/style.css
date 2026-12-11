@@ -1366,6 +1366,7 @@ body:has(.call-window) {
   user-select: text;
 }
 .message-list {
+  position: relative;
   padding: 26px 14px 14px;
   flex: 1;
   min-height: 0;
@@ -1374,6 +1375,48 @@ body:has(.call-window) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.day-separator {
+  align-self: center;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: #202333d9;
+  color: #ffffff;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.floating-day-label {
+  position: sticky;
+  z-index: 5;
+  top: 8px;
+  flex: 0 0 0;
+  width: 0;
+  height: 0;
+  align-self: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.floating-day-label > span {
+  display: block;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: #202333d9;
+  color: #ffffff;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
+}
+.floating-day-label.visible {
+  opacity: 1;
 }
 .load-more {
   flex: 0 0 auto;

@@ -1630,6 +1630,14 @@ test.describe("real browser chat", () => {
         .locator(".message-list .message-text")
         .filter({ hasText: startsWithText("Hi Alice") }),
     ).toBeVisible();
+    const expectedDay = await a.page.evaluate(() =>
+      new Intl.DateTimeFormat(document.documentElement.lang, {
+        day: "numeric",
+        month: "long",
+      }).format(new Date()),
+    );
+    await expect(a.page.getByTestId("day-separator")).toHaveCount(1);
+    await expect(a.page.getByTestId("day-separator")).toHaveText(expectedDay);
   });
 
   test("keeps the composer visible with long history and restores the latest preview", async ({
@@ -1751,6 +1759,23 @@ test.describe("real browser chat", () => {
           .toBeGreaterThan(previousCount);
       }
       await expect(messageTexts).toHaveText(expected);
+      await expect(user.page.getByTestId("day-separator")).toHaveCount(1);
+      await user.page.locator(".message-list").evaluate((list) => {
+        list.scrollTop = 0;
+      });
+      const floatingDate = user.page.getByTestId("floating-day-label");
+      await expect(floatingDate).toHaveCSS("opacity", "1");
+      await expect(floatingDate).toHaveText(
+        await user.page.evaluate(() =>
+          new Intl.DateTimeFormat(document.documentElement.lang, {
+            day: "numeric",
+            month: "long",
+          }).format(new Date()),
+        ),
+      );
+      await expect(floatingDate).toHaveCSS("opacity", "0", {
+        timeout: 2_000,
+      });
     }
   });
 
