@@ -300,16 +300,12 @@ export class CallMedia {
       else s.pendingLocal.push(envelope);
     };
     pc.ontrack = (event) => {
-      const track = event.track;
-      if (track) {
-        const remoteStream = s.remoteStream ?? new MediaStream();
-        if (!s.remoteStream) {
-          s.remoteStream = remoteStream;
-          this.emit({ type: "remote_stream", stream: remoteStream });
-        }
-        if (!remoteStream.getTracks().includes(track))
-          remoteStream.addTrack(track);
+      const stream = event.streams[0];
+      if (stream) {
+        s.remoteStream = stream;
+        this.emit({ type: "remote_stream", stream });
       }
+      const track = event.track;
       if (!track || track.kind !== "video" || s.remoteVideoListeners.has(track))
         return;
       const mute = () => {
