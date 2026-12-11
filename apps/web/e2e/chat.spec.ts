@@ -50,6 +50,7 @@ let activeUsers: User[] = [];
 async function openUser(
   browser: Browser,
   contextOptions?: BrowserContextOptions,
+  instrumentCalls = false,
 ): Promise<User> {
   const context = await browser.newContext(contextOptions);
   await context.addInitScript(() => {
@@ -57,6 +58,37 @@ async function openUser(
       localStorage.setItem("messages-lang", "en");
     }
   });
+  if (instrumentCalls) {
+    await context.addInitScript(() => {
+      const instrumentation = window as typeof window & {
+        __pcs: RTCPeerConnection[];
+        __gum: MediaStreamConstraints[];
+      };
+      instrumentation.__pcs = [];
+      instrumentation.__gum = [];
+
+      const NativePeerConnection = window.RTCPeerConnection;
+      window.RTCPeerConnection = new Proxy(NativePeerConnection, {
+        construct(target, args, newTarget) {
+          const peerConnection = Reflect.construct(
+            target,
+            args,
+            newTarget,
+          ) as RTCPeerConnection;
+          instrumentation.__pcs.push(peerConnection);
+          return peerConnection;
+        },
+      });
+
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(
+        navigator.mediaDevices,
+      );
+      navigator.mediaDevices.getUserMedia = (constraints) => {
+        instrumentation.__gum.push(constraints);
+        return getUserMedia(constraints);
+      };
+    });
+  }
   const page = await context.newPage();
   const user: User = {
     context,
@@ -243,6 +275,94 @@ async function send(page: Page, message: string): Promise<void> {
 
 function chatWith(page: Page, peerId: string) {
   return page.locator(`[data-testid="chat-item"][data-peer-id="${peerId}"]`);
+}
+
+async function mutualChat(
+  a: User,
+  b: User,
+  alice: { id: string },
+  bob: { id: string },
+): Promise<void> {
+  await openChat(a.page, bob.id);
+  await send(a.page, "Hello Bob");
+  await openChat(b.page, alice.id);
+  await send(b.page, "Hello Alice");
+  await expect(
+    a.page
+      .locator(".message-list .message-text")
+      .filter({ hasText: startsWithText("Hello Alice") }),
+  ).toBeVisible();
+  await expect(
+    b.page
+      .locator(".message-list .message-text")
+      .filter({ hasText: startsWithText("Hello Bob") }),
+  ).toBeVisible();
+  await chatWith(a.page, bob.id).click();
+  await expect(a.page.locator(".conversation-head")).toContainText(
+    bob.id.slice(-10),
+  );
+}
+
+function panel(page: Page) {
+  return page.getByTestId("call-panel");
+}
+
+async function audioTracks(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const el = document.querySelector(
+      '[data-testid="call-audio"]',
+    ) as HTMLAudioElement | null;
+    const stream = el?.srcObject as MediaStream | null;
+    return stream ? stream.getAudioTracks().length : 0;
+  });
+}
+
+type InboundStats = {
+  packets: number;
+  bytes: number;
+};
+
+async function inboundStats(
+  page: Page,
+  kind: "audio" | "video",
+): Promise<InboundStats> {
+  return page.evaluate(async (kind) => {
+    const instrumentation = window as typeof window & {
+      __pcs: RTCPeerConnection[];
+    };
+    const peerConnection = instrumentation.__pcs.at(-1);
+    if (!peerConnection) throw new Error("No peer connection");
+
+    const report = await peerConnection.getStats();
+    let packets = 0;
+    let bytes = 0;
+    for (const stat of report.values()) {
+      if (
+        stat.type !== "inbound-rtp" ||
+        !("kind" in stat) ||
+        stat.kind !== kind
+      )
+        continue;
+      const inbound = stat as RTCInboundRtpStreamStats;
+      packets +=
+        kind === "audio"
+          ? (inbound.packetsReceived ?? 0)
+          : (inbound.framesDecoded ?? 0);
+      bytes += inbound.bytesReceived ?? 0;
+    }
+    return { packets, bytes };
+  }, kind);
+}
+
+async function expectGrowing(
+  page: Page,
+  kind: "audio" | "video",
+): Promise<void> {
+  const first = await inboundStats(page, kind);
+  await page.waitForTimeout(2_000);
+  const second = await inboundStats(page, kind);
+  expect(second.packets, `${kind} packets`).toBeGreaterThan(first.packets);
+  expect(second.bytes, `${kind} bytes`).toBeGreaterThan(first.bytes);
 }
 
 function startsWithText(text: string): RegExp {
@@ -4839,46 +4959,6 @@ test.describe("real browser chat", () => {
   });
 
   test.describe("voice calls", () => {
-    async function mutualChat(
-      a: User,
-      b: User,
-      alice: { id: string },
-      bob: { id: string },
-    ): Promise<void> {
-      await openChat(a.page, bob.id);
-      await send(a.page, "Hello Bob");
-      await openChat(b.page, alice.id);
-      await send(b.page, "Hello Alice");
-      await expect(
-        a.page
-          .locator(".message-list .message-text")
-          .filter({ hasText: startsWithText("Hello Alice") }),
-      ).toBeVisible();
-      await expect(
-        b.page
-          .locator(".message-list .message-text")
-          .filter({ hasText: startsWithText("Hello Bob") }),
-      ).toBeVisible();
-      await chatWith(a.page, bob.id).click();
-      await expect(a.page.locator(".conversation-head")).toContainText(
-        bob.id.slice(-10),
-      );
-    }
-
-    function panel(page: Page) {
-      return page.getByTestId("call-panel");
-    }
-
-    async function audioTracks(page: Page): Promise<number> {
-      return page.evaluate(() => {
-        const el = document.querySelector(
-          '[data-testid="call-audio"]',
-        ) as HTMLAudioElement | null;
-        const stream = el?.srcObject as MediaStream | null;
-        return stream ? stream.getAudioTracks().length : 0;
-      });
-    }
-
     test("call button rules, decline and cancel", async ({ browser }) => {
       const a = await openUser(browser);
       const alice = await createAccount(a.page);
@@ -4942,9 +5022,9 @@ test.describe("real browser chat", () => {
     test("full call, minimize, mute, hang up and a second call without stale mute", async ({
       browser,
     }) => {
-      const a = await openUser(browser);
+      const a = await openUser(browser, undefined, true);
       const alice = await createAccount(a.page);
-      const b = await openUser(browser);
+      const b = await openUser(browser, undefined, true);
       const bob = await createAccount(b.page);
       await mutualChat(a, b, alice, bob);
 
@@ -4968,6 +5048,8 @@ test.describe("real browser chat", () => {
       await expect
         .poll(() => audioTracks(a.page), { timeout: 15_000 })
         .toBeGreaterThan(0);
+      await expectGrowing(a.page, "audio");
+      await expectGrowing(b.page, "audio");
       await expect(a.page.getByTestId("call-button")).toBeDisabled();
 
       const aPanel = panel(a.page);
@@ -5131,6 +5213,117 @@ test.describe("real browser chat", () => {
         .toBe(true);
       await expect(aPanel).toHaveCount(0);
       await cPanel.getByTestId("call-close").click();
+    });
+  });
+
+  test.describe("video calls", () => {
+    async function startVideoCall(a: User, b: User): Promise<void> {
+      await a.page.getByTestId("chat-menu").click();
+      await a.page.getByTestId("chat-menu-video-call").click();
+      const bPanel = panel(b.page);
+      await expect(bPanel.getByTestId("call-accept-video")).toBeVisible();
+      await expect(bPanel.getByTestId("call-accept-audio")).toBeVisible();
+      await expect(bPanel.getByTestId("call-decline")).toBeVisible();
+      await bPanel.getByTestId("call-accept-video").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+    }
+
+    async function expectVideoCallMedia(a: User, b: User): Promise<void> {
+      for (const user of [a, b]) {
+        await expect
+          .poll(() => audioTracks(user.page), { timeout: 15_000 })
+          .toBeGreaterThan(0);
+        await expect(
+          panel(user.page).getByTestId("call-remote-video"),
+        ).toBeVisible();
+        await expect(
+          panel(user.page).getByTestId("call-local-video"),
+        ).toBeVisible();
+      }
+    }
+
+    test("video call with video", async ({ browser }) => {
+      const a = await openUser(browser, undefined, true);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, undefined, true);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await startVideoCall(a, b);
+      await expectVideoCallMedia(a, b);
+      await expectGrowing(a.page, "audio");
+      await expectGrowing(b.page, "audio");
+      await expectGrowing(a.page, "video");
+      await expectGrowing(b.page, "video");
+    });
+
+    test("video call, accept audio only", async ({ browser }) => {
+      const a = await openUser(browser, undefined, true);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, undefined, true);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await a.page.getByTestId("chat-menu").click();
+      await a.page.getByTestId("chat-menu-video-call").click();
+      const bPanel = panel(b.page);
+      await expect(bPanel.getByTestId("call-accept-video")).toBeVisible();
+      await expect(bPanel.getByTestId("call-accept-audio")).toBeVisible();
+      await expect(bPanel.getByTestId("call-decline")).toBeVisible();
+      await bPanel.getByTestId("call-accept-audio").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(a.page).getByTestId("call-notice")).toHaveText(
+        strings.en.callVideoDeclined,
+      );
+      expect(
+        await b.page.evaluate(() => {
+          const instrumentation = window as typeof window & {
+            __gum: MediaStreamConstraints[];
+          };
+          return instrumentation.__gum.some((constraints) =>
+            Boolean(constraints.video),
+          );
+        }),
+      ).toBe(false);
+      for (const user of [a, b]) {
+        await expect
+          .poll(() => audioTracks(user.page), { timeout: 15_000 })
+          .toBeGreaterThan(0);
+        await expectGrowing(user.page, "audio");
+      }
+    });
+
+    test("camera off and on", async ({ browser }) => {
+      const a = await openUser(browser, undefined, true);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, undefined, true);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await startVideoCall(a, b);
+      await expectVideoCallMedia(a, b);
+      const camera = panel(a.page).getByTestId("call-camera");
+      await camera.click();
+      await expect(camera).toHaveAttribute("aria-pressed", "true");
+      await expect(panel(b.page).getByTestId("call-video-placeholder"), {
+        timeout: 8_000,
+      }).toBeVisible();
+      await camera.click();
+      await expect(camera).toHaveAttribute("aria-pressed", "false");
+      await expect(panel(b.page).getByTestId("call-remote-video"), {
+        timeout: 8_000,
+      }).toBeVisible();
+      await expectGrowing(b.page, "video");
     });
   });
 });
