@@ -1783,8 +1783,17 @@ test.describe("real browser chat", () => {
       ).toHaveCount(1);
 
       await user.page.locator(".message-list").evaluate((list) => {
-        list.scrollTop = list.scrollHeight / 2;
+        list.scrollTop = list.scrollHeight;
       });
+      await user.page.locator(".message-list").evaluate(
+        (list) =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => {
+              list.scrollTop = list.scrollHeight / 2;
+              requestAnimationFrame(() => resolve());
+            }),
+          ),
+      );
       await expect(floatingDate).toHaveCSS("opacity", "1");
       await expect(floatingDate).toHaveText(today);
       await expect(
