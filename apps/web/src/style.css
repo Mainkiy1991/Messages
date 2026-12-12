@@ -1459,15 +1459,6 @@ body:has(.call-window) {
   max-width: 75%;
   min-width: 0;
 }
-.message-actions {
-  position: absolute;
-  top: -24px;
-  right: 6px;
-  z-index: 2;
-  display: flex;
-  gap: 4px;
-  pointer-events: none;
-}
 .message-row.in {
   align-self: flex-start;
 }
@@ -1479,6 +1470,52 @@ body:has(.call-window) {
   align-self: center;
   max-width: 100%;
   min-width: 0;
+}
+.message-row.active .message {
+  outline: 2px solid #5145cd;
+  outline-offset: 2px;
+}
+.message-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(0, 0, 0, 0.2);
+}
+.message-menu {
+  position: fixed;
+  z-index: 71;
+  padding: 6px;
+  border: 1px solid #d7dae3;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 8px 24px #252a4026;
+}
+.message-menu-item {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #202333;
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.message-menu-item:hover,
+.message-menu-item:focus-visible {
+  background: #efeffa;
+  color: #5145cd;
+}
+.message-menu-delete {
+  color: var(--danger-text);
+}
+.message-menu-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
 }
 .message small {
   display: block;
@@ -1498,34 +1535,6 @@ body:has(.call-window) {
 .message-editing {
   outline: 2px solid #796ff0;
   outline-offset: 2px;
-}
-.message-edit {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #5145cd;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-}
-.message-row.active .message-edit {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: hover) {
-  .message-row:hover .message-edit {
-    opacity: 1;
-    pointer-events: auto;
-  }
 }
 .message-edit-icon {
   width: 15px;
@@ -1552,31 +1561,6 @@ body:has(.call-window) {
   flex: 0 0 auto;
   padding: 4px 8px;
   white-space: nowrap;
-}
-.message-delete {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: #5145cd;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-}
-.message-edit,
-.message-delete {
-  background: white;
-  border: 1px solid #e4e6ee;
-  border-radius: 50%;
-  box-shadow: 0 2px 6px #252a4026;
 }
 .message-row.active .message-delete {
   opacity: 1;

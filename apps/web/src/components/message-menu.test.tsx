@@ -1,0 +1,22 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { MessageMenu } from "./message-menu.js";
+
+describe("MessageMenu", () => {
+  it("renders a menu with accessible menuitem buttons", () => {
+    const html = renderToStaticMarkup(
+      <MessageMenu
+        position={{ left: 40, top: 100, width: 280 }}
+        items={["copy", "edit", "delete"]}
+        labels={{ copy: "Копировать", edit: "Изменить", delete: "Удалить" }}
+        onAction={() => undefined}
+        onBackdrop={() => undefined}
+      />,
+    );
+    expect(html).toContain('role="menu"');
+    expect(html.match(/role="menuitem"/gu)?.length).toBe(3);
+    expect(html).toContain("Копировать");
+    expect(html).toContain("Изменить");
+    expect(html).toContain("Удалить");
+  });
+});
