@@ -2565,9 +2565,7 @@ test.describe("real browser chat", () => {
     await expect(b.page.getByRole("menu")).toHaveCount(0);
 
     await ownRow.getByTestId("message").click();
-    await a.page.locator(".message-list").evaluate((list) => {
-      list.scrollTop = list.scrollHeight;
-    });
+    await a.page.locator(".message-list").dispatchEvent("scroll");
     await expect(a.page.getByRole("menu")).toHaveCount(0);
   });
 
