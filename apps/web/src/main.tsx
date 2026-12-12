@@ -102,6 +102,7 @@ import {
 import { NotificationsView } from "./components/notifications-screen.js";
 import { formatDayLabel, needsDaySeparator } from "./day-label.js";
 import {
+  computeFloatingDay,
   createFloatingDayHideTimer,
   shouldShowFloatingDay,
 } from "./floating-day.js";
@@ -216,6 +217,7 @@ function App() {
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
   const [floatingDayLabel, setFloatingDayLabel] = useState("");
+  const [floatingDayOffset, setFloatingDayOffset] = useState(0);
   const [floatingDayVisible, setFloatingDayVisible] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileChatOpened, setProfileChatOpened] = useState(false);
@@ -1117,26 +1119,71 @@ function App() {
     let animationFrame: number | null = null;
     let previousScrollTop = list.scrollTop;
     let shouldUpdateFloatingDate = false;
-    const hideTimer = createFloatingDayHideTimer(() =>
-      setFloatingDayVisible(false),
-    );
+    const clearCoveredSeparators = () => {
+      list
+        .querySelectorAll<HTMLElement>(
+          '[data-testid="day-separator"][data-covered="true"]',
+        )
+        .forEach((separator) => separator.removeAttribute("data-covered"));
+    };
+    const hideTimer = createFloatingDayHideTimer(() => {
+      setFloatingDayVisible(false);
+      setFloatingDayOffset(0);
+      clearCoveredSeparators();
+    });
+    const hideFloatingDate = () => {
+      hideTimer.cancel();
+      setFloatingDayVisible(false);
+      setFloatingDayOffset(0);
+      clearCoveredSeparators();
+    };
+    hideFloatingDate();
     setFloatingDayVisible(false);
 
     const updateFloatingDate = () => {
       animationFrame = null;
-      if (list.scrollHeight <= list.clientHeight) return;
+      if (list.scrollHeight <= list.clientHeight) {
+        hideFloatingDate();
+        return;
+      }
 
-      const listTop = list.getBoundingClientRect().top;
-      const row = Array.from(
-        list.querySelectorAll<HTMLElement>(
-          '[data-testid="message-row"][data-created-at]',
-        ),
-      ).find((candidate) => candidate.getBoundingClientRect().bottom > listTop);
-      if (!row) return;
-
-      setFloatingDayLabel(
-        formatDayLabel(row.dataset.createdAt ?? "", language, new Date()),
+      const separators = Array.from(
+        list.querySelectorAll<HTMLElement>('[data-testid="day-separator"]'),
       );
+      const floatingLabel = list.querySelector<HTMLElement>(
+        ".floating-day-label",
+      );
+      const floatingText = list.querySelector<HTMLElement>(
+        ".floating-day-label > span",
+      );
+      if (!floatingLabel || !floatingText) {
+        hideFloatingDate();
+        return;
+      }
+      const floatTop = floatingLabel.getBoundingClientRect().top;
+      const floatHeight = floatingText.getBoundingClientRect().height;
+      const result = computeFloatingDay(
+        separators.map((separator) => ({
+          top: separator.getBoundingClientRect().top,
+          label: separator.textContent?.trim() ?? "",
+        })),
+        floatTop,
+        floatHeight,
+      );
+      if (!result) {
+        hideFloatingDate();
+        return;
+      }
+
+      separators.forEach((separator, index) => {
+        if (index === result.index) {
+          separator.setAttribute("data-covered", "true");
+        } else {
+          separator.removeAttribute("data-covered");
+        }
+      });
+      setFloatingDayLabel(result.label);
+      setFloatingDayOffset(result.offset);
       setFloatingDayVisible(true);
       hideTimer.schedule();
     };
@@ -1154,14 +1201,12 @@ function App() {
       ) {
         floatingDayProgrammaticScrollRef.current = null;
         shouldUpdateFloatingDate = false;
-        hideTimer.cancel();
-        setFloatingDayVisible(false);
+        hideFloatingDate();
       } else if (shouldShowFloatingDay(previousTop, currentScrollTop)) {
         shouldUpdateFloatingDate = true;
       } else if (currentScrollTop > previousTop) {
         shouldUpdateFloatingDate = false;
-        hideTimer.cancel();
-        setFloatingDayVisible(false);
+        hideFloatingDate();
       }
       if (animationFrame !== null) return;
       animationFrame = requestAnimationFrame(() => {
@@ -1177,6 +1222,7 @@ function App() {
       list.removeEventListener("scroll", handleScroll);
       if (animationFrame !== null) cancelAnimationFrame(animationFrame);
       hideTimer.dispose();
+      clearCoveredSeparators();
     };
   }, [activeMessages, activePeer, language]);
   const errorText = (code: string) =>
@@ -2587,7 +2633,13 @@ function App() {
                         data-testid="floating-day-label"
                         aria-hidden={!floatingDayVisible}
                       >
-                        <span>{floatingDayLabel}</span>
+                        <span
+                          style={{
+                            transform: `translate(-50%, ${floatingDayOffset}px)`,
+                          }}
+                        >
+                          {floatingDayLabel}
+                        </span>
                       </div>
                       {activeChat?.hasMore && !isClearedChat(activeChat) && (
                         <button
