@@ -13,4 +13,15 @@ describe("web document translation settings", () => {
       /<meta\b(?=[^>]*\bname="google")(?=[^>]*\bcontent="notranslate")[^>]*\/?>/u,
     );
   });
+
+  it("resizes the content when the on-screen keyboard opens", async () => {
+    const html = await readFile(
+      new URL("../../index.html", import.meta.url),
+      "utf8",
+    );
+
+    expect(html).toMatch(
+      /<meta\b(?=[^>]*\bname="viewport")(?=[^>]*\bcontent="[^"]*\binteractive-widget=resizes-content\b)[^>]*\/?>/u,
+    );
+  });
 });

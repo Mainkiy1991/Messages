@@ -263,6 +263,9 @@ function App() {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const suppressMessageMenuOpenUntilRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  useLayoutEffect(() => {
+    resizeComposer();
+  }, [draft]);
   const wasNearBottomRef = useRef(true);
   const floatingDayProgrammaticScrollRef = useRef<{
     top: number;
@@ -2931,12 +2934,9 @@ function App() {
                         ref={composerRef}
                         value={draft}
                         data-testid="message-input"
+                        rows={1}
                         maxLength={4000}
-                        onChange={(event) => {
-                          setDraft(event.target.value);
-                          event.currentTarget.style.height = "auto";
-                          event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 130)}px`;
-                        }}
+                        onChange={(event) => setDraft(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === "Escape" && editState) {
                             event.preventDefault();
@@ -2952,14 +2952,41 @@ function App() {
                       />
                       <button
                         data-testid="send-message"
-                        className="primary"
+                        className="primary composer-send"
+                        aria-label={t.send}
                         disabled={
                           editState
                             ? !canSubmitEdit(editState, draft)
                             : !draft.trim()
                         }
                       >
-                        {t.send}
+                        {editState ? (
+                          <svg
+                            aria-hidden="true"
+                            focusable="false"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              d="m5 12 4 4L19 6"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth="2.5"
+                            />
+                          </svg>
+                        ) : (
+                          <svg
+                            aria-hidden="true"
+                            focusable="false"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              d="M2.5 21.5 22 12 2.5 2.5l2 8.1L16 12l-11.5 1.4-2 8.1Z"
+                              fill="currentColor"
+                            />
+                          </svg>
+                        )}
                       </button>
                     </form>
                   </>
