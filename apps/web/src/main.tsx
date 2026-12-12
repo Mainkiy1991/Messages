@@ -101,7 +101,10 @@ import {
 } from "./lib/push-browser.js";
 import { NotificationsView } from "./components/notifications-screen.js";
 import { formatDayLabel, needsDaySeparator } from "./day-label.js";
-import { createFloatingDayHideTimer } from "./floating-day.js";
+import {
+  createFloatingDayHideTimer,
+  shouldShowFloatingDay,
+} from "./floating-day.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -252,6 +255,7 @@ function App() {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const wasNearBottomRef = useRef(true);
+  const floatingDayProgrammaticScrollUntilRef = useRef(0);
   const previousPeerRef = useRef("");
   const preserveScrollRef = useRef(false);
   const chatHistoryRef = useRef(false);
@@ -1082,18 +1086,26 @@ function App() {
     if (!list) return;
     if (previousPeerRef.current !== activePeer) {
       previousPeerRef.current = activePeer;
+      if (list.scrollTop !== list.scrollHeight)
+        floatingDayProgrammaticScrollUntilRef.current = Date.now() + 100;
       list.scrollTop = list.scrollHeight;
       wasNearBottomRef.current = true;
       return;
     }
     if (preserveScrollRef.current) return;
-    if (wasNearBottomRef.current) list.scrollTop = list.scrollHeight;
+    if (wasNearBottomRef.current) {
+      if (list.scrollTop !== list.scrollHeight)
+        floatingDayProgrammaticScrollUntilRef.current = Date.now() + 100;
+      list.scrollTop = list.scrollHeight;
+    }
   }, [activePeer, activeMessages]);
   useEffect(() => {
     const list = messageListRef.current;
     if (!list) return;
 
     let animationFrame: number | null = null;
+    let previousScrollTop = list.scrollTop;
+    let shouldUpdateFloatingDate = false;
     const hideTimer = createFloatingDayHideTimer(() =>
       setFloatingDayVisible(false),
     );
@@ -1118,10 +1130,29 @@ function App() {
       hideTimer.schedule();
     };
     const handleScroll = () => {
+      const currentScrollTop = list.scrollTop;
+      const previousTop = previousScrollTop;
+      previousScrollTop = currentScrollTop;
       wasNearBottomRef.current =
         list.scrollHeight - list.scrollTop - list.clientHeight <= 80;
+      if (Date.now() < floatingDayProgrammaticScrollUntilRef.current) {
+        shouldUpdateFloatingDate = false;
+        hideTimer.cancel();
+        setFloatingDayVisible(false);
+      } else if (shouldShowFloatingDay(previousTop, currentScrollTop)) {
+        shouldUpdateFloatingDate = true;
+      } else if (currentScrollTop > previousTop) {
+        shouldUpdateFloatingDate = false;
+        hideTimer.cancel();
+        setFloatingDayVisible(false);
+      }
       if (animationFrame !== null) return;
-      animationFrame = requestAnimationFrame(updateFloatingDate);
+      animationFrame = requestAnimationFrame(() => {
+        animationFrame = null;
+        if (!shouldUpdateFloatingDate) return;
+        shouldUpdateFloatingDate = false;
+        updateFloatingDate();
+      });
     };
 
     list.addEventListener("scroll", handleScroll, { passive: true });
@@ -2556,9 +2587,14 @@ function App() {
                             );
                             requestAnimationFrame(() => {
                               const updated = messageListRef.current;
-                              if (updated)
-                                updated.scrollTop =
+                              if (updated) {
+                                const nextTop =
                                   oldTop + updated.scrollHeight - oldHeight;
+                                if (updated.scrollTop !== nextTop)
+                                  floatingDayProgrammaticScrollUntilRef.current =
+                                    Date.now() + 100;
+                                updated.scrollTop = nextTop;
+                              }
                               preserveScrollRef.current = false;
                               wasNearBottomRef.current = false;
                             });

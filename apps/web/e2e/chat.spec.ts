@@ -1702,6 +1702,12 @@ test.describe("real browser chat", () => {
     const b = await openUser(browser);
     const alice = await createAccount(a.page);
     const bob = await createAccount(b.page);
+    const c = await openUser(browser);
+    const charlie = await createAccount(c.page);
+    await openChat(c.page, alice.id);
+    for (let index = 1; index <= 25; index++) {
+      await send(c.page, `Short peer history ${index}`);
+    }
     await openChat(a.page, bob.id);
     await openChat(b.page, alice.id);
 
@@ -1776,6 +1782,45 @@ test.describe("real browser chat", () => {
       await expect(floatingDate).toHaveCSS("opacity", "0", {
         timeout: 2_000,
       });
+
+      await user.page.locator(".message-list").evaluate((list) => {
+        list.scrollTop = list.scrollHeight;
+      });
+      await expect(floatingDate).toHaveCSS("opacity", "0");
+      await user.page.locator(".message-list").evaluate((list) => {
+        list.scrollTop = 0;
+      });
+      await expect(floatingDate).toHaveCSS("opacity", "1");
+      await user.page.locator(".message-list").evaluate((list) => {
+        list.scrollTop = list.scrollHeight;
+      });
+      await expect(floatingDate).toHaveCSS("opacity", "0");
+
+      const userId = user === a ? alice.id : bob.id;
+      const sender = user === a ? b : a;
+      const incomingText = `Incoming while open to ${userId}`;
+      await openChat(sender.page, userId);
+      await send(sender.page, incomingText);
+      await expect(
+        user.page
+          .locator(".message-list .message-text")
+          .filter({ hasText: startsWithText(incomingText) }),
+      ).toBeVisible();
+      await expect(floatingDate).toHaveCSS("opacity", "0");
+
+      if (user === a) {
+        await openChat(user.page, charlie.id);
+        await expect(floatingDate).toHaveCSS("opacity", "0");
+      }
+
+      const outgoingText = `Outgoing while open to ${peerId}`;
+      await send(user.page, outgoingText);
+      await expect(
+        user.page
+          .locator(".message-list .message-text")
+          .filter({ hasText: startsWithText(outgoingText) }),
+      ).toBeVisible();
+      await expect(floatingDate).toHaveCSS("opacity", "0");
     }
   });
 

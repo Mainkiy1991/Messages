@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFloatingDayHideTimer } from "./floating-day.js";
+import {
+  createFloatingDayHideTimer,
+  shouldShowFloatingDay,
+} from "./floating-day.js";
+
+describe("shouldShowFloatingDay", () => {
+  it("shows only when the list moves upward", () => {
+    expect(shouldShowFloatingDay(100, 50)).toBe(true);
+    expect(shouldShowFloatingDay(50, 100)).toBe(false);
+    expect(shouldShowFloatingDay(50, 50)).toBe(false);
+  });
+});
 
 describe("createFloatingDayHideTimer", () => {
   afterEach(() => {
@@ -37,5 +48,17 @@ describe("createFloatingDayHideTimer", () => {
     timer.dispose();
     vi.advanceTimersByTime(1000);
     expect(onHide).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the scheduled hide", () => {
+    vi.useFakeTimers();
+    const onHide = vi.fn();
+    const timer = createFloatingDayHideTimer(onHide);
+
+    timer.schedule();
+    timer.cancel();
+    vi.advanceTimersByTime(1000);
+
+    expect(onHide).not.toHaveBeenCalled();
   });
 });
