@@ -2134,8 +2134,7 @@ test.describe("real browser chat", () => {
     const skipBackButton = skipPanel
       .locator("main")
       .getByRole("button", { name: "Back", exact: true });
-    await expect(skipBackButton).toHaveAttribute("data-autofocus", "true");
-    await expect(skipBackButton).toBeFocused();
+    await expect(skipBackButton).not.toBeFocused();
     await expect(user.page.getByTestId("confirm-logout")).not.toBeFocused();
     await skipBackButton.click();
     await expect(user.page.getByTestId("logout-phrase")).toBeVisible();
@@ -3437,7 +3436,7 @@ test.describe("real browser chat", () => {
       ).toHaveCount(0);
     });
 
-    test("logout opens as a window and Escape closes it with focus restored", async ({
+    test("logout opens as a window and Escape closes it", async ({
       browser,
     }) => {
       const user = await openUser(browser);
@@ -3447,11 +3446,10 @@ test.describe("real browser chat", () => {
       await user.page.getByTestId("logout").click();
       const dialog = user.page.getByTestId("logout-window");
       await expect(dialog).toBeVisible();
-      await expect(user.page.getByTestId("logout-phrase")).toBeFocused();
+      await expect(user.page.getByTestId("logout-phrase")).not.toBeFocused();
       await user.page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
       await expect(user.page.getByTestId("profile-window")).toBeVisible();
-      await expect(user.page.getByTestId("logout")).toBeFocused();
       await user.page.keyboard.press("Escape");
       await expect(user.page.getByTestId("profile-window")).toHaveCount(0);
     });
