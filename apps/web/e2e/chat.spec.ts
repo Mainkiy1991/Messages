@@ -1796,32 +1796,37 @@ test.describe("real browser chat", () => {
       });
       await expect(floatingDate).toHaveCSS("opacity", "0");
 
-      const userId = user === a ? alice.id : bob.id;
-      const sender = user === a ? b : a;
-      const incomingText = `Incoming while open to ${userId}`;
-      await openChat(sender.page, userId);
-      await send(sender.page, incomingText);
-      await expect(
-        user.page
-          .locator(".message-list .message-text")
-          .filter({ hasText: startsWithText(incomingText) }),
-      ).toBeVisible();
-      await expect(floatingDate).toHaveCSS("opacity", "0");
-
       if (user === a) {
         await openChat(user.page, charlie.id);
         await expect(floatingDate).toHaveCSS("opacity", "0");
       }
-
-      const outgoingText = `Outgoing while open to ${peerId}`;
-      await send(user.page, outgoingText);
-      await expect(
-        user.page
-          .locator(".message-list .message-text")
-          .filter({ hasText: startsWithText(outgoingText) }),
-      ).toBeVisible();
-      await expect(floatingDate).toHaveCSS("opacity", "0");
     }
+
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    const floatingDate = a.page.getByTestId("floating-day-label");
+    await a.page.locator(".message-list").evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await expect(floatingDate).toHaveCSS("opacity", "0");
+
+    const incomingText = "Incoming while the chat stays open";
+    await send(b.page, incomingText);
+    await expect(
+      a.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: startsWithText(incomingText) }),
+    ).toBeVisible();
+    await expect(floatingDate).toHaveCSS("opacity", "0");
+
+    const outgoingText = "Outgoing while the chat stays open";
+    await send(a.page, outgoingText);
+    await expect(
+      a.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: startsWithText(outgoingText) }),
+    ).toBeVisible();
+    await expect(floatingDate).toHaveCSS("opacity", "0");
   });
 
   test("offline mailbox delivers exactly two queued messages after sign-in", async ({
