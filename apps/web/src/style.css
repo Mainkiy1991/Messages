@@ -9,6 +9,7 @@
 }
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 body {
   margin: 0;
@@ -25,6 +26,9 @@ select {
 button {
   border-radius: 8px;
   cursor: pointer;
+}
+button:active:not(:disabled) {
+  opacity: 0.85;
 }
 :focus-visible {
   outline: 3px solid #796ff0;
@@ -188,6 +192,12 @@ header {
   gap: 8px;
 }
 .profile-me label {
+  width: 100%;
+  min-width: 0;
+  margin: 4px 0;
+  gap: 8px;
+}
+.profile-me-label {
   width: 100%;
   min-width: 0;
   margin: 4px 0;
@@ -607,7 +617,8 @@ h1 {
   margin: 0 0 24px;
   font-size: 1.7rem;
 }
-label {
+label,
+.profile-me-label {
   display: grid;
   gap: 8px;
   margin: 18px 0;

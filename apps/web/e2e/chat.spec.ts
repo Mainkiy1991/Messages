@@ -2527,6 +2527,7 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("profile-me")).toBeVisible();
     await a.page.getByTestId("profile-me").click();
     await expect(a.page.getByTestId("user-id")).toBeVisible();
+    await expect(a.page.getByText("My ID", { exact: true })).toBeVisible();
     await a.page.getByTestId("profile-back").click();
     await expect(a.page.getByTestId("logout")).toBeVisible();
     await a.page.getByTestId("logout").click();
