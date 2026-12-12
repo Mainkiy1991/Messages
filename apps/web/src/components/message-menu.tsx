@@ -6,13 +6,12 @@ export function MessageMenu({
   items,
   labels,
   onAction,
-  onBackdrop,
 }: {
   position: MessageMenuPosition;
   items: MessageMenuItem[];
   labels: { copy: string; edit: string; delete: string };
   onAction: (item: MessageMenuItem) => void;
-  onBackdrop: () => void;
+  onBackdrop?: () => void;
 }) {
   const style: CSSProperties = {
     left: position.left,
@@ -20,13 +19,12 @@ export function MessageMenu({
     width: position.width,
   };
   return (
-    <div className="message-menu-backdrop" onPointerDown={onBackdrop}>
+    <div className="message-menu-backdrop">
       <div
         className="message-menu"
         role="menu"
         data-testid="message-menu"
         style={style}
-        onPointerDown={(event) => event.stopPropagation()}
       >
         {items.map((item) => (
           <button

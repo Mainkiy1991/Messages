@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { computeMenuPosition, getMessageMenuItems } from "./message-menu.js";
+import {
+  computeMenuPosition,
+  getMessageMenuItems,
+  shouldSuppressMenuOpen,
+} from "./message-menu.js";
+
+describe("shouldSuppressMenuOpen", () => {
+  it("suppresses openings only before the deadline", () => {
+    expect(shouldSuppressMenuOpen(499, 500)).toBe(true);
+    expect(shouldSuppressMenuOpen(500, 500)).toBe(false);
+    expect(shouldSuppressMenuOpen(501, 500)).toBe(false);
+  });
+});
 
 describe("getMessageMenuItems", () => {
   it("returns copy for an incoming message", () => {

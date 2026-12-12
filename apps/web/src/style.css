@@ -1485,10 +1485,12 @@ body:has(.call-window) {
   inset: 0;
   z-index: 70;
   background: rgba(0, 0, 0, 0.2);
+  pointer-events: none;
 }
 .message-menu {
   position: fixed;
   z-index: 71;
+  pointer-events: auto;
   padding: 6px;
   border: 1px solid #d7dae3;
   border-radius: 12px;

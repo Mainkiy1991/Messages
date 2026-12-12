@@ -1646,6 +1646,21 @@ test.describe("real browser chat", () => {
     expect(
       await messageList.evaluate((list) => list.scrollTop),
     ).toBeGreaterThan(0);
+    const latestMessage = a.page
+      .locator('[data-testid="message"][data-direction="out"]')
+      .filter({ hasText: startsWithText("Long history message 15") });
+    await latestMessage.click();
+    await expect(a.page.getByTestId("message-menu")).toBeVisible();
+    const listBox = (await messageList.boundingBox())!;
+    const previousScrollTop = await messageList.evaluate(
+      (list) => list.scrollTop,
+    );
+    await a.page.mouse.move(listBox.x + listBox.width / 2, listBox.y + 24);
+    await a.page.mouse.wheel(0, -500);
+    await expect
+      .poll(() => messageList.evaluate((list) => list.scrollTop))
+      .not.toBe(previousScrollTop);
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
     await expect(
       a.page
         .locator('[data-testid="message"][data-direction="out"]')
@@ -2530,6 +2545,7 @@ test.describe("real browser chat", () => {
 
     await openChat(a.page, bob.id);
     await send(a.page, "Menu own copy text");
+    await send(a.page, "Menu other message");
     await openChat(b.page, alice.id);
     await expect(
       b.page
@@ -2553,6 +2569,28 @@ test.describe("real browser chat", () => {
     expect(await a.page.evaluate(() => navigator.clipboard.readText())).toBe(
       "Menu own copy text",
     );
+
+    const otherBubble = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^Menu other message/u })
+      .getByTestId("message");
+    await ownRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("message-menu")).toBeVisible();
+    const otherBubbleBox = await otherBubble.boundingBox();
+    expect(otherBubbleBox).not.toBeNull();
+    await a.page.mouse.move(
+      otherBubbleBox!.x + otherBubbleBox!.width / 2,
+      otherBubbleBox!.y + otherBubbleBox!.height / 2,
+    );
+    await a.page.mouse.down();
+    await a.page.mouse.up();
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+
+    await a.page.waitForTimeout(700);
+    await a.page.mouse.down();
+    await a.page.mouse.up();
+    await expect(a.page.getByTestId("message-menu")).toBeVisible();
+    await a.page.keyboard.press("Escape");
 
     const incomingRow = b.page
       .getByTestId("message-row")

@@ -59,6 +59,7 @@ import { MessageMenu } from "./components/message-menu.js";
 import {
   getMessageMenuItems,
   computeMenuPosition,
+  shouldSuppressMenuOpen,
   type MessageMenuPosition,
 } from "./message-menu.js";
 import { splitTextWithLinks } from "./linkify.js";
@@ -260,6 +261,7 @@ function App() {
   const controllerRef = useRef<ChatController | null>(null);
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
+  const suppressMessageMenuOpenUntilRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const wasNearBottomRef = useRef(true);
   const floatingDayProgrammaticScrollRef = useRef<{
@@ -1463,6 +1465,13 @@ function App() {
     event: React.MouseEvent<HTMLElement>,
     message: ChatMessage,
   ) {
+    if (
+      shouldSuppressMenuOpen(
+        performance.now(),
+        suppressMessageMenuOpenUntilRef.current,
+      )
+    )
+      return;
     const target = event.target;
     if (target instanceof Element && target.closest("a, button")) return;
     const selection = window.getSelection();
@@ -1503,15 +1512,32 @@ function App() {
         close();
       }
     };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest(".message-menu")) return;
+
+      const suppressUntil = performance.now() + 500;
+      suppressMessageMenuOpenUntilRef.current = suppressUntil;
+      window.setTimeout(() => {
+        if (suppressMessageMenuOpenUntilRef.current === suppressUntil) {
+          suppressMessageMenuOpenUntilRef.current = 0;
+        }
+      }, 500);
+      close();
+    };
     window.addEventListener("resize", close);
     window.addEventListener("orientationchange", close);
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, { capture: true });
     const list = messageListRef.current;
     list?.addEventListener("scroll", close, { passive: true });
     return () => {
       window.removeEventListener("resize", close);
       window.removeEventListener("orientationchange", close);
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, {
+        capture: true,
+      });
       list?.removeEventListener("scroll", close);
     };
   }, [messageMenu]);
@@ -3099,7 +3125,6 @@ function App() {
                   cleared: Boolean(isClearedChat(activeChat)),
                 })}
                 labels={{ copy: t.copy, edit: t.edit, delete: t.delete }}
-                onBackdrop={closeMessageMenu}
                 onAction={(item) => {
                   const message = messageMenu.message;
                   closeMessageMenu();
