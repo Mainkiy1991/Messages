@@ -3,12 +3,15 @@ export type MessageMenuItem = "copy" | "edit" | "delete";
 export function getMessageMenuItems(input: {
   direction: "in" | "out";
   deleted: boolean;
+  hasText: boolean;
+  decryptFailed: boolean;
   canEdit: boolean;
   canDelete: boolean;
   cleared: boolean;
 }): MessageMenuItem[] {
   if (input.deleted || input.cleared) return [];
-  const items: MessageMenuItem[] = ["copy"];
+  const items: MessageMenuItem[] = [];
+  if (!input.decryptFailed && input.hasText) items.push("copy");
   if (input.direction === "out" && input.canEdit) items.push("edit");
   if (input.direction === "out" && input.canDelete) items.push("delete");
   return items;

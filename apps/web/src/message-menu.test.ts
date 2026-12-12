@@ -7,6 +7,8 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "in",
         deleted: false,
+        hasText: true,
+        decryptFailed: false,
         canEdit: false,
         canDelete: false,
         cleared: false,
@@ -19,6 +21,8 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "in",
         deleted: false,
+        hasText: true,
+        decryptFailed: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -31,6 +35,8 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "out",
         deleted: false,
+        hasText: true,
+        decryptFailed: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -43,6 +49,8 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "out",
         deleted: false,
+        hasText: true,
+        decryptFailed: false,
         canEdit: false,
         canDelete: true,
         cleared: false,
@@ -55,6 +63,8 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "out",
         deleted: true,
+        hasText: true,
+        decryptFailed: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -64,11 +74,55 @@ describe("getMessageMenuItems", () => {
       getMessageMenuItems({
         direction: "in",
         deleted: false,
+        hasText: true,
+        decryptFailed: false,
         canEdit: false,
         canDelete: false,
         cleared: true,
       }),
     ).toEqual([]);
+  });
+
+  it("keeps edit and delete for own undecryptable messages but not copy", () => {
+    expect(
+      getMessageMenuItems({
+        direction: "out",
+        deleted: false,
+        hasText: true,
+        decryptFailed: true,
+        canEdit: true,
+        canDelete: true,
+        cleared: false,
+      }),
+    ).toEqual(["edit", "delete"]);
+  });
+
+  it("returns no items for an incoming undecryptable message", () => {
+    expect(
+      getMessageMenuItems({
+        direction: "in",
+        deleted: false,
+        hasText: true,
+        decryptFailed: true,
+        canEdit: false,
+        canDelete: false,
+        cleared: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it("omits copy for a message with empty text", () => {
+    expect(
+      getMessageMenuItems({
+        direction: "out",
+        deleted: false,
+        hasText: false,
+        decryptFailed: false,
+        canEdit: true,
+        canDelete: true,
+        cleared: false,
+      }),
+    ).toEqual(["edit", "delete"]);
   });
 });
 

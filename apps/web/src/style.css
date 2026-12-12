@@ -1447,6 +1447,11 @@ body:has(.call-window) {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.message-link {
+  color: #5145cd;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
 .message.out {
   background: #eeedff;
   align-self: flex-end;
