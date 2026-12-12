@@ -242,8 +242,6 @@ function App() {
   const [presenceClock, setPresenceClock] = useState(Date.now());
   const pinErrorTimerRef = useRef<number | null>(null);
   const profileCopyTimerRef = useRef<number | null>(null);
-  const logoutDialogRef = useRef<HTMLDivElement | null>(null);
-  const logoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const idCopyTimerRef = useRef<number | null>(null);
   const idCopyRequestRef = useRef(0);
   const idCopyPendingRef = useRef(false);
@@ -476,16 +474,6 @@ function App() {
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [profileOpen, showForgotPinConfirmation]);
-
-  useEffect(() => {
-    if (!showLogoutConfirmation) return;
-    const focusTarget =
-      logoutDialogRef.current?.querySelector<HTMLElement>("[data-autofocus]");
-    focusTarget?.focus();
-    return () => {
-      if (profileOpen) logoutTriggerRef.current?.focus();
-    };
-  }, [profileOpen, showLogoutConfirmation, showLogoutSkipWarning]);
 
   useEffect(() => {
     const updateVisibility = () => controllerRef.current?.visibilityChanged();
@@ -1874,7 +1862,6 @@ function App() {
                         </button>
                         <button
                           data-testid="logout"
-                          ref={logoutTriggerRef}
                           className="danger profile-item profile-logout"
                           onClick={openLogoutCheck}
                         >
@@ -2795,7 +2782,6 @@ function App() {
             )}
             {showLogoutConfirmation && !showLogoutSkipWarning && (
               <div
-                ref={logoutDialogRef}
                 className="contacts-overlay logout-window"
                 role="dialog"
                 aria-modal="true"
@@ -2835,7 +2821,6 @@ function App() {
                   <label>
                     {t.phrase}
                     <textarea
-                      data-autofocus
                       data-testid="logout-phrase"
                       rows={4}
                       value={logoutPhrase}
@@ -2882,7 +2867,6 @@ function App() {
             )}
             {showLogoutConfirmation && showLogoutSkipWarning && (
               <div
-                ref={logoutDialogRef}
                 className="contacts-overlay logout-window"
                 role="dialog"
                 aria-modal="true"
@@ -2926,11 +2910,7 @@ function App() {
                   >
                     {t.logoutSkipConfirm}
                   </button>
-                  <button
-                    className="secondary"
-                    data-autofocus
-                    onClick={backToLogoutCheck}
-                  >
+                  <button className="secondary" onClick={backToLogoutCheck}>
                     {t.back}
                   </button>
                 </main>
