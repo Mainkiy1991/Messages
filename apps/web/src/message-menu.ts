@@ -1,5 +1,9 @@
 export type MessageMenuItem = "copy" | "edit" | "delete";
 
+export function shouldSuppressMenuOpen(now: number, suppressUntil: number) {
+  return now < suppressUntil;
+}
+
 export function getMessageMenuItems(input: {
   direction: "in" | "out";
   deleted: boolean;
