@@ -1684,6 +1684,48 @@ test.describe("real browser chat", () => {
       .toBeLessThanOrEqual(48);
   });
 
+  test("keeps the seed phrase confirmation reachable on a short viewport", async ({
+    browser,
+  }) => {
+    const user = await openUser(browser);
+    await user.page.setViewportSize({ width: 360, height: 420 });
+    await showSeedPhrase(user.page);
+
+    const words = (
+      await user.page
+        .getByTestId("seed-phrase")
+        .locator("li > span:last-child")
+        .allTextContents()
+    ).map((word) => word.trim());
+    const verificationInputs = user.page.locator(
+      '[data-testid^="seed-answer-"]',
+    );
+    const count = await verificationInputs.count();
+    for (let index = 0; index < count; index++) {
+      const labelText = await verificationInputs
+        .nth(index)
+        .locator("xpath=..")
+        .innerText();
+      const position = Number(labelText.match(/#(\d+)/)?.[1]);
+      await verificationInputs.nth(index).fill(words[position - 1]!);
+    }
+    await user.page.getByLabel("I have saved the phrase").check();
+
+    const pageScroll = await user.page.evaluate(() => ({
+      scrollHeight: document.scrollingElement!.scrollHeight,
+      clientHeight: document.scrollingElement!.clientHeight,
+      bodyOverflow: getComputedStyle(document.body).overflow,
+    }));
+    expect(pageScroll.scrollHeight).toBeGreaterThan(pageScroll.clientHeight);
+    expect(pageScroll.bodyOverflow).not.toBe("hidden");
+
+    const confirmationButton = user.page.getByRole("button", {
+      name: "Finish account setup",
+    });
+    await confirmationButton.scrollIntoViewIfNeeded();
+    await expect(confirmationButton).toBeInViewport();
+  });
+
   test("keeps the composer visible with long history and restores the latest preview", async ({
     browser,
   }) => {

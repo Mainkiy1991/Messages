@@ -11,15 +11,19 @@
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
 }
-html,
 body {
-  height: 100%;
   margin: 0;
   min-width: 320px;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+html:has(.messenger),
+body:has(.messenger) {
+  height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
 }
-#root {
+html:has(.messenger) #root {
   height: 100%;
 }
 button,
