@@ -102,7 +102,14 @@ export function MyProfileView({
 
   return (
     <div className="profile-me">
-      <div className="profile-id">
+      <div
+        className="profile-id"
+        role="group"
+        aria-labelledby="profile-id-label"
+      >
+        <span className="profile-me-label" id="profile-id-label">
+          {strings.userId}
+        </span>
         <button
           className="contact-id-button"
           type="button"
