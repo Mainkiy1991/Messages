@@ -255,7 +255,10 @@ function App() {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const wasNearBottomRef = useRef(true);
-  const floatingDayProgrammaticScrollUntilRef = useRef(0);
+  const floatingDayProgrammaticScrollRef = useRef<{
+    top: number;
+    expiresAt: number;
+  } | null>(null);
   const previousPeerRef = useRef("");
   const preserveScrollRef = useRef(false);
   const chatHistoryRef = useRef(false);
@@ -1086,17 +1089,25 @@ function App() {
     if (!list) return;
     if (previousPeerRef.current !== activePeer) {
       previousPeerRef.current = activePeer;
-      if (list.scrollTop !== list.scrollHeight)
-        floatingDayProgrammaticScrollUntilRef.current = Date.now() + 100;
-      list.scrollTop = list.scrollHeight;
+      const nextTop = list.scrollHeight;
+      if (list.scrollTop !== nextTop)
+        floatingDayProgrammaticScrollRef.current = {
+          top: nextTop,
+          expiresAt: Date.now() + 100,
+        };
+      list.scrollTop = nextTop;
       wasNearBottomRef.current = true;
       return;
     }
     if (preserveScrollRef.current) return;
     if (wasNearBottomRef.current) {
-      if (list.scrollTop !== list.scrollHeight)
-        floatingDayProgrammaticScrollUntilRef.current = Date.now() + 100;
-      list.scrollTop = list.scrollHeight;
+      const nextTop = list.scrollHeight;
+      if (list.scrollTop !== nextTop)
+        floatingDayProgrammaticScrollRef.current = {
+          top: nextTop,
+          expiresAt: Date.now() + 100,
+        };
+      list.scrollTop = nextTop;
     }
   }, [activePeer, activeMessages]);
   useEffect(() => {
@@ -1135,7 +1146,13 @@ function App() {
       previousScrollTop = currentScrollTop;
       wasNearBottomRef.current =
         list.scrollHeight - list.scrollTop - list.clientHeight <= 80;
-      if (Date.now() < floatingDayProgrammaticScrollUntilRef.current) {
+      const programmaticScroll = floatingDayProgrammaticScrollRef.current;
+      if (
+        programmaticScroll &&
+        Date.now() < programmaticScroll.expiresAt &&
+        currentScrollTop === programmaticScroll.top
+      ) {
+        floatingDayProgrammaticScrollRef.current = null;
         shouldUpdateFloatingDate = false;
         hideTimer.cancel();
         setFloatingDayVisible(false);
@@ -2591,8 +2608,10 @@ function App() {
                                 const nextTop =
                                   oldTop + updated.scrollHeight - oldHeight;
                                 if (updated.scrollTop !== nextTop)
-                                  floatingDayProgrammaticScrollUntilRef.current =
-                                    Date.now() + 100;
+                                  floatingDayProgrammaticScrollRef.current = {
+                                    top: nextTop,
+                                    expiresAt: Date.now() + 100,
+                                  };
                                 updated.scrollTop = nextTop;
                               }
                               preserveScrollRef.current = false;
