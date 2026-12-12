@@ -2569,6 +2569,95 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByRole("menu")).toHaveCount(0);
   });
 
+  test("links message URLs without opening the message menu", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await b.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await b.context.route("https://example.com/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<title>stub</title>",
+      }),
+    );
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+
+    await openChat(a.page, bob.id);
+    await send(a.page, "смотри https://example.com/test.");
+    await openChat(b.page, alice.id);
+
+    const incomingRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^смотри https:\/\/example\.com\/test\./u });
+    const link = incomingRow.getByRole("link");
+    await expect(link).toHaveAttribute("href", "https://example.com/test");
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", /noopener/u);
+    await expect(link).toHaveAttribute("rel", /noreferrer/u);
+    await expect(link).toHaveAttribute("referrerpolicy", "no-referrer");
+
+    const [openedPage] = await Promise.all([
+      b.context.waitForEvent("page"),
+      link.click(),
+    ]);
+    await expect(openedPage).toHaveURL("https://example.com/test");
+    await expect(b.page.getByRole("menu")).toHaveCount(0);
+    await openedPage.close();
+
+    const textPosition = await incomingRow
+      .locator(".message-text")
+      .evaluate((element) => {
+        const textNode = element.firstChild;
+        if (!(textNode instanceof Text)) {
+          throw new Error("Message text does not start with a text node");
+        }
+        const range = document.createRange();
+        range.setStart(textNode, 0);
+        range.setEnd(textNode, "смотри".length);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+    await b.page.mouse.click(textPosition.x, textPosition.y);
+    await expect(b.page.getByRole("menu")).toBeVisible();
+    await b.page.keyboard.press("Escape");
+
+    await send(a.page, "https://example.com/only.");
+    const incomingLinkRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^https:\/\/example\.com\/only\./u });
+    await expect(incomingLinkRow.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://example.com/only",
+    );
+    await incomingLinkRow.getByTestId("message-status").click();
+    await expect(b.page.getByTestId("message-menu-copy")).toBeVisible();
+    await b.page.getByTestId("message-menu-copy").click();
+    expect(await b.page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "https://example.com/only.",
+    );
+
+    const ownLinkRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^https:\/\/example\.com\/only\./u });
+    await ownLinkRow.getByTestId("message-status").click();
+    await expect(a.page.getByTestId("message-menu-edit")).toBeVisible();
+    await a.page.getByTestId("message-menu-edit").click();
+    await a.page
+      .getByTestId("message-input")
+      .fill("https://example.com/only/edited");
+    await a.page.getByTestId("send-message").click();
+    const updatedLinkRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^https:\/\/example\.com\/only\/edited/u });
+    await expect(updatedLinkRow.getByRole("link")).toHaveAttribute(
+      "href",
+      "https://example.com/only/edited",
+    );
+  });
+
   test("edits a sent message from the message menu and marks it for both users", async ({
     browser,
   }) => {

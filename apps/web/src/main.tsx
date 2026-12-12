@@ -61,6 +61,7 @@ import {
   computeMenuPosition,
   type MessageMenuPosition,
 } from "./message-menu.js";
+import { splitTextWithLinks } from "./linkify.js";
 import { DevicesPanel } from "./components/devices-panel.js";
 import { MyProfileView } from "./components/my-profile-screen.js";
 import { SingleLineField } from "./components/single-line-field.js";
@@ -1471,14 +1472,12 @@ function App() {
     const items = getMessageMenuItems({
       direction: message.direction,
       deleted: Boolean(message.deleted),
+      hasText: Boolean(message.text.trim()),
+      decryptFailed: Boolean(message.decryptFailed),
       canEdit: canEditMessage(message, userId) && !editState,
       canDelete: canDeleteMessage(message) && !editState,
       cleared: Boolean(isClearedChat(activeChat)),
     });
-    if (items.length === 0 || (message.decryptFailed && items.includes("copy")))
-      return;
-    if (!message.deleted && !message.text.trim() && !message.decryptFailed)
-      items.splice(items.indexOf("copy"), 1);
     if (items.length === 0) return;
 
     const rect = event.currentTarget.getBoundingClientRect();
@@ -2811,7 +2810,23 @@ function App() {
                                 ) : message.decryptFailed ? (
                                   t.decryptFailed
                                 ) : (
-                                  message.text
+                                  splitTextWithLinks(message.text).map(
+                                    (part, index) =>
+                                      part.type === "link" && part.href ? (
+                                        <a
+                                          key={index}
+                                          href={part.href}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          referrerPolicy="no-referrer"
+                                          className="message-link"
+                                        >
+                                          {part.value}
+                                        </a>
+                                      ) : (
+                                        part.value
+                                      ),
+                                  )
                                 )}
                               </div>
                               <small data-testid="message-status">
@@ -3075,18 +3090,14 @@ function App() {
                 items={getMessageMenuItems({
                   direction: messageMenu.message.direction,
                   deleted: Boolean(messageMenu.message.deleted),
+                  hasText: Boolean(messageMenu.message.text.trim()),
+                  decryptFailed: Boolean(messageMenu.message.decryptFailed),
                   canEdit:
                     canEditMessage(messageMenu.message, userId) && !editState,
                   canDelete:
                     canDeleteMessage(messageMenu.message) && !editState,
                   cleared: Boolean(isClearedChat(activeChat)),
-                }).filter(
-                  (item) =>
-                    item !== "copy" ||
-                    (!messageMenu.message.deleted &&
-                      !messageMenu.message.decryptFailed &&
-                      Boolean(messageMenu.message.text.trim())),
-                )}
+                })}
                 labels={{ copy: t.copy, edit: t.edit, delete: t.delete }}
                 onBackdrop={closeMessageMenu}
                 onAction={(item) => {
