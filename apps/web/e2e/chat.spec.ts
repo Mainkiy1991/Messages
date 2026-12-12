@@ -1510,7 +1510,7 @@ test.describe("real browser chat", () => {
     await expect(second.page.getByTestId("unread-count")).toHaveCount(0);
   });
 
-  test("message buttons appear on keyboard focus only (focus-visible)", async ({
+  test("message menu exposes copy, edit and delete items", async ({
     browser,
   }) => {
     const a = await openUser(browser);
@@ -1528,40 +1528,14 @@ test.describe("real browser chat", () => {
     const row = a.page
       .getByTestId("message-row")
       .filter({ hasText: startsWithText(messageText) });
-    const edit = row.getByTestId("edit-message");
-    const remove = row.getByTestId("delete-message");
-    await expect(edit).toBeVisible();
-    await a.page.mouse.move(0, 0);
-    await expect
-      .poll(() => edit.evaluate((element) => getComputedStyle(element).opacity))
-      .toBe("0");
-
-    await a.page.getByTestId("chat-menu").focus();
-    let focusedEdit = false;
-    for (let index = 0; index < 10; index += 1) {
-      await a.page.keyboard.press("Tab");
-      focusedEdit = await a.page.evaluate(
-        () =>
-          document.activeElement?.getAttribute("data-testid") ===
-          "edit-message",
-      );
-      if (focusedEdit) break;
-    }
-    expect(focusedEdit).toBe(true);
-    await expect
-      .poll(() => edit.evaluate((element) => getComputedStyle(element).opacity))
-      .toBe("1");
-
-    await a.page.keyboard.press("Tab");
-    await expect(remove).toBeFocused();
-    await expect
-      .poll(() =>
-        remove.evaluate((element) => getComputedStyle(element).opacity),
-      )
-      .toBe("1");
-    await expect
-      .poll(() => edit.evaluate((element) => getComputedStyle(element).opacity))
-      .toBe("0");
+    await row.getByTestId("message").click();
+    await expect(a.page.getByRole("menu")).toBeVisible();
+    await expect(a.page.getByRole("menuitem")).toHaveCount(3);
+    await expect(a.page.getByTestId("message-menu-copy")).toHaveText("Copy");
+    await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
+    await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
+      "Delete",
+    );
   });
 
   test("shows the empty saved messages row first with a hint", async ({
@@ -2545,7 +2519,59 @@ test.describe("real browser chat", () => {
     expect(alice.id).toHaveLength(64);
   });
 
-  test("edits a sent message from the hover pencil and marks it for both users", async ({
+  test("opens message menus for own and incoming bubbles", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await a.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+
+    await openChat(a.page, bob.id);
+    await send(a.page, "Menu own copy text");
+    await openChat(b.page, alice.id);
+    await expect(
+      b.page
+        .getByTestId("message-row")
+        .filter({ hasText: /^Menu own copy text/u }),
+    ).toBeVisible();
+
+    const ownRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^Menu own copy text/u });
+    await ownRow.getByTestId("message").click();
+    await expect(a.page.getByRole("menu")).toBeVisible();
+    await expect(a.page.getByRole("menuitem")).toHaveCount(3);
+    await expect(a.page.getByTestId("edit-message")).toHaveCount(0);
+    await expect(a.page.getByTestId("delete-message")).toHaveCount(0);
+    await a.page.keyboard.press("Escape");
+    await expect(a.page.getByRole("menu")).toHaveCount(0);
+
+    await ownRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-copy").click();
+    expect(await a.page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "Menu own copy text",
+    );
+
+    const incomingRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: /^Menu own copy text/u });
+    await incomingRow.getByTestId("message").click();
+    await expect(b.page.getByRole("menuitem")).toHaveCount(1);
+    await expect(b.page.getByTestId("message-menu-copy")).toBeVisible();
+
+    await b.page.mouse.click(5, 5);
+    await expect(b.page.getByRole("menu")).toHaveCount(0);
+
+    await ownRow.getByTestId("message").click();
+    await a.page.locator(".message-list").evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await expect(a.page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("edits a sent message from the message menu and marks it for both users", async ({
     browser,
   }) => {
     const a = await openUser(browser);
@@ -2572,33 +2598,15 @@ test.describe("real browser chat", () => {
     await expect(firstBubble).toHaveAttribute("data-status", "read");
     await expect(widthBubble).toHaveAttribute("data-status", "read");
 
-    // The pencil overlays the bubble's top edge.
-    const pencil = firstRow.getByTestId("edit-message");
-    const opacity = () =>
-      pencil.evaluate((element) => getComputedStyle(element).opacity);
     const outline = (locator: typeof firstBubble) =>
       locator.evaluate((element) => getComputedStyle(element).outlineStyle);
-    // The hover-only pencil stays in the DOM but is invisible until hovered.
-    expect(await opacity()).toBe("0");
-    await firstBubble.hover();
-    await expect.poll(opacity).toBe("1");
-
-    // Icon only: no caption, a 32x32 hit area and a 14-16px icon.
-    expect((await pencil.innerText()).trim()).toBe("");
-    expect(await pencil.getAttribute("aria-label")).toBe("Edit");
-    const pencilBox = (await pencil.boundingBox())!;
-    expect(pencilBox.width).toBeGreaterThanOrEqual(32);
-    expect(pencilBox.height).toBeGreaterThanOrEqual(32);
-    const iconSize = await pencil
-      .locator("svg")
-      .evaluate((icon) => Number.parseFloat(getComputedStyle(icon).width));
-    expect(iconSize).toBeGreaterThanOrEqual(14);
-    expect(iconSize).toBeLessThanOrEqual(16);
 
     // The draft written before the edit comes back when the mode is left.
     await a.page.getByTestId("message-input").fill("draft to keep");
-    await firstBubble.hover();
-    await pencil.click();
+    await firstBubble.click();
+    await expect(a.page.getByTestId("message-menu")).toBeVisible();
+    await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
+    await a.page.getByTestId("message-menu-edit").click();
     await expect(a.page.getByTestId("edit-banner")).toContainText(
       "Editing message",
     );
@@ -2618,8 +2626,8 @@ test.describe("real browser chat", () => {
 
     // Empty and unchanged text cannot be sent.
     await a.page.getByTestId("message-input").fill("");
-    await firstBubble.hover();
-    await pencil.click();
+    await firstBubble.click();
+    await a.page.getByTestId("message-menu-edit").click();
     await expect(a.page.getByTestId("edit-banner")).toBeVisible();
     await expect(a.page.getByTestId("send-message")).toBeDisabled();
     await a.page.getByTestId("message-input").fill("");
@@ -2698,43 +2706,20 @@ test.describe("real browser chat", () => {
     const plainBox = (await plainBubble.boundingBox())!;
     expect(editedBox.width).toBeLessThanOrEqual(plainBox.width + 1);
 
-    // Narrow screen: the pencil overlays the bubble's top edge without overflow.
+    // Narrow screen: opening the menu keeps it within 16px of the viewport.
     await a.page.setViewportSize({ width: 360, height: 640 });
-    await editedBubble.hover();
-    const editedPencil = editedRow.getByTestId("edit-message");
-    await expect
-      .poll(() =>
-        editedPencil.evaluate((element) => getComputedStyle(element).opacity),
-      )
-      .toBe("1");
-    const narrowPencil = (await editedPencil.boundingBox())!;
-    const narrowBubble = (await editedBubble.boundingBox())!;
+    await editedBubble.click();
+    const narrowMenu = a.page.getByTestId("message-menu");
+    await expect(narrowMenu).toBeVisible();
+    const narrowMenuBox = (await narrowMenu.boundingBox())!;
     const conversation = (await a.page.locator(".conversation").boundingBox())!;
-    const messageList = a.page.locator(".message-list");
-    const messageListBox = (await messageList.boundingBox())!;
-    expect(narrowPencil.x).toBeGreaterThanOrEqual(conversation.x);
-    expect(narrowPencil.x + narrowPencil.width).toBeLessThanOrEqual(
+    expect(narrowMenuBox.x).toBeGreaterThanOrEqual(conversation.x);
+    expect(narrowMenuBox.x + narrowMenuBox.width).toBeLessThanOrEqual(
       conversation.x + conversation.width,
     );
-    const pencilCenterX = narrowPencil.x + narrowPencil.width / 2;
-    expect(pencilCenterX).toBeGreaterThanOrEqual(narrowBubble.x);
-    expect(pencilCenterX).toBeLessThanOrEqual(
-      narrowBubble.x + narrowBubble.width,
-    );
-    expect(narrowPencil.y).toBeLessThan(narrowBubble.y);
-    expect(narrowPencil.y + narrowPencil.height).toBeGreaterThan(
-      narrowBubble.y,
-    );
-    expect(narrowPencil.y + narrowPencil.height).toBeLessThanOrEqual(
-      narrowBubble.y + 10,
-    );
-    expect(narrowPencil.y).toBeGreaterThanOrEqual(messageListBox.y);
-    expect(narrowBubble.width / messageListBox.width).toBeLessThan(0.75);
-    expect(
-      await messageList.evaluate((list) => list.scrollWidth - list.clientWidth),
-    ).toBeLessThanOrEqual(0);
-
-    await editedPencil.click();
+    expect(narrowMenuBox.x).toBeGreaterThanOrEqual(8);
+    expect(narrowMenuBox.x + narrowMenuBox.width).toBeLessThanOrEqual(352);
+    await a.page.getByTestId("message-menu-edit").click();
     const banner = a.page.getByTestId("edit-banner");
     await expect(banner).toBeVisible();
     const bannerBox = (await banner.boundingBox())!;
@@ -2777,8 +2762,8 @@ test.describe("real browser chat", () => {
     const oldRow = a.page
       .getByTestId("message-row")
       .filter({ hasText: rowStart("Version with connection") });
-    await oldRow.getByTestId("message").hover();
-    await oldRow.getByTestId("edit-message").click();
+    await oldRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-edit").click();
     await expect(a.page.getByTestId("edit-banner")).toBeVisible();
     const edited = "Version without connection";
     await a.page.getByTestId("message-input").fill(edited);
@@ -2837,17 +2822,11 @@ test.describe("real browser chat", () => {
     const rows = a.page.locator('[data-testid="message-row"]');
     const rowWith = (text: string) => rows.filter({ hasText: rowStart(text) });
     const secretRow = rowWith("Secret to erase");
-    const basket = secretRow.getByTestId("delete-message");
-    /* The basket is icon-only and appears on hover of its own row. */
-    await expect(basket).toHaveCount(1);
-    expect((await basket.innerText()).trim()).toBe("");
-    expect(await basket.getAttribute("aria-label")).toBe("Delete message");
-    const opacity = (locator: typeof basket) =>
-      locator.evaluate((element) => getComputedStyle(element).opacity);
-    expect(await opacity(basket)).toBe("0");
-    await secretRow.getByTestId("message").hover();
-    await expect.poll(() => opacity(basket)).toBe("1");
-    await basket.click();
+    await secretRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
+      "Delete",
+    );
+    await a.page.getByTestId("message-menu-delete").click();
 
     /* Nothing is erased before the confirmation. */
     const confirm = a.page.getByTestId("delete-confirm");
@@ -2926,8 +2905,8 @@ test.describe("real browser chat", () => {
     const row = a.page
       .locator('[data-testid="message-row"]')
       .filter({ hasText: /^Saved-only note/u });
-    await row.getByTestId("message").hover();
-    await row.getByTestId("delete-message").click();
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-delete").click();
 
     const confirmation = a.page.getByTestId("delete-confirm");
     await expect(confirmation).toBeVisible();
@@ -2959,8 +2938,8 @@ test.describe("real browser chat", () => {
 
     const rows = a.page.locator('[data-testid="message-row"]');
     const rowWith = (text: string) => rows.filter({ hasText: rowStart(text) });
-    await rowWith("Erased while away").getByTestId("message").hover();
-    await rowWith("Erased while away").getByTestId("delete-message").click();
+    await rowWith("Erased while away").getByTestId("message").click();
+    await a.page.getByTestId("message-menu-delete").click();
     await a.page.getByTestId("confirm-delete-message").click();
     await expect(a.page.getByTestId("message-deleted")).toHaveText(
       "You deleted this message",

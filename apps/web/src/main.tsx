@@ -50,16 +50,17 @@ import {
   PresenceDot,
   PresenceLabel,
 } from "./components/presence-indicators.js";
-import {
-  EditBanner,
-  EditMessageButton,
-  EditedMark,
-} from "./components/message-edit.js";
+import { EditBanner, EditedMark } from "./components/message-edit.js";
 import {
   DeleteConfirmBar,
-  DeleteMessageButton,
   DeletedMessageText,
 } from "./components/message-delete.js";
+import { MessageMenu } from "./components/message-menu.js";
+import {
+  getMessageMenuItems,
+  computeMenuPosition,
+  type MessageMenuPosition,
+} from "./message-menu.js";
 import { DevicesPanel } from "./components/devices-panel.js";
 import { MyProfileView } from "./components/my-profile-screen.js";
 import { SingleLineField } from "./components/single-line-field.js";
@@ -78,7 +79,6 @@ import {
   isEditingMessage,
   startMessageEdit,
   submitMessageEdit,
-  toggleEditAction,
   type MessageEditState,
 } from "./lib/message-edit.js";
 import {
@@ -212,6 +212,10 @@ function App() {
   const [draft, setDraft] = useState("");
   const [editState, setEditState] = useState<MessageEditState | null>(null);
   const [activeEditId, setActiveEditId] = useState<string | null>(null);
+  const [messageMenu, setMessageMenu] = useState<{
+    message: ChatMessage;
+    position: MessageMenuPosition;
+  } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [composerError, setComposerError] = useState("");
@@ -302,6 +306,14 @@ function App() {
       }
       setCopied(false);
       setProfileCopyFailed(false);
+    },
+  });
+  const messageMenuWindow = useHistoryWindow({
+    key: "messageMenu",
+    stepBack: () => false,
+    onClosed: () => {
+      setMessageMenu(null);
+      setActiveEditId(null);
     },
   });
 
@@ -958,6 +970,7 @@ function App() {
   useEffect(() => {
     if (screen !== "home") return;
     const onPopState = (event: PopStateEvent) => {
+      if (messageMenuWindow.handlePopState(event)) return;
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
       if (profileWindow.handlePopState(event)) return;
@@ -1439,28 +1452,75 @@ function App() {
     });
   }
 
-  /**
-   * Touch screens have no hover: a tap on an own bubble toggles its actions.
-   * The bubble becomes active when the pencil or the basket is available.
-   */
-  function selectMessageForEdit(message: ChatMessage) {
-    if (!window.matchMedia?.("(hover: none)").matches) return;
-    const selection = window.getSelection();
-    const hasSelection = Boolean(
-      selection && !selection.isCollapsed && selection.toString().trim(),
-    );
-    setActiveEditId((current) =>
-      toggleEditAction({
-        current,
-        message,
-        userId,
-        hasSelection,
-        actionable:
-          canEditMessage(message, userId) ||
-          (canDeleteMessage(message) && !editState),
-      }),
-    );
+  function closeMessageMenu() {
+    setMessageMenu(null);
+    setActiveEditId(null);
+    messageMenuWindow.close();
   }
+
+  function openMessageMenu(
+    event: React.MouseEvent<HTMLElement>,
+    message: ChatMessage,
+  ) {
+    const target = event.target;
+    if (target instanceof Element && target.closest("a, button")) return;
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && selection.toString().trim())
+      return;
+
+    const items = getMessageMenuItems({
+      direction: message.direction,
+      deleted: Boolean(message.deleted),
+      canEdit: canEditMessage(message, userId) && !editState,
+      canDelete: canDeleteMessage(message) && !editState,
+      cleared: Boolean(isClearedChat(activeChat)),
+    });
+    if (items.length === 0 || (message.decryptFailed && items.includes("copy")))
+      return;
+    if (!message.deleted && !message.text.trim() && !message.decryptFailed)
+      items.splice(items.indexOf("copy"), 1);
+    if (items.length === 0) return;
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuHeight = 44 * items.length;
+    const position = computeMenuPosition({
+      bubbleRect: rect,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      menuWidth: 280,
+      menuHeight,
+    });
+    setActiveEditId(message.id);
+    setMessageMenu({ message, position });
+    messageMenuWindow.open();
+  }
+
+  useEffect(() => {
+    if (!messageMenu) return;
+    const close = () => closeMessageMenu();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener("resize", close);
+    window.addEventListener("orientationchange", close);
+    window.addEventListener("keydown", onKeyDown);
+    const list = messageListRef.current;
+    list?.addEventListener("scroll", close, { passive: true });
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("orientationchange", close);
+      window.removeEventListener("keydown", onKeyDown);
+      list?.removeEventListener("scroll", close);
+    };
+  }, [messageMenu]);
+
+  useEffect(() => {
+    if (!messageMenu) return;
+    closeMessageMenu();
+  }, [activePeer]);
 
   function cancelEdit() {
     if (!editState) return;
@@ -2718,22 +2778,6 @@ function App() {
                             data-testid="message-row"
                             data-created-at={message.createdAt}
                           >
-                            {message.direction === "out" && (
-                              <div className="message-actions">
-                                <EditMessageButton
-                                  message={message}
-                                  userId={userId}
-                                  label={t.edit}
-                                  onEdit={beginEdit}
-                                />
-                                <DeleteMessageButton
-                                  message={message}
-                                  label={t.deleteMessage}
-                                  editing={Boolean(editState)}
-                                  onDelete={beginDeleteMessage}
-                                />
-                              </div>
-                            )}
                             <article
                               data-testid="message"
                               data-status={message.status}
@@ -2743,7 +2787,9 @@ function App() {
                                   ? " message-editing"
                                   : ""
                               }`}
-                              onClick={() => selectMessageForEdit(message)}
+                              onClick={(event) =>
+                                openMessageMenu(event, message)
+                              }
                             >
                               <div className="message-text">
                                 {message.deleted ? (
@@ -3022,6 +3068,39 @@ function App() {
                   </button>
                 </main>
               </div>
+            )}
+            {messageMenu && (
+              <MessageMenu
+                position={messageMenu.position}
+                items={getMessageMenuItems({
+                  direction: messageMenu.message.direction,
+                  deleted: Boolean(messageMenu.message.deleted),
+                  canEdit:
+                    canEditMessage(messageMenu.message, userId) && !editState,
+                  canDelete:
+                    canDeleteMessage(messageMenu.message) && !editState,
+                  cleared: Boolean(isClearedChat(activeChat)),
+                }).filter(
+                  (item) =>
+                    item !== "copy" ||
+                    (!messageMenu.message.deleted &&
+                      !messageMenu.message.decryptFailed &&
+                      Boolean(messageMenu.message.text.trim())),
+                )}
+                labels={{ copy: t.copy, edit: t.edit, delete: t.delete }}
+                onBackdrop={closeMessageMenu}
+                onAction={(item) => {
+                  const message = messageMenu.message;
+                  closeMessageMenu();
+                  if (item === "copy") {
+                    void copyText(message.text);
+                  } else if (item === "edit") {
+                    beginEdit(message);
+                  } else if (item === "delete") {
+                    beginDeleteMessage(message);
+                  }
+                }}
+              />
             )}
             {chatConfirmation && (
               <div
