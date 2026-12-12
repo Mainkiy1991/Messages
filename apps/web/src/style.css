@@ -1429,6 +1429,9 @@ body:has(.call-window) {
 .floating-day-label.visible {
   opacity: 1;
 }
+.day-separator[data-covered="true"] {
+  visibility: hidden;
+}
 .load-more {
   flex: 0 0 auto;
   align-self: center;

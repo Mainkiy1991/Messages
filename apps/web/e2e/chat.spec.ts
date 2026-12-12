@@ -1770,29 +1770,28 @@ test.describe("real browser chat", () => {
         list.scrollTop = 0;
       });
       const floatingDate = user.page.getByTestId("floating-day-label");
-      await expect(floatingDate).toHaveCSS("opacity", "1");
-      await expect(floatingDate).toHaveText(
-        await user.page.evaluate(() =>
-          new Intl.DateTimeFormat(document.documentElement.lang, {
-            day: "numeric",
-            month: "long",
-          }).format(new Date()),
-        ),
+      await expect(floatingDate).toHaveCSS("opacity", "0");
+      const today = await user.page.evaluate(() =>
+        new Intl.DateTimeFormat(document.documentElement.lang, {
+          day: "numeric",
+          month: "long",
+        }).format(new Date()),
       );
-      await expect(floatingDate).toHaveCSS("opacity", "0", {
-        timeout: 2_000,
-      });
+      await expect(user.page.getByTestId("day-separator")).toHaveText(today);
+      await expect(
+        user.page.locator('[data-testid="day-separator"]:visible'),
+      ).toHaveCount(1);
 
       await user.page.locator(".message-list").evaluate((list) => {
-        list.scrollTop = list.scrollHeight;
-      });
-      await expect(floatingDate).toHaveCSS("opacity", "0");
-      await user.page.locator(".message-list").evaluate((list) => {
-        list.scrollTop = 0;
+        list.scrollTop = list.scrollHeight / 2;
       });
       await expect(floatingDate).toHaveCSS("opacity", "1");
-      await user.page.locator(".message-list").evaluate((list) => {
-        list.scrollTop = list.scrollHeight;
+      await expect(floatingDate).toHaveText(today);
+      await expect(
+        user.page.locator('[data-testid="day-separator"]:visible'),
+      ).toHaveCount(0);
+      await expect(floatingDate).toHaveCSS("opacity", "0", {
+        timeout: 2_000,
       });
       await expect(floatingDate).toHaveCSS("opacity", "0");
 
