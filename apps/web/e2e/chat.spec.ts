@@ -3034,8 +3034,12 @@ test.describe("real browser chat", () => {
     await a.page.getByTestId("send-message").click();
     await expect(replyBanner).toHaveCount(0);
 
-    const aReplyRow = rowWith(a.page, "Reply message");
-    const bReplyRow = rowWith(b.page, "Reply message");
+    const aReplyRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Reply message" });
+    const bReplyRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Reply message" });
     await expect(aReplyRow.getByTestId("message-quote")).toHaveJSProperty(
       "tagName",
       "BUTTON",
