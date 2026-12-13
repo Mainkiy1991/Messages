@@ -17,6 +17,15 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
 }
+html:has(.messenger),
+body:has(.messenger) {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html:has(.messenger) #root {
+  height: 100%;
+}
 button,
 input,
 textarea,
@@ -1625,18 +1634,38 @@ body:has(.call-window) {
   background: white;
 }
 .composer textarea {
+  flex: 1 1 auto;
+  width: auto;
   resize: none;
-  min-height: 40px;
-  max-height: 130px;
+  min-height: 44px;
+  max-height: 120px;
   min-width: 0;
   overflow: auto;
+  border-radius: 22px;
+  padding: 10px 14px;
+  font-size: 16px;
+  line-height: 22px;
 }
-.composer .primary {
-  width: auto;
-  min-height: 40px;
+.composer textarea:focus {
+  border-color: #5145cd;
+  outline: none;
+}
+.composer .composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
   margin: 0;
-  white-space: nowrap;
+  padding: 0;
+  border-radius: 50%;
   flex: 0 0 auto;
+}
+.composer-send svg {
+  width: 21px;
+  height: 21px;
 }
 .empty-chat {
   margin: auto;
@@ -1741,10 +1770,6 @@ button.primary.pin-action-incorrect:disabled {
   .composer {
     padding-bottom: max(8px, env(safe-area-inset-bottom));
   }
-  .composer .primary {
-    min-width: 40px;
-    min-height: 40px;
-  }
   .chat-sidebar {
     padding-left: max(10px, env(safe-area-inset-left));
     padding-right: max(10px, env(safe-area-inset-right));
@@ -1777,7 +1802,7 @@ button.primary.pin-action-incorrect:disabled {
     max-width: 88%;
   }
   .composer textarea {
-    padding: 8px;
+    padding: 10px 14px;
   }
 }
 

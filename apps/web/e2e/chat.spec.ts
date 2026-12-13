@@ -1614,6 +1614,118 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("day-separator")).toHaveText(expectedDay);
   });
 
+  test("keeps the composer visible and compact when the keyboard reduces the viewport", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+
+    await a.page.setViewportSize({ width: 360, height: 640 });
+    const input = a.page.getByTestId("message-input");
+    const sendButton = a.page.getByTestId("send-message");
+    await input.click();
+    await a.page.setViewportSize({ width: 360, height: 340 });
+
+    const appHeader = await a.page.locator(".app-header").boundingBox();
+    const chatHeader = await a.page.locator(".conversation-head").boundingBox();
+    const emptyInput = await input.boundingBox();
+    expect(appHeader).not.toBeNull();
+    expect(chatHeader).not.toBeNull();
+    expect(emptyInput).not.toBeNull();
+    expect(appHeader!.y).toBeGreaterThanOrEqual(0);
+    expect(chatHeader!.y).toBeGreaterThanOrEqual(0);
+    expect(emptyInput!.y + emptyInput!.height).toBeLessThanOrEqual(340);
+    expect(emptyInput!.height).toBeLessThanOrEqual(48);
+    expect(
+      await a.page.evaluate(() => getComputedStyle(document.body).overflow),
+    ).toBe("hidden");
+    expect(
+      await a.page.evaluate(() => document.scrollingElement?.scrollTop),
+    ).toBe(0);
+
+    const sendBounds = await sendButton.boundingBox();
+    expect(sendBounds).not.toBeNull();
+    expect(
+      Math.abs(sendBounds!.width - sendBounds!.height),
+    ).toBeLessThanOrEqual(1);
+    expect(sendBounds.width).toBeGreaterThanOrEqual(43);
+    expect(sendBounds.width).toBeLessThanOrEqual(45);
+    await expect(sendButton).toHaveText("");
+    await expect(sendButton).toHaveAttribute("aria-label", "Send");
+
+    await input.fill("Composer line 1");
+    for (let line = 2; line <= 6; line++) {
+      await input.press("Shift+Enter");
+      await input.type(`Composer line ${line}`);
+    }
+    const expandedInput = await input.evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+    expect(expandedInput.height).toBeGreaterThan(48);
+    expect(expandedInput.height).toBeLessThanOrEqual(130);
+    expect(expandedInput.scrollHeight).toBeGreaterThan(
+      expandedInput.clientHeight,
+    );
+
+    await sendButton.click();
+    await expect(
+      a.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: "Composer line 1" }),
+    ).toBeVisible();
+    await expect(input).toHaveValue("");
+    await expect
+      .poll(async () => (await input.boundingBox())?.height)
+      .toBeLessThanOrEqual(48);
+  });
+
+  test("keeps the seed phrase confirmation reachable on a short viewport", async ({
+    browser,
+  }) => {
+    const user = await openUser(browser);
+    await user.page.setViewportSize({ width: 360, height: 420 });
+    await showSeedPhrase(user.page);
+
+    const words = (
+      await user.page
+        .getByTestId("seed-phrase")
+        .locator("li > span:last-child")
+        .allTextContents()
+    ).map((word) => word.trim());
+    const verificationInputs = user.page.locator(
+      '[data-testid^="seed-answer-"]',
+    );
+    const count = await verificationInputs.count();
+    for (let index = 0; index < count; index++) {
+      const labelText = await verificationInputs
+        .nth(index)
+        .locator("xpath=..")
+        .innerText();
+      const position = Number(labelText.match(/#(\d+)/)?.[1]);
+      await verificationInputs.nth(index).fill(words[position - 1]!);
+    }
+    await user.page.getByLabel("I have saved the phrase").check();
+
+    const pageScroll = await user.page.evaluate(() => ({
+      scrollHeight: document.scrollingElement!.scrollHeight,
+      clientHeight: document.scrollingElement!.clientHeight,
+      bodyOverflow: getComputedStyle(document.body).overflow,
+    }));
+    expect(pageScroll.scrollHeight).toBeGreaterThan(pageScroll.clientHeight);
+    expect(pageScroll.bodyOverflow).not.toBe("hidden");
+
+    const confirmationButton = user.page.getByRole("button", {
+      name: "Finish account setup",
+    });
+    await confirmationButton.scrollIntoViewIfNeeded();
+    await expect(confirmationButton).toBeInViewport();
+  });
+
   test("keeps the composer visible with long history and restores the latest preview", async ({
     browser,
   }) => {
