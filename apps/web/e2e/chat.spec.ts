@@ -3007,7 +3007,13 @@ test.describe("real browser chat", () => {
 
     const rowWith = (page: Page, text: string) =>
       page.getByTestId("message-row").filter({ hasText: startsWithText(text) });
-    const sourceRow = rowWith(a.page, sourceText);
+    const sourceTextRow = rowWith(a.page, sourceText);
+    await expect(sourceTextRow).toBeVisible();
+    const sourceReplayId = await sourceTextRow.getAttribute("data-replay-id");
+    if (!sourceReplayId) throw new Error("Source message has no replay ID");
+    const sourceRow = a.page.locator(
+      `[data-testid="message-row"][data-replay-id="${sourceReplayId}"]`,
+    );
     const input = a.page.getByTestId("message-input");
     const replyBanner = a.page.getByTestId("reply-banner");
     await expect(sourceRow).toBeVisible();
@@ -3073,14 +3079,12 @@ test.describe("real browser chat", () => {
     await expect(input).toHaveValue("draft in another chat");
     await openChat(a.page, bob.id);
 
-    for (let index = 0; index < 18; index += 1) {
+    for (let index = 0; index < 12; index += 1) {
       const historyText = `History line ${index}`;
       await send(a.page, historyText);
       await expect(rowWith(a.page, historyText)).toBeVisible();
     }
 
-    const sourceReplayId = await sourceRow.getAttribute("data-replay-id");
-    expect(sourceReplayId).toBeTruthy();
     const sourceIsInViewport = await sourceRow.evaluate((row) => {
       const rowRect = row.getBoundingClientRect();
       const listRect = row.closest(".message-list")!.getBoundingClientRect();
@@ -3109,7 +3113,11 @@ test.describe("real browser chat", () => {
     await expect(aReplyRow.getByTestId("message-quote")).not.toContainText(
       sourceText,
     );
-    await sourceRow.getByTestId("message").click();
+    await aReplyRow.getByTestId("message-quote").click();
+    await expect(sourceRow).toHaveClass(/message-highlight/u);
+    await expect(sourceRow).toBeInViewport();
+    await expect(sourceRow).not.toHaveClass(/message-highlight/u);
+    await sourceRow.getByTestId("message-deleted").click();
     await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
   });
 

@@ -2944,7 +2944,15 @@ function App() {
                             }`}
                             data-testid="message-row"
                             data-created-at={message.createdAt}
-                            data-replay-id={message.replayId || undefined}
+                            data-replay-id={
+                              message.replayId ||
+                              (message.deleted
+                                ? activeMessages.find(
+                                    (original) => original.id === message.id,
+                                  )?.replayId
+                                : undefined) ||
+                              undefined
+                            }
                           >
                             <article
                               data-testid="message"
