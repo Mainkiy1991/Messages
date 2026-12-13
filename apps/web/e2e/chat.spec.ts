@@ -1672,18 +1672,19 @@ test.describe("real browser chat", () => {
     expect(expandedInput.scrollHeight).toBeGreaterThan(
       expandedInput.clientHeight,
     );
-    const expandedBottom = await a.page
-      .locator(".message-list")
-      .evaluate((list) => {
-        const last = list.querySelector('[data-testid="message"]:last-of-type');
-        return {
-          bottom: last?.getBoundingClientRect().bottom ?? 0,
-          listBottom: list.getBoundingClientRect().bottom,
-        };
-      });
-    expect(expandedBottom.bottom).toBeLessThanOrEqual(
-      expandedBottom.listBottom + 1,
-    );
+    await expect
+      .poll(async () =>
+        a.page.locator(".message-list").evaluate((list) => {
+          const last = list.querySelector(
+            '[data-testid="message"]:last-of-type',
+          );
+          return (
+            (last?.getBoundingClientRect().bottom ?? 0) -
+            list.getBoundingClientRect().bottom
+          );
+        }),
+      )
+      .toBeLessThanOrEqual(1);
 
     await sendButton.click();
     await expect(
@@ -1706,8 +1707,9 @@ test.describe("real browser chat", () => {
       viewport: { width: 360, height: 640 },
     });
     await createAccount(touch.page);
-    const bob = await createAccount(await openUser(browser).page);
-    await openChat(touch.page, bob.id);
+    const touchBobUser = await openUser(browser);
+    const touchBob = await createAccount(touchBobUser.page);
+    await openChat(touch.page, touchBob.id);
 
     expect(
       await touch.page.evaluate(
@@ -1720,7 +1722,9 @@ test.describe("real browser chat", () => {
     await touchInput.press("Enter");
     await expect(touchInput).toHaveValue("Touch line 1\n");
     await expect(
-      touch.page.getByText("Touch line 1", { exact: true }),
+      touch.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: /^Touch line 1$/u }),
     ).toHaveCount(0);
     await touch.page.getByTestId("send-message").click();
     await expect(
@@ -1731,7 +1735,8 @@ test.describe("real browser chat", () => {
 
     const desktop = await openUser(browser);
     await createAccount(desktop.page);
-    const desktopBob = await createAccount(await openUser(browser).page);
+    const desktopBobUser = await openUser(browser);
+    const desktopBob = await createAccount(desktopBobUser.page);
     await openChat(desktop.page, desktopBob.id);
     const desktopInput = desktop.page.getByTestId("message-input");
     await expect(desktopInput).toHaveAttribute("enterKeyHint", "send");

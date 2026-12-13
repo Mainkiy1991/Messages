@@ -265,15 +265,33 @@ function App() {
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const suppressMessageMenuOpenUntilRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
-  useLayoutEffect(() => {
-    resizeComposer();
-  }, [draft]);
   const wasNearBottomRef = useRef(true);
   const distanceFromBottomRef = useRef(0);
+  const observedScrollHeightRef = useRef(0);
+  const observedClientHeightRef = useRef(0);
   const floatingDayProgrammaticScrollRef = useRef<{
     top: number;
     expiresAt: number;
   } | null>(null);
+  useLayoutEffect(() => {
+    resizeComposer();
+    const list = messageListRef.current;
+    if (!list || distanceFromBottomRef.current > 80) return;
+    const nextTop = computeStickScrollTop({
+      distanceFromBottom: distanceFromBottomRef.current,
+      scrollHeight: list.scrollHeight,
+      clientHeight: list.clientHeight,
+    });
+    if (list.scrollTop !== nextTop) {
+      floatingDayProgrammaticScrollRef.current = {
+        top: nextTop,
+        expiresAt: Date.now() + 100,
+      };
+      list.scrollTop = nextTop;
+    }
+    distanceFromBottomRef.current =
+      list.scrollHeight - list.scrollTop - list.clientHeight;
+  }, [draft]);
   const previousPeerRef = useRef("");
   const preserveScrollRef = useRef(false);
   const chatHistoryRef = useRef(false);
@@ -1217,9 +1235,14 @@ function App() {
       const currentScrollTop = list.scrollTop;
       const previousTop = previousScrollTop;
       previousScrollTop = currentScrollTop;
-      distanceFromBottomRef.current =
-        list.scrollHeight - list.scrollTop - list.clientHeight;
-      wasNearBottomRef.current = distanceFromBottomRef.current <= 80;
+      if (
+        observedScrollHeightRef.current === list.scrollHeight &&
+        observedClientHeightRef.current === list.clientHeight
+      ) {
+        distanceFromBottomRef.current =
+          list.scrollHeight - list.scrollTop - list.clientHeight;
+        wasNearBottomRef.current = distanceFromBottomRef.current <= 80;
+      }
       const programmaticScroll = floatingDayProgrammaticScrollRef.current;
       if (
         programmaticScroll &&
@@ -1256,26 +1279,38 @@ function App() {
     const list = messageListRef.current;
     if (!list) return;
 
+    observedScrollHeightRef.current = list.scrollHeight;
+    observedClientHeightRef.current = list.clientHeight;
+    let animationFrame: number | null = null;
     const observer = new ResizeObserver(() => {
-      if (distanceFromBottomRef.current > 80) return;
-      const nextTop = computeStickScrollTop({
-        distanceFromBottom: distanceFromBottomRef.current,
-        scrollHeight: list.scrollHeight,
-        clientHeight: list.clientHeight,
+      if (animationFrame !== null) cancelAnimationFrame(animationFrame);
+      animationFrame = requestAnimationFrame(() => {
+        animationFrame = null;
+        if (distanceFromBottomRef.current > 80) return;
+        observedScrollHeightRef.current = list.scrollHeight;
+        observedClientHeightRef.current = list.clientHeight;
+        const nextTop = computeStickScrollTop({
+          distanceFromBottom: distanceFromBottomRef.current,
+          scrollHeight: list.scrollHeight,
+          clientHeight: list.clientHeight,
+        });
+        if (list.scrollTop !== nextTop) {
+          floatingDayProgrammaticScrollRef.current = {
+            top: nextTop,
+            expiresAt: Date.now() + 100,
+          };
+          list.scrollTop = nextTop;
+        }
+        distanceFromBottomRef.current =
+          list.scrollHeight - list.scrollTop - list.clientHeight;
       });
-      if (list.scrollTop !== nextTop) {
-        floatingDayProgrammaticScrollRef.current = {
-          top: nextTop,
-          expiresAt: Date.now() + 100,
-        };
-        list.scrollTop = nextTop;
-      }
-      distanceFromBottomRef.current =
-        list.scrollHeight - list.scrollTop - list.clientHeight;
     });
 
     observer.observe(list);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (animationFrame !== null) cancelAnimationFrame(animationFrame);
+    };
   }, [activePeer]);
   const errorText = (code: string) =>
     code === "invalid_id"
