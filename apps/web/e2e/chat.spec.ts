@@ -3030,6 +3030,8 @@ test.describe("real browser chat", () => {
     await a.page.getByTestId("message-menu-reply").click();
     await a.page.keyboard.press("Escape");
     await expect(replyBanner).toHaveCount(0);
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
     await input.fill("Reply message");
     await a.page.getByTestId("send-message").click();
     await expect(replyBanner).toHaveCount(0);
