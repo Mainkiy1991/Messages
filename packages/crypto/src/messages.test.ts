@@ -15,8 +15,10 @@ import {
   deriveKeys,
   encryptHistoryEntry,
   encryptContactBook,
+  encryptProfile,
   CONTACT_BOOK_MAX_BYTES,
   encryptTextMessage,
+  sanitizeReplyPreview,
   newClientMsgId,
   newReplayMessageId,
   MAX_EDIT_REV,
@@ -477,6 +479,88 @@ describe("recipient messages", () => {
         entry: senderCopy,
       }),
     ).toMatchObject({ text: "answer", replyTo: normalized });
+  });
+
+  it("accepts ZWJ and ZWNJ in reply previews in both encrypted envelopes", () => {
+    const previews = ["👩‍💻", "🏳️‍🌈", "👨‍👩‍👧", "می‌خواهم"];
+    for (const preview of previews) {
+      const replyTo: ReplyRef = {
+        id: newReplayMessageId(),
+        author: "other",
+        preview,
+      };
+      expect(() =>
+        encryptTextMessage({
+          senderEncryptionPrivateKey: alice.encryption.privateKey,
+          recipientEncryptionPublicKey: bob.encryption.publicKey,
+          senderId: aliceId,
+          recipientId: bobId,
+          text: "answer",
+          replyTo,
+        }),
+      ).not.toThrow();
+      expect(() =>
+        encryptHistoryEntry({
+          historyKey: alice.historyKey,
+          clientMsgId: newClientMsgId(),
+          senderId: aliceId,
+          peerId: bobId,
+          text: "answer",
+          sentAt,
+          replyTo,
+        }),
+      ).not.toThrow();
+    }
+  });
+
+  it.each(["\u202e", "\u200b", "\u0001"])(
+    "rejects a reply preview containing forbidden character %s",
+    (character) => {
+      const replyTo: ReplyRef = {
+        id: newReplayMessageId(),
+        author: "other",
+        preview: `text${character}`,
+      };
+      expect(() =>
+        encryptTextMessage({
+          senderEncryptionPrivateKey: alice.encryption.privateKey,
+          recipientEncryptionPublicKey: bob.encryption.publicKey,
+          senderId: aliceId,
+          recipientId: bobId,
+          text: "answer",
+          replyTo,
+        }),
+      ).toThrow(TypeError);
+      expect(() =>
+        encryptHistoryEntry({
+          historyKey: alice.historyKey,
+          clientMsgId: newClientMsgId(),
+          senderId: aliceId,
+          peerId: bobId,
+          text: "answer",
+          sentAt,
+          replyTo,
+        }),
+      ).toThrow(TypeError);
+    },
+  );
+
+  it("sanitizes reply previews without removing joiners", () => {
+    expect(sanitizeReplyPreview("first\t\nsecond\u2028third\u2029fourth")).toBe(
+      "first second third fourth",
+    );
+    expect(sanitizeReplyPreview("a\u202eb\u200bc\u0001d")).toBe("abcd");
+    expect(sanitizeReplyPreview("👩‍💻 می‌خواهم")).toBe("👩‍💻 می‌خواهم");
+  });
+
+  it("continues rejecting ZWJ in profile names", () => {
+    expect(() =>
+      encryptProfile({
+        profileKey: alice.historyKey,
+        ownerId: aliceId,
+        name: "👩‍💻",
+      }),
+    ).toThrow(TypeError);
   });
 
   it.each([

@@ -1,5 +1,47 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  bytesToHex,
+  decryptTextMessage,
+  deriveKeys,
+  newReplayMessageId,
+  signKeyBinding,
+  validateReplyTo,
+} from "@messages/crypto";
+import { ChatController } from "./chat-controller.js";
 import { canReplyTo, makeReplyPreview } from "./reply.js";
+
+const alice = deriveKeys(
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+);
+const bob = deriveKeys(
+  "legal winner thank year wave sausage worth useful legal winner thank yellow",
+);
+const aliceId = bytesToHex(alice.identity.publicKey);
+const bobId = bytesToHex(bob.identity.publicKey);
+
+class ReplyTestSocket extends EventTarget {
+  sent: string[] = [];
+
+  send(value: string) {
+    this.sent.push(value);
+  }
+
+  open() {
+    this.dispatchEvent(new Event("open"));
+  }
+
+  frame(value: unknown) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify(value) }),
+    );
+  }
+
+  close(code = 1000) {
+    const event = new Event("close");
+    Object.defineProperty(event, "code", { value: code });
+    this.dispatchEvent(event);
+  }
+}
 
 describe("makeReplyPreview", () => {
   it("trims and collapses whitespace including line breaks", () => {
@@ -12,6 +54,34 @@ describe("makeReplyPreview", () => {
     expect(Array.from(preview)).toHaveLength(120);
     expect(preview).toBe(`${"a".repeat(119)}😀`);
     expect(makeReplyPreview("😀".repeat(121))).toBe("😀".repeat(120));
+  });
+
+  it("preserves joiners and removes forbidden characters", () => {
+    expect(makeReplyPreview("👩‍💻 🏳️‍🌈 👨‍👩‍👧")).toBe("👩‍💻 🏳️‍🌈 👨‍👩‍👧");
+    expect(makeReplyPreview("می‌خواهم")).toBe("می‌خواهم");
+    expect(makeReplyPreview("a\u202eb\u200bc\u0001d")).toBe("abcd");
+  });
+
+  it("only produces previews accepted by reply-reference validation", () => {
+    const samples = [
+      "👩‍💻 🏳️‍🌈 👨‍👩‍👧",
+      "می‌خواهم",
+      "مرحبا بالعالم",
+      "a\u0001b\u202ec\u200bd",
+      "\u202e\u200b\u0001",
+      "हिन्दी नमस्ते",
+    ];
+    for (const text of samples) {
+      const preview = makeReplyPreview(text);
+      if (preview.length === 0) continue;
+      expect(() =>
+        validateReplyTo({
+          id: newReplayMessageId(),
+          author: "other",
+          preview,
+        }),
+      ).not.toThrow();
+    }
   });
 });
 
@@ -36,5 +106,74 @@ describe("canReplyTo", () => {
     ["missing ID", { id: "" }],
   ])("rejects a message that is %s", (_reason, overrides) => {
     expect(canReplyTo({ ...message, ...overrides })).toBe(false);
+  });
+});
+
+describe("sending replies with joiners", () => {
+  it("sends a sanitized emoji preview unchanged to the peer and locally", async () => {
+    const socket = new ReplyTestSocket();
+    const controller = new ChatController(
+      alice,
+      aliceId,
+      {
+        token: "reply-test",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: aliceId,
+      },
+      {
+        fetchPeerKeys: async () => ({
+          userId: bobId,
+          encryptionPublicKey: bytesToHex(bob.encryption.publicKey),
+          keyBindingSignature: bytesToHex(
+            signKeyBinding(bob.identity.privateKey, bob.encryption.publicKey),
+          ),
+        }),
+        socketFactory: () => socket,
+        getConversations: async () => ({ conversations: [] }),
+        getContacts: async () => ({ version: "0", blob: null }),
+        getHistory: async () => ({ messages: [], hasMore: false }),
+        outbox: {
+          list: async () => [],
+          put: async () => undefined,
+          remove: async () => undefined,
+          clear: async () => undefined,
+        },
+      },
+    );
+
+    controller.start();
+    await vi.waitFor(() => expect(socket).toBeDefined());
+    socket.open();
+    socket.frame({ type: "auth_ok" });
+    await vi.waitFor(() =>
+      expect(controller.getSnapshot().connectionState).toBe("connected"),
+    );
+    await controller.openChat(bobId);
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: makeReplyPreview("Question about 👩‍💻"),
+    };
+    await controller.sendText("answer", replyTo);
+
+    expect(controller.getSnapshot().error).toBe("");
+    expect(
+      controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+        ?.messages[0]?.replyTo,
+    ).toEqual(replyTo);
+    const sentFrame = socket.sent
+      .map((value) => JSON.parse(value) as Record<string, unknown>)
+      .find((value) => value.type === "send");
+    expect(sentFrame).toBeDefined();
+    expect(
+      decryptTextMessage({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        ciphertext: sentFrame!.ciphertext as string,
+      }).replyTo,
+    ).toEqual(replyTo);
+    controller.stop();
   });
 });

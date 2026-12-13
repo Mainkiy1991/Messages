@@ -1,7 +1,8 @@
+import { sanitizeReplyPreview } from "@messages/crypto";
 import type { ChatMessage } from "./chat-controller.js";
 
 export function makeReplyPreview(text: string): string {
-  return Array.from(text.replace(/\s+/gu, " ").trim()).slice(0, 120).join("");
+  return Array.from(sanitizeReplyPreview(text)).slice(0, 120).join("");
 }
 
 export function canReplyTo(

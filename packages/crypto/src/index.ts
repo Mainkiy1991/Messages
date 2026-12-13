@@ -309,6 +309,8 @@ export const PROFILE_BLOB_MAX_LENGTH = 2048;
 export const PROFILE_WRAP_MAX_LENGTH = 128;
 const PROFILE_DISALLOWED_CHARACTERS =
   /[\p{Cc}\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
+const REPLY_PREVIEW_DISALLOWED_CHARACTERS =
+  /[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
 const VERSION = 1;
 const MESSAGE_VERSION_V2 = 2;
 const NONCE_LENGTH = 24;
@@ -369,6 +371,14 @@ export type ReplyRef = {
   preview: string;
 };
 
+export function sanitizeReplyPreview(text: string): string {
+  return text
+    .replace(/\s+/gu, " ")
+    .split(REPLY_PREVIEW_DISALLOWED_CHARACTERS)
+    .join("")
+    .trim();
+}
+
 export function validateReplyTo(value: unknown): ReplyRef {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw new TypeError("Invalid reply reference");
@@ -387,7 +397,7 @@ export function validateReplyTo(value: unknown): ReplyRef {
   if (
     previewLength < 1 ||
     previewLength > 120 ||
-    PROFILE_DISALLOWED_CHARACTERS.test(preview)
+    REPLY_PREVIEW_DISALLOWED_CHARACTERS.test(preview)
   )
     throw new TypeError("Invalid reply reference");
   return { id: candidate.id, author: candidate.author, preview };
