@@ -1622,6 +1622,7 @@ test.describe("real browser chat", () => {
     await createAccount(a.page);
     const bob = await createAccount(b.page);
     await openChat(a.page, bob.id);
+    await send(a.page, "Baseline for composer resize");
 
     await a.page.setViewportSize({ width: 360, height: 640 });
     const input = a.page.getByTestId("message-input");
@@ -1671,6 +1672,24 @@ test.describe("real browser chat", () => {
     expect(expandedInput.scrollHeight).toBeGreaterThan(
       expandedInput.clientHeight,
     );
+    const composerList = a.page.locator(".message-list");
+    const composerLastMessage = composerList
+      .locator('[data-testid="message"]')
+      .last();
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          composerLastMessage.boundingBox(),
+          composerList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+          (messageBox?.height ?? 0) -
+          (listBox?.y ?? 0) -
+          (listBox?.height ?? 0)
+        );
+      })
+      .toBeLessThanOrEqual(1);
 
     await sendButton.click();
     await expect(
@@ -1682,6 +1701,256 @@ test.describe("real browser chat", () => {
     await expect
       .poll(async () => (await input.boundingBox())?.height)
       .toBeLessThanOrEqual(48);
+  });
+
+  test("uses touch Enter for line breaks and desktop Enter for sending", async ({
+    browser,
+  }) => {
+    const touch = await openUser(browser, {
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 360, height: 640 },
+    });
+    await createAccount(touch.page);
+    const touchBobUser = await openUser(browser);
+    const touchBob = await createAccount(touchBobUser.page);
+    await openChat(touch.page, touchBob.id);
+
+    expect(
+      await touch.page.evaluate(
+        () => window.matchMedia("(hover: none) and (pointer: coarse)").matches,
+      ),
+    ).toBe(true);
+    const touchInput = touch.page.getByTestId("message-input");
+    await expect(touchInput).toHaveAttribute("enterKeyHint", "enter");
+    await touchInput.fill("Touch line 1");
+    await touchInput.press("Enter");
+    await expect(touchInput).toHaveValue("Touch line 1\n");
+    await expect(
+      touch.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: /^Touch line 1$/u }),
+    ).toHaveCount(0);
+    await touch.page.getByTestId("send-message").click();
+    await expect(
+      touch.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: "Touch line 1" }),
+    ).toBeVisible();
+
+    const desktop = await openUser(browser);
+    await createAccount(desktop.page);
+    const desktopBobUser = await openUser(browser);
+    const desktopBob = await createAccount(desktopBobUser.page);
+    await openChat(desktop.page, desktopBob.id);
+    const desktopInput = desktop.page.getByTestId("message-input");
+    await expect(desktopInput).toHaveAttribute("enterKeyHint", "send");
+    await desktopInput.fill("Desktop send");
+    await desktopInput.press("Enter");
+    await expect(
+      desktop.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: "Desktop send" }),
+    ).toBeVisible();
+    await desktopInput.fill("Desktop line");
+    await desktopInput.press("Shift+Enter");
+    await desktopInput.type(" 2");
+    await expect(desktopInput).toHaveValue("Desktop line\n 2");
+  });
+
+  test("hides textarea scrollbar and sticks at the bottom on resize", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+
+    for (let index = 1; index <= 15; index++) {
+      await send(a.page, `Resize history ${index}`);
+    }
+    const messageList = a.page.locator(".message-list");
+    const input = a.page.getByTestId("message-input");
+    await a.page.setViewportSize({ width: 360, height: 640 });
+
+    const styles = await input.evaluate((element) => ({
+      scrollbarWidth: getComputedStyle(element).scrollbarWidth,
+    }));
+    expect(styles.scrollbarWidth).toBe("none");
+    await input.fill(
+      Array.from({ length: 8 }, (_, i) => `Line ${i + 1}`).join("\n"),
+    );
+    const textareaMetrics = await input.evaluate((element) => ({
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+    }));
+    expect(textareaMetrics.scrollHeight).toBeGreaterThan(
+      textareaMetrics.clientHeight,
+    );
+
+    const lastMessage = messageList.locator('[data-testid="message"]').last();
+    await a.page.setViewportSize({ width: 360, height: 340 });
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
+      })
+      .toBe(true);
+
+    await a.page.setViewportSize({ width: 360, height: 640 });
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
+      })
+      .toBe(true);
+
+    await messageList.evaluate((list) => {
+      list.scrollTop = Math.max(0, list.scrollTop - 500);
+      list.dispatchEvent(new Event("scroll"));
+    });
+    const previousTop = await messageList.evaluate((list) => list.scrollTop);
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeGreaterThan(80);
+    await a.page.setViewportSize({ width: 360, height: 340 });
+    expect(
+      await messageList.evaluate((list) => list.scrollTop),
+    ).toBeGreaterThanOrEqual(previousTop - 1);
+    expect(
+      await messageList.evaluate((list) => list.scrollTop),
+    ).toBeLessThanOrEqual(previousTop + 1);
+  });
+
+  test("does not jump to the bottom when a new message arrives while reading history", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    for (let index = 1; index <= 15; index++) {
+      await send(a.page, `History while reading ${index}`);
+    }
+
+    const messageList = a.page.locator(".message-list");
+    const viewportHeightBefore = await a.page.evaluate(
+      () => window.innerHeight,
+    );
+    const before = await messageList.evaluate((list) => ({
+      clientHeight: list.clientHeight,
+      scrollHeight: list.scrollHeight,
+      scrollTop: list.scrollTop,
+    }));
+    expect(before.scrollHeight).toBeGreaterThan(before.clientHeight);
+    await messageList.evaluate((list) => {
+      list.scrollTop = Math.max(0, list.scrollTop - 500);
+      list.dispatchEvent(new Event("scroll"));
+    });
+    const readingTop = await messageList.evaluate((list) => list.scrollTop);
+    expect(readingTop).toBeLessThan(before.scrollTop);
+
+    await send(b.page, "Incoming while reading history");
+    await expect(
+      messageList
+        .locator('[data-testid="message"]')
+        .last()
+        .locator(".message-text"),
+    ).toContainText("Incoming while reading history");
+    const after = await messageList.evaluate((list) => ({
+      scrollHeight: list.scrollHeight,
+      scrollTop: list.scrollTop,
+    }));
+    expect(await a.page.evaluate(() => window.innerHeight)).toBe(
+      viewportHeightBefore,
+    );
+    expect(after.scrollHeight).toBeGreaterThan(before.scrollHeight);
+    expect(Math.abs(after.scrollTop - readingTop)).toBeLessThanOrEqual(2);
+  });
+
+  test("keeps bottom tracking active after resizing while reading history", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    await a.page.setViewportSize({ width: 360, height: 680 });
+    for (let index = 1; index <= 15; index++) {
+      await send(a.page, `Resize tracking history ${index}`);
+    }
+
+    const messageList = a.page.locator(".message-list");
+    await messageList.evaluate((list) => {
+      list.scrollTop = Math.max(0, list.scrollTop - 500);
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeGreaterThan(80);
+
+    await a.page.setViewportSize({ width: 360, height: 340 });
+    await a.page.setViewportSize({ width: 360, height: 640 });
+    await a.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await messageList.evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeLessThanOrEqual(2);
+
+    await send(b.page, "Incoming after resize recovery");
+    const lastMessage = messageList.locator('[data-testid="message"]').last();
+    await expect(lastMessage.locator(".message-text")).toContainText(
+      "Incoming after resize recovery",
+    );
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
+      })
+      .toBe(true);
   });
 
   test("keeps the seed phrase confirmation reachable on a short viewport", async ({
