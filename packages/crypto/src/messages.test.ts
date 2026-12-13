@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { x25519 } from "@noble/curves/ed25519.js";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -19,6 +20,7 @@ import {
   newClientMsgId,
   newReplayMessageId,
   MAX_EDIT_REV,
+  type ReplyRef,
 } from "./index.js";
 
 const alice = deriveKeys(
@@ -61,6 +63,61 @@ const legacyUnknownTypeFixtures = [
       "AjMzMzMzMzMzMzMzMzMzMzNxKw9M4AwSirQiXKMFjq+QJakYQ6sFceLqGGs2usxGUiuxcZuktZMpJkMxcp+dNtPWDKzHuQc4LklYwy6KaDXNi2B5jwdD+vSFBil97EGoL69zq5RFrlOHAKcqTXkAFaGIHQbbGF41hUFhnXtirpx2tfck5UYgG89uNnsZ0aOIEcAEN4DhsOl+hE3SqXgw8czFO8MSkzBtsSCxg/IJR5RI6ZRe6c6CijizwDyjwxMY",
   },
 ] as const;
+
+function concatenateBytes(...parts: Uint8Array[]): Uint8Array {
+  const result = new Uint8Array(
+    parts.reduce((length, part) => length + part.length, 0),
+  );
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+function encryptWithReplyTo(replyTo: unknown): string {
+  const senderPublicKey = x25519.getPublicKey(alice.encryption.privateKey);
+  const shared = x25519.getSharedSecret(
+    alice.encryption.privateKey,
+    bob.encryption.publicKey,
+  );
+  const nonce = new Uint8Array(24).fill(5);
+  const id = newReplayMessageId();
+  const idBytes = base64ToBytes(id);
+  const key = hkdf(
+    sha256,
+    shared,
+    new Uint8Array(32),
+    concatenateBytes(
+      new TextEncoder().encode("messages/v1/message"),
+      senderPublicKey,
+      bob.encryption.publicKey,
+    ),
+    32,
+  );
+  const aad = new TextEncoder().encode(
+    `messages/v2/message\n${aliceId}\n${bobId}\n${bytesToHex(senderPublicKey)}\n${bytesToHex(bob.encryption.publicKey)}\n${id}`,
+  );
+  const plaintext = new TextEncoder().encode(
+    JSON.stringify({
+      v: 2,
+      id,
+      type: "text",
+      text: "message body survives",
+      sentAt,
+      replyTo,
+      futureTopLevelField: "ignored",
+    }),
+  );
+  const packed = concatenateBytes(
+    Uint8Array.of(2),
+    idBytes,
+    nonce,
+    xchacha20poly1305(key, nonce, aad).encrypt(plaintext),
+  );
+  return bytesToBase64(packed);
+}
 
 describe("encrypted contact books", () => {
   it("decrypts the fixed contact-book compatibility vector", () => {
@@ -379,6 +436,134 @@ describe("recipient messages", () => {
       });
       expect(ciphertext.length).toBeLessThan(64 * 1024);
     }
+  });
+
+  it("round-trips reply references in recipient and sender-copy envelopes", () => {
+    const replyTo: ReplyRef = {
+      id: newReplayMessageId(),
+      author: "other",
+      preview: "  quoted\nmessage  ",
+    };
+    const clientMsgId = newClientMsgId();
+    const ciphertext = encryptTextMessage({
+      senderEncryptionPrivateKey: alice.encryption.privateKey,
+      recipientEncryptionPublicKey: bob.encryption.publicKey,
+      senderId: aliceId,
+      recipientId: bobId,
+      text: "answer",
+      sentAt,
+      replyTo,
+    });
+    const senderCopy = encryptHistoryEntry({
+      historyKey: alice.historyKey,
+      clientMsgId,
+      senderId: aliceId,
+      peerId: bobId,
+      text: "answer",
+      sentAt,
+      replyTo,
+    });
+    const normalized = { ...replyTo, preview: "quoted message" };
+    expect(decrypt(ciphertext)).toMatchObject({
+      text: "answer",
+      replyTo: normalized,
+    });
+    expect(
+      decryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        senderId: aliceId,
+        peerId: bobId,
+        entry: senderCopy,
+      }),
+    ).toMatchObject({ text: "answer", replyTo: normalized });
+  });
+
+  it.each([
+    [
+      "empty preview",
+      { id: newReplayMessageId(), author: "self", preview: " " },
+    ],
+    [
+      "121 code points",
+      { id: newReplayMessageId(), author: "self", preview: "😀".repeat(121) },
+    ],
+    [
+      "control character",
+      { id: newReplayMessageId(), author: "self", preview: "bad\u0001text" },
+    ],
+    [
+      "invisible bidi character",
+      { id: newReplayMessageId(), author: "self", preview: "bad\u202etext" },
+    ],
+    [
+      "unsupported author",
+      { id: newReplayMessageId(), author: "neither", preview: "text" },
+    ],
+    ["wrong ID length", { id: "YWJj", author: "self", preview: "text" }],
+    ["malformed ID", { id: "!!!!!!", author: "self", preview: "text" }],
+  ])("rejects malformed reply reference (%s)", (_case, value) => {
+    expect(() =>
+      encryptTextMessage({
+        senderEncryptionPrivateKey: alice.encryption.privateKey,
+        recipientEncryptionPublicKey: bob.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        text: "answer",
+        replyTo: value as ReplyRef,
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId: newClientMsgId(),
+        senderId: aliceId,
+        peerId: bobId,
+        text: "answer",
+        sentAt,
+        replyTo: value as ReplyRef,
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("drops malformed reply references without rejecting the message", () => {
+    for (const invalidReplyTo of [
+      { id: "YWJj", author: "other", preview: "quote" },
+      "wrong type",
+      null,
+    ]) {
+      const decrypted = decrypt(encryptWithReplyTo(invalidReplyTo));
+      expect(decrypted).toEqual(
+        expect.objectContaining({ text: "message body survives" }),
+      );
+      expect(decrypted).not.toHaveProperty("replyTo");
+      expect(decrypted).not.toHaveProperty("futureTopLevelField");
+    }
+  });
+
+  it("drops unknown reply-reference fields and folds line breaks", () => {
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "self" as const,
+      preview: " first\r\n\nsecond ",
+      unexpected: "discarded",
+    };
+    expect(
+      decrypt(
+        encryptTextMessage({
+          senderEncryptionPrivateKey: alice.encryption.privateKey,
+          recipientEncryptionPublicKey: bob.encryption.publicKey,
+          senderId: aliceId,
+          recipientId: bobId,
+          text: "answer",
+          replyTo,
+        }),
+      ).replyTo,
+    ).toEqual({
+      id: replyTo.id,
+      author: replyTo.author,
+      preview: "first second",
+    });
   });
 
   it("uses a fresh nonce for each encryption", () => {

@@ -344,11 +344,53 @@ describe("ChatController", () => {
     f.controller.stop();
   });
 
+  it("sends a reply reference to the peer and in the local sender copy", async () => {
+    const f = makeController({ initialSession: session("token-reply") });
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: "quoted message",
+    };
+    f.controller.start();
+    await waitFor(() => f.sockets.length === 1);
+    await authenticate(f.sockets[0]!);
+    await f.controller.openChat(bobId);
+    await f.controller.sendText("answer", replyTo);
+
+    const message = chatFor(f.controller, bobId)!.messages[0]!;
+    expect(message.replyTo).toEqual(replyTo);
+    const frame = f.sockets[0]!.decoded().find((item) => item.type === "send")!;
+    expect(
+      decryptTextMessage({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        ciphertext: frame.ciphertext as string,
+      }).replyTo,
+    ).toEqual(replyTo);
+    expect(
+      decryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId: frame.clientMsgId as string,
+        senderId: aliceId,
+        peerId: bobId,
+        entry: frame.senderCopy as string,
+      }).replyTo,
+    ).toEqual(replyTo);
+    f.controller.stop();
+  });
+
   it("creates an outgoing sent message from own_message", async () => {
     const f = makeController({ initialSession: session("token-own") });
     const clientMsgId = "11111111111111111111111111111111";
     const replayId = newReplayMessageId();
     const sentAt = 1_700_000_000_000;
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "self" as const,
+      preview: "my earlier message",
+    };
     await deliverFrame(f.controller, {
       type: "own_message",
       id: "00000000-0000-4000-8000-000000000001",
@@ -362,6 +404,7 @@ describe("ChatController", () => {
         messageId: replayId,
         text: "sync to my other device",
         sentAt,
+        replyTo,
       }),
       createdAt: new Date(sentAt).toISOString(),
       seq: "7",
@@ -380,9 +423,80 @@ describe("ChatController", () => {
           createdAt: new Date(sentAt).toISOString(),
           direction: "out",
           status: "sent",
+          replyTo,
         },
       ],
     });
+  });
+
+  it("loads reply references from history", async () => {
+    const clientMsgId = "88888888888888888888888888888888";
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: "history quote",
+    };
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      fetchPeerKeys: async () => userKeys(bob),
+      getHistory: async () => ({
+        hasMore: false,
+        messages: [
+          {
+            id: "history-reply",
+            seq: "1",
+            direction: "out" as const,
+            clientMsgId,
+            payload: encryptHistoryEntry({
+              historyKey: alice.historyKey,
+              clientMsgId,
+              peerId: bobId,
+              senderId: aliceId,
+              text: "answer from history",
+              sentAt: 1_700_000_000_000,
+              replyTo,
+            }),
+            createdAt: new Date(1_700_000_000_000).toISOString(),
+            deliveredAt: null,
+          },
+        ],
+      }),
+    });
+
+    await controller.openChat(bobId);
+    await waitFor(
+      () => controller.getSnapshot().chats[0]?.historyLoaded === true,
+    );
+    expect(controller.getSnapshot().chats[0]!.messages[0]!.replyTo).toEqual(
+      replyTo,
+    );
+    controller.stop();
+  });
+
+  it("decrypts reply references from an incoming live message", async () => {
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: "incoming quote",
+    };
+    const ciphertext = encryptTextMessage({
+      senderEncryptionPrivateKey: bob.encryption.privateKey,
+      recipientEncryptionPublicKey: alice.encryption.publicKey,
+      senderId: bobId,
+      recipientId: aliceId,
+      text: "incoming answer",
+      sentAt: 1_700_000_000_000,
+      replyTo,
+    });
+    const f = makeController();
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "incoming-reply",
+      from: bobId,
+      seq: "1",
+      ciphertext,
+      createdAt: new Date(1_700_000_000_000).toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.messages[0]?.replyTo).toEqual(replyTo);
   });
 
   it("merges a repeated own_message by clientMsgId without adding a row", async () => {
@@ -3326,7 +3440,12 @@ describe("ChatController edits in place", () => {
   });
   const sentAt = 1_700_000_000_000;
   const rowTime = (offset = 0) => new Date(sentAt + offset).toISOString();
-  const peerText = (target: string, text: string, rev?: number) =>
+  const peerText = (
+    target: string,
+    text: string,
+    rev?: number,
+    replyTo?: ChatMessage["replyTo"],
+  ) =>
     encryptTextMessage({
       senderEncryptionPrivateKey: bob.encryption.privateKey,
       recipientEncryptionPublicKey: alice.encryption.publicKey,
@@ -3336,6 +3455,7 @@ describe("ChatController edits in place", () => {
       sentAt,
       messageId: target,
       ...(rev === undefined ? {} : { rev }),
+      ...(replyTo === undefined ? {} : { replyTo }),
     });
   /* The sender copy of an edit keeps the message ID and the original sent time. */
   const ownCopy = (input: {
@@ -3344,6 +3464,7 @@ describe("ChatController edits in place", () => {
     target: string;
     text: string;
     rev: number;
+    replyTo?: ChatMessage["replyTo"];
   }) =>
     encryptHistoryEntry({
       historyKey: alice.historyKey,
@@ -3354,6 +3475,7 @@ describe("ChatController edits in place", () => {
       text: input.text,
       sentAt,
       rev: input.rev,
+      ...(input.replyTo === undefined ? {} : { replyTo: input.replyTo }),
     });
   const chatOf = (f: { controller: ChatController }, peerId: string) =>
     f.controller.getSnapshot().chats.find((chat) => chat.peerId === peerId);
@@ -3398,8 +3520,9 @@ describe("ChatController edits in place", () => {
     f: { controller: ChatController; sockets: TestSocket[] },
     peerId: string,
     text: string,
+    replyTo?: ChatMessage["replyTo"],
   ) => {
-    await f.controller.sendText(text);
+    await f.controller.sendText(text, replyTo);
     const pending = chatOf(f, peerId)!.messages.at(-1)!;
     f.sockets[0]!.frame({
       type: "sent",
@@ -3477,7 +3600,12 @@ describe("ChatController edits in place", () => {
       },
     });
     await f.controller.openChat(bobId);
-    const mine = await sendFromAlice(f, bobId, "hello");
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: "original quoted text",
+    };
+    const mine = await sendFromAlice(f, bobId, "hello", replyTo);
     const createdAt = mine.createdAt;
     expect(
       await f.controller.sendEdit(bobId, mine.replayId!, "hello v2"),
@@ -3500,6 +3628,7 @@ describe("ChatController edits in place", () => {
       rev: 1,
       text: "hello v2",
       sentAt: mine.sentAt,
+      replyTo,
     });
     expect(
       decryptHistoryEntry({
@@ -3515,6 +3644,7 @@ describe("ChatController edits in place", () => {
       rev: 1,
       text: "hello v2",
       sentAt: mine.sentAt,
+      replyTo,
     });
     const chat = chatOf(f, bobId)!;
     expect(chat.messages).toHaveLength(1);
@@ -3526,6 +3656,7 @@ describe("ChatController edits in place", () => {
       status: "sent",
       seq: "1",
       createdAt,
+      replyTo,
     });
     /* Nothing travels through the queue or the socket for an edit. */
     expect(
@@ -3886,6 +4017,11 @@ describe("ChatController edits in place", () => {
 
   it("applies a peer update without a bubble, unread or reorder", async () => {
     const target = newReplayMessageId();
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "self" as const,
+      preview: "quoted peer text",
+    };
     const f = await connected();
     await f.controller.openChat(charlieId);
     deliver(f, {
@@ -3903,7 +4039,7 @@ describe("ChatController edits in place", () => {
       to: aliceId,
       seq: "1",
       changeSeq: "9",
-      payload: peerText(target, "edited text", 1),
+      payload: peerText(target, "edited text", 1, replyTo),
     };
     update(f, edited);
     await waitFor(() => chatOf(f, bobId)?.messages[0]?.text === "edited text");
@@ -3915,6 +4051,7 @@ describe("ChatController edits in place", () => {
       rev: 1,
       edited: true,
       createdAt,
+      replyTo,
     });
     expect(chatOf(f, bobId)!.unreadCount).toBe(1);
     expect(f.controller.getSnapshot().chats.map((chat) => chat.peerId)).toEqual(

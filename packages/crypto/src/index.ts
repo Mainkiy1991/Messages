@@ -307,6 +307,8 @@ export const PROFILE_NAME_MAX_CHARS = 64;
 export const PROFILE_ABOUT_MAX_CHARS = 200;
 export const PROFILE_BLOB_MAX_LENGTH = 2048;
 export const PROFILE_WRAP_MAX_LENGTH = 128;
+const PROFILE_DISALLOWED_CHARACTERS =
+  /[\p{Cc}\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
 const VERSION = 1;
 const MESSAGE_VERSION_V2 = 2;
 const NONCE_LENGTH = 24;
@@ -361,6 +363,44 @@ export function newReplayMessageId(): string {
 
 export const MAX_EDIT_REV = 100;
 
+export type ReplyRef = {
+  id: string;
+  author: "self" | "other";
+  preview: string;
+};
+
+export function validateReplyTo(value: unknown): ReplyRef {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new TypeError("Invalid reply reference");
+  const candidate = value as Record<string, unknown>;
+  if (
+    typeof candidate.id !== "string" ||
+    (candidate.author !== "self" && candidate.author !== "other") ||
+    typeof candidate.preview !== "string"
+  )
+    throw new TypeError("Invalid reply reference");
+  checkMessageId(candidate.id);
+  const preview = candidate.preview
+    .replace(/[\r\n\u2028\u2029]+/gu, " ")
+    .trim();
+  const previewLength = Array.from(preview).length;
+  if (
+    previewLength < 1 ||
+    previewLength > 120 ||
+    PROFILE_DISALLOWED_CHARACTERS.test(preview)
+  )
+    throw new TypeError("Invalid reply reference");
+  return { id: candidate.id, author: candidate.author, preview };
+}
+
+function readReplyTo(value: unknown): ReplyRef | undefined {
+  try {
+    return validateReplyTo(value);
+  } catch {
+    return undefined;
+  }
+}
+
 export type DecryptedMessage = {
   text?: string;
   sentAt?: number;
@@ -368,6 +408,7 @@ export type DecryptedMessage = {
   id?: string;
   type?: string;
   rev?: number;
+  replyTo?: ReplyRef;
 };
 
 type MessageBodyBuilder = (
@@ -433,12 +474,15 @@ export function encryptTextMessage(input: {
   sentAt?: number;
   messageId?: string;
   rev?: number;
+  replyTo?: ReplyRef;
 }): string {
   checkKey(input.senderEncryptionPrivateKey);
   checkKey(input.recipientEncryptionPublicKey);
   checkIds(input.senderId, input.recipientId);
   if (input.rev !== undefined) checkEditRev(input.rev);
   checkText(input.text);
+  const replyTo =
+    input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
   return encryptMessageEnvelope({
     ...input,
     buildBody: (id, sentAt) => ({
@@ -448,6 +492,7 @@ export function encryptTextMessage(input: {
       text: input.text,
       sentAt,
       ...(input.rev === undefined ? {} : { rev: input.rev }),
+      ...(replyTo === undefined ? {} : { replyTo }),
     }),
   });
 }
@@ -515,6 +560,7 @@ export function decryptTextMessage(input: {
         return { v: 2, id, type: value.type, sentAt: value.sentAt };
       if (typeof value.text !== "string") throw new Error();
       checkText(value.text);
+      const replyTo = readReplyTo(value.replyTo);
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -525,6 +571,7 @@ export function decryptTextMessage(input: {
           text: value.text,
           sentAt: value.sentAt,
           rev,
+          ...(replyTo === undefined ? {} : { replyTo }),
         };
       }
       return {
@@ -533,6 +580,7 @@ export function decryptTextMessage(input: {
         type: "text",
         text: value.text,
         sentAt: value.sentAt,
+        ...(replyTo === undefined ? {} : { replyTo }),
       };
     }
     const aad = encoder.encode(
@@ -585,6 +633,7 @@ export function encryptHistoryEntry(input: {
   senderId: string;
   messageId?: string;
   rev?: number;
+  replyTo?: ReplyRef;
 }): string {
   checkKey(input.historyKey);
   checkId(input.clientMsgId, 32, /^[0-9a-f]{32}$/u);
@@ -593,6 +642,8 @@ export function encryptHistoryEntry(input: {
   if (input.rev !== undefined) checkEditRev(input.rev);
   checkText(input.text);
   checkSentAt(input.sentAt);
+  const replyTo =
+    input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
   return encryptHistoryEnvelope({
     ...input,
     buildBody: (id, sentAt) => ({
@@ -602,6 +653,7 @@ export function encryptHistoryEntry(input: {
       text: input.text,
       sentAt,
       ...(input.rev === undefined ? {} : { rev: input.rev }),
+      ...(replyTo === undefined ? {} : { replyTo }),
     }),
   });
 }
@@ -651,6 +703,7 @@ export function decryptHistoryEntry(input: {
         return { v: 2, id, type: value.type, sentAt: value.sentAt };
       if (typeof value.text !== "string") throw new Error();
       checkText(value.text);
+      const replyTo = readReplyTo(value.replyTo);
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -661,6 +714,7 @@ export function decryptHistoryEntry(input: {
           text: value.text,
           sentAt: value.sentAt,
           rev,
+          ...(replyTo === undefined ? {} : { replyTo }),
         };
       }
       return {
@@ -669,6 +723,7 @@ export function decryptHistoryEntry(input: {
         type: "text",
         text: value.text,
         sentAt: value.sentAt,
+        ...(replyTo === undefined ? {} : { replyTo }),
       } as {
         v: 2;
         id: string;
@@ -787,8 +842,7 @@ function validateProfileField(
     typeof value !== "string" ||
     (required && value.trim().length === 0) ||
     Array.from(value.trim()).length > maxChars ||
-    /\p{Cc}/u.test(value) ||
-    /[\u061C\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u.test(value)
+    PROFILE_DISALLOWED_CHARACTERS.test(value)
   )
     throw new TypeError("Invalid profile field");
 }
