@@ -32,6 +32,7 @@ import { indexedDbOutbox } from "./lib/outbox.js";
 import { nextFabState } from "./lib/fab-visibility.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
+import { canReplyTo, makeReplyPreview } from "./lib/reply.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
 import { shouldSubmitOnEnter } from "./composer-keys.js";
 import { computeStickScrollTop } from "./stick-to-bottom.js";
@@ -58,6 +59,7 @@ import {
   DeletedMessageText,
 } from "./components/message-delete.js";
 import { MessageMenu } from "./components/message-menu.js";
+import { MessageQuote } from "./components/message-quote.js";
 import {
   getMessageMenuItems,
   computeMenuPosition,
@@ -118,6 +120,7 @@ type ChatConfirmation = {
   peerId: string;
   origin: "menu" | "list";
 };
+
 const lastLogoutReasonKey = "messages.lastLogoutReason";
 const logoutReasons = [
   "revoked_403",
@@ -215,6 +218,12 @@ function App() {
   });
   const [draft, setDraft] = useState("");
   const [editState, setEditState] = useState<MessageEditState | null>(null);
+  const [replyDraft, setReplyDraft] = useState<{
+    messageKey: string;
+    authorOfOriginal: "me" | "peer";
+    preview: string;
+    label: string;
+  } | null>(null);
   const [activeEditId, setActiveEditId] = useState<string | null>(null);
   const [messageMenu, setMessageMenu] = useState<{
     message: ChatMessage;
@@ -263,6 +272,8 @@ function App() {
   const controllerRef = useRef<ChatController | null>(null);
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
+  const highlightedMessageRef = useRef<HTMLElement | null>(null);
+  const messageHighlightTimerRef = useRef<number | null>(null);
   const suppressMessageMenuOpenUntilRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const wasNearBottomRef = useRef(true);
@@ -272,6 +283,28 @@ function App() {
     top: number;
     expiresAt: number;
   } | null>(null);
+  function highlightQuotedMessage(replayId: string) {
+    const list = messageListRef.current;
+    const target = Array.from(
+      list?.querySelectorAll<HTMLElement>("[data-replay-id]") ?? [],
+    ).find((element) => element.dataset.replayId === replayId);
+    if (!target) return;
+
+    if (messageHighlightTimerRef.current !== null) {
+      window.clearTimeout(messageHighlightTimerRef.current);
+      messageHighlightTimerRef.current = null;
+    }
+    highlightedMessageRef.current?.classList.remove("message-highlight");
+    target.scrollIntoView({ block: "center" });
+    target.classList.add("message-highlight");
+    highlightedMessageRef.current = target;
+    messageHighlightTimerRef.current = window.setTimeout(() => {
+      target.classList.remove("message-highlight");
+      if (highlightedMessageRef.current === target)
+        highlightedMessageRef.current = null;
+      messageHighlightTimerRef.current = null;
+    }, 1500);
+  }
   useLayoutEffect(() => {
     resizeComposer();
     const list = messageListRef.current;
@@ -1099,6 +1132,36 @@ function App() {
     setEditState(null);
   }, [activePeer, editState]);
   useEffect(() => {
+    setReplyDraft(null);
+  }, [activePeer]);
+  useEffect(() => {
+    if (!replyDraft) return;
+    const source = activeMessages.find(
+      (message) => message.replayId === replyDraft.messageKey,
+    );
+    if (source?.deleted) setReplyDraft(null);
+  }, [activeMessages, replyDraft]);
+  useEffect(() => {
+    if (!replyDraft || editState) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setReplyDraft(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editState, replyDraft]);
+  useEffect(() => {
+    return () => {
+      if (messageHighlightTimerRef.current !== null) {
+        window.clearTimeout(messageHighlightTimerRef.current);
+        messageHighlightTimerRef.current = null;
+      }
+      highlightedMessageRef.current?.classList.remove("message-highlight");
+      highlightedMessageRef.current = null;
+    };
+  }, [activePeer]);
+  useEffect(() => {
     /* Another device or a frame erased the row that is being edited here. */
     if (!editState || editState.peerId !== activePeer) return;
     const target = activeChat?.messages.find(
@@ -1487,7 +1550,15 @@ function App() {
       return;
     }
     const text = draft;
-    await controllerRef.current?.sendText(text);
+    const replyTo: ChatMessage["replyTo"] = replyDraft
+      ? {
+          id: replyDraft.messageKey,
+          author: replyDraft.authorOfOriginal === "me" ? "self" : "other",
+          preview: replyDraft.preview,
+        }
+      : undefined;
+    await controllerRef.current?.sendText(text, replyTo);
+    setReplyDraft(null);
     setDraft((current) => (current === text ? "" : current));
     const error = controllerRef.current?.getSnapshot().error;
     setComposerError(error ? errorText(error) : "");
@@ -1510,6 +1581,7 @@ function App() {
     });
     if (!next) return;
     setEditState(next);
+    setReplyDraft(null);
     setActiveEditId(null);
     setDeleteConfirmId(null);
     setDeleteError("");
@@ -1548,6 +1620,7 @@ function App() {
       deleted: Boolean(message.deleted),
       hasText: Boolean(message.text.trim()),
       decryptFailed: Boolean(message.decryptFailed),
+      canReply: canReplyTo(message),
       canEdit: canEditMessage(message, userId) && !editState,
       canDelete: canDeleteMessage(message) && !editState,
       cleared: Boolean(isClearedChat(activeChat)),
@@ -2871,6 +2944,7 @@ function App() {
                             }`}
                             data-testid="message-row"
                             data-created-at={message.createdAt}
+                            data-replay-id={message.replayId || undefined}
                           >
                             <article
                               data-testid="message"
@@ -2885,6 +2959,29 @@ function App() {
                                 openMessageMenu(event, message)
                               }
                             >
+                              {message.replyTo &&
+                                !message.deleted &&
+                                !message.decryptFailed && (
+                                  <MessageQuote
+                                    replyRef={message.replyTo}
+                                    replyDirection={message.direction}
+                                    messages={activeMessages}
+                                    myLabel={t.you}
+                                    peerLabel={
+                                      isSavedChat
+                                        ? t.you
+                                        : peerDisplay(
+                                            activePeer,
+                                            chatState.contacts,
+                                            chatState.peerProfiles,
+                                          ).label
+                                    }
+                                    isSavedChat={isSavedChat}
+                                    missingLabel={t.replyMissing}
+                                    deletedLabel={t.messageDeleted}
+                                    onJump={highlightQuotedMessage}
+                                  />
+                                )}
                               <div className="message-text">
                                 {message.deleted ? (
                                   <DeletedMessageText
@@ -2996,6 +3093,30 @@ function App() {
                       className="composer"
                       onSubmit={(event) => void sendMessage(event)}
                     >
+                      {replyDraft && !editState && (
+                        <div
+                          className="reply-banner"
+                          data-testid="reply-banner"
+                        >
+                          <div className="reply-banner-content">
+                            <span className="reply-banner-author">
+                              {replyDraft.label}
+                            </span>
+                            <span className="reply-banner-preview">
+                              {replyDraft.preview}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="reply-banner-cancel"
+                            data-testid="reply-cancel"
+                            aria-label={t.replyCancel}
+                            onClick={() => setReplyDraft(null)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )}
                       <textarea
                         ref={composerRef}
                         value={draft}
@@ -3231,17 +3352,44 @@ function App() {
                   deleted: Boolean(messageMenu.message.deleted),
                   hasText: Boolean(messageMenu.message.text.trim()),
                   decryptFailed: Boolean(messageMenu.message.decryptFailed),
+                  canReply: canReplyTo(messageMenu.message),
                   canEdit:
                     canEditMessage(messageMenu.message, userId) && !editState,
                   canDelete:
                     canDeleteMessage(messageMenu.message) && !editState,
                   cleared: Boolean(isClearedChat(activeChat)),
                 })}
-                labels={{ copy: t.copy, edit: t.edit, delete: t.delete }}
+                labels={{
+                  reply: t.replyAction,
+                  copy: t.copy,
+                  edit: t.edit,
+                  delete: t.delete,
+                }}
                 onAction={(item) => {
                   const message = messageMenu.message;
                   closeMessageMenu();
-                  if (item === "copy") {
+                  if (item === "reply") {
+                    const preview = makeReplyPreview(message.text);
+                    if (message.replayId && preview) {
+                      const authorOfOriginal: "me" | "peer" =
+                        isSavedChat || message.direction === "out"
+                          ? "me"
+                          : "peer";
+                      setReplyDraft({
+                        messageKey: message.replayId,
+                        authorOfOriginal,
+                        preview,
+                        label:
+                          authorOfOriginal === "me"
+                            ? t.you
+                            : peerDisplay(
+                                activePeer,
+                                chatState.contacts,
+                                chatState.peerProfiles,
+                              ).label,
+                      });
+                    }
+                  } else if (item === "copy") {
                     void copyText(message.text);
                   } else if (item === "edit") {
                     beginEdit(message);

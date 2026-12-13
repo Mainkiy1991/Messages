@@ -8,7 +8,7 @@ import {
   validateReplyTo,
 } from "@messages/crypto";
 import { ChatController } from "./chat-controller.js";
-import { canReplyTo, makeReplyPreview } from "./reply.js";
+import { canReplyTo, makeReplyPreview, resolveQuote } from "./reply.js";
 
 const alice = deriveKeys(
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -88,6 +88,7 @@ describe("makeReplyPreview", () => {
 describe("canReplyTo", () => {
   const message = {
     id: "server-row",
+    replayId: newReplayMessageId(),
     text: "message",
   };
 
@@ -96,9 +97,11 @@ describe("canReplyTo", () => {
   });
 
   it.each([
+    ["no replay ID", { replayId: undefined }],
     ["deleted", { deleted: true }],
     ["decrypt failure", { decryptFailed: true }],
     ["empty text", { text: " \n " }],
+    ["text with no allowed preview characters", { text: "\u202e\u200b\u0001" }],
     [
       "not yet assigned a server ID",
       { id: "client-id", clientMsgId: "client-id" },
@@ -106,6 +109,114 @@ describe("canReplyTo", () => {
     ["missing ID", { id: "" }],
   ])("rejects a message that is %s", (_reason, overrides) => {
     expect(canReplyTo({ ...message, ...overrides })).toBe(false);
+  });
+});
+
+describe("resolveQuote", () => {
+  const ref = {
+    id: "source-replay-id",
+    author: "self" as const,
+    preview: "stale quoted text",
+  };
+  const source = {
+    replayId: ref.id,
+    direction: "out" as const,
+    text: "updated source text",
+  };
+  const labels = { myLabel: "You", peerLabel: "Bob" };
+
+  it("uses the current local text for an available own message", () => {
+    expect(
+      resolveQuote({
+        ref,
+        replyDirection: "out",
+        messages: [source],
+        ...labels,
+      }),
+    ).toEqual({
+      kind: "text",
+      authorLabel: "You",
+      text: "updated source text",
+    });
+  });
+
+  it("hides preview text when the locally found message was deleted", () => {
+    expect(
+      resolveQuote({
+        ref,
+        replyDirection: "out",
+        messages: [{ ...source, deleted: true, text: "" }],
+        ...labels,
+      }),
+    ).toEqual({ kind: "deleted", authorLabel: "You" });
+  });
+
+  it("does not reveal a missing own message's quoted preview", () => {
+    expect(
+      resolveQuote({
+        ref,
+        replyDirection: "out",
+        messages: [],
+        ...labels,
+      }),
+    ).toEqual({ kind: "missing", authorLabel: "You" });
+  });
+
+  it("uses a peer author's preview when the original is not loaded", () => {
+    expect(
+      resolveQuote({
+        ref: { ...ref, author: "other", preview: "peer preview" },
+        replyDirection: "out",
+        messages: [],
+        ...labels,
+      }),
+    ).toEqual({ kind: "text", authorLabel: "Bob", text: "peer preview" });
+  });
+
+  it.each([
+    ["out", "self", "You"],
+    ["out", "other", "Bob"],
+    ["in", "self", "Bob"],
+    ["in", "other", "You"],
+  ] as const)(
+    "maps reply direction %s and author %s to %s",
+    (replyDirection, author, authorLabel) => {
+      expect(
+        resolveQuote({
+          ref: { ...ref, author },
+          replyDirection,
+          messages: [],
+          ...labels,
+        }).authorLabel,
+      ).toBe(authorLabel);
+    },
+  );
+
+  it("does not match a message with the same replay ID from the wrong author", () => {
+    expect(
+      resolveQuote({
+        ref,
+        replyDirection: "out",
+        messages: [{ ...source, direction: "in" }],
+        ...labels,
+      }),
+    ).toEqual({ kind: "missing", authorLabel: "You" });
+  });
+
+  it("treats saved-message authors as self regardless of reply direction", () => {
+    expect(
+      resolveQuote({
+        ref,
+        replyDirection: "in",
+        messages: [source],
+        ...labels,
+        isSavedChat: true,
+      }),
+    ).toEqual({
+      kind: "text",
+      authorLabel: "You",
+      text: "updated source text",
+    });
   });
 });
 
