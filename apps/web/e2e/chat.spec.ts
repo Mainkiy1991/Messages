@@ -1672,18 +1672,23 @@ test.describe("real browser chat", () => {
     expect(expandedInput.scrollHeight).toBeGreaterThan(
       expandedInput.clientHeight,
     );
+    const composerList = a.page.locator(".message-list");
+    const composerLastMessage = composerList
+      .locator('[data-testid="message"]')
+      .last();
     await expect
-      .poll(async () =>
-        a.page.locator(".message-list").evaluate((list) => {
-          const last = list.querySelector(
-            '[data-testid="message"]:last-of-type',
-          );
-          return (
-            (last?.getBoundingClientRect().bottom ?? 0) -
-            list.getBoundingClientRect().bottom
-          );
-        }),
-      )
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          composerLastMessage.boundingBox(),
+          composerList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+          (messageBox?.height ?? 0) -
+          (listBox?.y ?? 0) -
+          (listBox?.height ?? 0)
+        );
+      })
       .toBeLessThanOrEqual(1);
 
     await sendButton.click();
@@ -1784,33 +1789,36 @@ test.describe("real browser chat", () => {
       textareaMetrics.clientHeight,
     );
 
+    const lastMessage = messageList.locator('[data-testid="message"]').last();
     await a.page.setViewportSize({ width: 360, height: 340 });
-    const bottomMetrics = await messageList.evaluate((list) => {
-      const last = list.querySelector('[data-testid="message"]:last-of-type');
-      const lastRow = last?.getBoundingClientRect();
-      const listBox = list.getBoundingClientRect();
-      return {
-        bottom: lastRow?.bottom ?? 0,
-        listBottom: listBox.bottom,
-      };
-    });
-    expect(bottomMetrics.bottom).toBeLessThanOrEqual(
-      bottomMetrics.listBottom + 1,
-    );
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
+      })
+      .toBe(true);
 
     await a.page.setViewportSize({ width: 360, height: 640 });
     await expect
       .poll(async () => {
-        const metrics = await messageList.evaluate((list) => {
-          const last = list.querySelector(
-            '[data-testid="message"]:last-of-type',
-          );
-          return {
-            bottom: last?.getBoundingClientRect().bottom ?? 0,
-            listBottom: list.getBoundingClientRect().bottom,
-          };
-        });
-        return metrics.bottom <= metrics.listBottom + 1;
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
       })
       .toBe(true);
 
@@ -1819,6 +1827,11 @@ test.describe("real browser chat", () => {
       list.dispatchEvent(new Event("scroll"));
     });
     const previousTop = await messageList.evaluate((list) => list.scrollTop);
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeGreaterThan(80);
     await a.page.setViewportSize({ width: 360, height: 340 });
     expect(
       await messageList.evaluate((list) => list.scrollTop),
@@ -1826,6 +1839,118 @@ test.describe("real browser chat", () => {
     expect(
       await messageList.evaluate((list) => list.scrollTop),
     ).toBeLessThanOrEqual(previousTop + 1);
+  });
+
+  test("does not jump to the bottom when a new message arrives while reading history", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    for (let index = 1; index <= 15; index++) {
+      await send(a.page, `History while reading ${index}`);
+    }
+
+    const messageList = a.page.locator(".message-list");
+    const viewportHeightBefore = await a.page.evaluate(
+      () => window.innerHeight,
+    );
+    const before = await messageList.evaluate((list) => ({
+      clientHeight: list.clientHeight,
+      scrollHeight: list.scrollHeight,
+      scrollTop: list.scrollTop,
+    }));
+    expect(before.scrollHeight).toBeGreaterThan(before.clientHeight);
+    await messageList.evaluate((list) => {
+      list.scrollTop = Math.max(0, list.scrollTop - 500);
+      list.dispatchEvent(new Event("scroll"));
+    });
+    const readingTop = await messageList.evaluate((list) => list.scrollTop);
+    expect(readingTop).toBeLessThan(before.scrollTop);
+
+    await send(b.page, "Incoming while reading history");
+    await expect(
+      messageList
+        .locator('[data-testid="message"]')
+        .last()
+        .locator(".message-text"),
+    ).toContainText("Incoming while reading history");
+    const after = await messageList.evaluate((list) => ({
+      scrollHeight: list.scrollHeight,
+      scrollTop: list.scrollTop,
+    }));
+    expect(await a.page.evaluate(() => window.innerHeight)).toBe(
+      viewportHeightBefore,
+    );
+    expect(after.scrollHeight).toBeGreaterThan(before.scrollHeight);
+    expect(Math.abs(after.scrollTop - readingTop)).toBeLessThanOrEqual(2);
+  });
+
+  test("keeps bottom tracking active after resizing while reading history", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    await a.page.setViewportSize({ width: 360, height: 680 });
+    for (let index = 1; index <= 15; index++) {
+      await send(a.page, `Resize tracking history ${index}`);
+    }
+
+    const messageList = a.page.locator(".message-list");
+    await messageList.evaluate((list) => {
+      list.scrollTop = Math.max(0, list.scrollTop - 500);
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeGreaterThan(80);
+
+    await a.page.setViewportSize({ width: 360, height: 340 });
+    await a.page.setViewportSize({ width: 360, height: 640 });
+    await a.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await messageList.evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+      list.dispatchEvent(new Event("scroll"));
+    });
+    expect(
+      await messageList.evaluate(
+        (list) => list.scrollHeight - list.scrollTop - list.clientHeight,
+      ),
+    ).toBeLessThanOrEqual(2);
+
+    await send(b.page, "Incoming after resize recovery");
+    const lastMessage = messageList.locator('[data-testid="message"]').last();
+    await expect(lastMessage.locator(".message-text")).toContainText(
+      "Incoming after resize recovery",
+    );
+    await expect
+      .poll(async () => {
+        const [messageBox, listBox] = await Promise.all([
+          lastMessage.boundingBox(),
+          messageList.boundingBox(),
+        ]);
+        return (
+          (messageBox?.y ?? 0) +
+            (messageBox?.height ?? 0) -
+            ((listBox?.y ?? 0) + (listBox?.height ?? 0)) <=
+          1
+        );
+      })
+      .toBe(true);
   });
 
   test("keeps the seed phrase confirmation reachable on a short viewport", async ({

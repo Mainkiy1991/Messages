@@ -267,7 +267,6 @@ function App() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const wasNearBottomRef = useRef(true);
   const distanceFromBottomRef = useRef(0);
-  const observedScrollHeightRef = useRef(0);
   const observedClientHeightRef = useRef(0);
   const floatingDayProgrammaticScrollRef = useRef<{
     top: number;
@@ -1235,10 +1234,7 @@ function App() {
       const currentScrollTop = list.scrollTop;
       const previousTop = previousScrollTop;
       previousScrollTop = currentScrollTop;
-      if (
-        observedScrollHeightRef.current === list.scrollHeight &&
-        observedClientHeightRef.current === list.clientHeight
-      ) {
+      if (observedClientHeightRef.current === list.clientHeight) {
         distanceFromBottomRef.current =
           list.scrollHeight - list.scrollTop - list.clientHeight;
         wasNearBottomRef.current = distanceFromBottomRef.current <= 80;
@@ -1279,16 +1275,14 @@ function App() {
     const list = messageListRef.current;
     if (!list) return;
 
-    observedScrollHeightRef.current = list.scrollHeight;
     observedClientHeightRef.current = list.clientHeight;
     let animationFrame: number | null = null;
     const observer = new ResizeObserver(() => {
       if (animationFrame !== null) cancelAnimationFrame(animationFrame);
       animationFrame = requestAnimationFrame(() => {
         animationFrame = null;
-        if (distanceFromBottomRef.current > 80) return;
-        observedScrollHeightRef.current = list.scrollHeight;
         observedClientHeightRef.current = list.clientHeight;
+        if (distanceFromBottomRef.current > 80) return;
         const nextTop = computeStickScrollTop({
           distanceFromBottom: distanceFromBottomRef.current,
           scrollHeight: list.scrollHeight,
