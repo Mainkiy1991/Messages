@@ -33,6 +33,8 @@ import { nextFabState } from "./lib/fab-visibility.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
+import { shouldSubmitOnEnter } from "./composer-keys.js";
+import { computeStickScrollTop } from "./stick-to-bottom.js";
 import {
   ChatController,
   chatPreview,
@@ -267,6 +269,7 @@ function App() {
     resizeComposer();
   }, [draft]);
   const wasNearBottomRef = useRef(true);
+  const distanceFromBottomRef = useRef(0);
   const floatingDayProgrammaticScrollRef = useRef<{
     top: number;
     expiresAt: number;
@@ -1118,6 +1121,8 @@ function App() {
         };
       list.scrollTop = nextTop;
       wasNearBottomRef.current = true;
+      distanceFromBottomRef.current =
+        list.scrollHeight - list.scrollTop - list.clientHeight;
       return;
     }
     if (preserveScrollRef.current) return;
@@ -1129,6 +1134,8 @@ function App() {
           expiresAt: Date.now() + 100,
         };
       list.scrollTop = nextTop;
+      distanceFromBottomRef.current =
+        list.scrollHeight - list.scrollTop - list.clientHeight;
     }
   }, [activePeer, activeMessages]);
   useEffect(() => {
@@ -1210,8 +1217,9 @@ function App() {
       const currentScrollTop = list.scrollTop;
       const previousTop = previousScrollTop;
       previousScrollTop = currentScrollTop;
-      wasNearBottomRef.current =
-        list.scrollHeight - list.scrollTop - list.clientHeight <= 80;
+      distanceFromBottomRef.current =
+        list.scrollHeight - list.scrollTop - list.clientHeight;
+      wasNearBottomRef.current = distanceFromBottomRef.current <= 80;
       const programmaticScroll = floatingDayProgrammaticScrollRef.current;
       if (
         programmaticScroll &&
@@ -1244,6 +1252,31 @@ function App() {
       clearCoveredSeparators();
     };
   }, [activeMessages, activePeer, language]);
+  useEffect(() => {
+    const list = messageListRef.current;
+    if (!list) return;
+
+    const observer = new ResizeObserver(() => {
+      if (distanceFromBottomRef.current > 80) return;
+      const nextTop = computeStickScrollTop({
+        distanceFromBottom: distanceFromBottomRef.current,
+        scrollHeight: list.scrollHeight,
+        clientHeight: list.clientHeight,
+      });
+      if (list.scrollTop !== nextTop) {
+        floatingDayProgrammaticScrollRef.current = {
+          top: nextTop,
+          expiresAt: Date.now() + 100,
+        };
+        list.scrollTop = nextTop;
+      }
+      distanceFromBottomRef.current =
+        list.scrollHeight - list.scrollTop - list.clientHeight;
+    });
+
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activePeer]);
   const errorText = (code: string) =>
     code === "invalid_id"
       ? t.invalidId
@@ -2753,6 +2786,10 @@ function App() {
                                     expiresAt: Date.now() + 100,
                                   };
                                 updated.scrollTop = nextTop;
+                                distanceFromBottomRef.current =
+                                  updated.scrollHeight -
+                                  updated.scrollTop -
+                                  updated.clientHeight;
                               }
                               preserveScrollRef.current = false;
                               wasNearBottomRef.current = false;
@@ -2936,6 +2973,14 @@ function App() {
                         data-testid="message-input"
                         rows={1}
                         maxLength={4000}
+                        enterKeyHint={
+                          typeof window !== "undefined" &&
+                          window.matchMedia(
+                            "(hover: none) and (pointer: coarse)",
+                          ).matches
+                            ? "enter"
+                            : "send"
+                        }
                         onChange={(event) => setDraft(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === "Escape" && editState) {
@@ -2943,7 +2988,19 @@ function App() {
                             cancelEdit();
                             return;
                           }
-                          if (event.key === "Enter" && !event.shiftKey) {
+                          const touchPrimary =
+                            typeof window !== "undefined" &&
+                            window.matchMedia(
+                              "(hover: none) and (pointer: coarse)",
+                            ).matches;
+                          if (
+                            shouldSubmitOnEnter({
+                              key: event.key,
+                              shiftKey: event.shiftKey,
+                              isComposing: event.nativeEvent.isComposing,
+                              touchPrimary,
+                            })
+                          ) {
                             event.preventDefault();
                             void sendMessage();
                           }

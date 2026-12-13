@@ -1641,10 +1641,14 @@ body:has(.call-window) {
   max-height: 120px;
   min-width: 0;
   overflow: auto;
+  scrollbar-width: none;
   border-radius: 22px;
   padding: 10px 14px;
   font-size: 16px;
   line-height: 22px;
+}
+.composer textarea::-webkit-scrollbar {
+  display: none;
 }
 .composer textarea:focus {
   border-color: #5145cd;
