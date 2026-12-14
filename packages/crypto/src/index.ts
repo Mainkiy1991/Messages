@@ -411,6 +411,15 @@ function readReplyTo(value: unknown): ReplyRef | undefined {
   }
 }
 
+export function validateForwarded(value: unknown): true {
+  if (value !== true) throw new TypeError("Invalid forwarded flag");
+  return true;
+}
+
+function readForwarded(value: unknown): true | undefined {
+  return value === true ? true : undefined;
+}
+
 export type DecryptedMessage = {
   text?: string;
   sentAt?: number;
@@ -419,6 +428,7 @@ export type DecryptedMessage = {
   type?: string;
   rev?: number;
   replyTo?: ReplyRef;
+  forwarded?: true;
 };
 
 type MessageBodyBuilder = (
@@ -485,12 +495,19 @@ export function encryptTextMessage(input: {
   messageId?: string;
   rev?: number;
   replyTo?: ReplyRef;
+  forwarded?: boolean;
 }): string {
   checkKey(input.senderEncryptionPrivateKey);
   checkKey(input.recipientEncryptionPublicKey);
   checkIds(input.senderId, input.recipientId);
   if (input.rev !== undefined) checkEditRev(input.rev);
   checkText(input.text);
+  const forwarded =
+    input.forwarded === undefined
+      ? undefined
+      : validateForwarded(input.forwarded);
+  if (forwarded === true && input.replyTo !== undefined)
+    throw new TypeError("Forwarded message cannot have a reply reference");
   const replyTo =
     input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
   return encryptMessageEnvelope({
@@ -502,6 +519,7 @@ export function encryptTextMessage(input: {
       text: input.text,
       sentAt,
       ...(input.rev === undefined ? {} : { rev: input.rev }),
+      ...(forwarded === true ? { forwarded: true } : {}),
       ...(replyTo === undefined ? {} : { replyTo }),
     }),
   });
@@ -570,7 +588,8 @@ export function decryptTextMessage(input: {
         return { v: 2, id, type: value.type, sentAt: value.sentAt };
       if (typeof value.text !== "string") throw new Error();
       checkText(value.text);
-      const replyTo = readReplyTo(value.replyTo);
+      const forwarded = readForwarded(value.forwarded);
+      const replyTo = forwarded ? undefined : readReplyTo(value.replyTo);
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -581,6 +600,7 @@ export function decryptTextMessage(input: {
           text: value.text,
           sentAt: value.sentAt,
           rev,
+          ...(forwarded === true ? { forwarded: true } : {}),
           ...(replyTo === undefined ? {} : { replyTo }),
         };
       }
@@ -590,6 +610,7 @@ export function decryptTextMessage(input: {
         type: "text",
         text: value.text,
         sentAt: value.sentAt,
+        ...(forwarded === true ? { forwarded: true } : {}),
         ...(replyTo === undefined ? {} : { replyTo }),
       };
     }
@@ -644,6 +665,7 @@ export function encryptHistoryEntry(input: {
   messageId?: string;
   rev?: number;
   replyTo?: ReplyRef;
+  forwarded?: boolean;
 }): string {
   checkKey(input.historyKey);
   checkId(input.clientMsgId, 32, /^[0-9a-f]{32}$/u);
@@ -652,6 +674,12 @@ export function encryptHistoryEntry(input: {
   if (input.rev !== undefined) checkEditRev(input.rev);
   checkText(input.text);
   checkSentAt(input.sentAt);
+  const forwarded =
+    input.forwarded === undefined
+      ? undefined
+      : validateForwarded(input.forwarded);
+  if (forwarded === true && input.replyTo !== undefined)
+    throw new TypeError("Forwarded message cannot have a reply reference");
   const replyTo =
     input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
   return encryptHistoryEnvelope({
@@ -663,6 +691,7 @@ export function encryptHistoryEntry(input: {
       text: input.text,
       sentAt,
       ...(input.rev === undefined ? {} : { rev: input.rev }),
+      ...(forwarded === true ? { forwarded: true } : {}),
       ...(replyTo === undefined ? {} : { replyTo }),
     }),
   });
@@ -713,7 +742,8 @@ export function decryptHistoryEntry(input: {
         return { v: 2, id, type: value.type, sentAt: value.sentAt };
       if (typeof value.text !== "string") throw new Error();
       checkText(value.text);
-      const replyTo = readReplyTo(value.replyTo);
+      const forwarded = readForwarded(value.forwarded);
+      const replyTo = forwarded ? undefined : readReplyTo(value.replyTo);
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -724,6 +754,7 @@ export function decryptHistoryEntry(input: {
           text: value.text,
           sentAt: value.sentAt,
           rev,
+          ...(forwarded === true ? { forwarded: true } : {}),
           ...(replyTo === undefined ? {} : { replyTo }),
         };
       }
@@ -733,6 +764,7 @@ export function decryptHistoryEntry(input: {
         type: "text",
         text: value.text,
         sentAt: value.sentAt,
+        ...(forwarded === true ? { forwarded: true } : {}),
         ...(replyTo === undefined ? {} : { replyTo }),
       } as {
         v: 2;

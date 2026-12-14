@@ -499,6 +499,153 @@ describe("ChatController", () => {
     expect(chatFor(f.controller, bobId)?.messages[0]?.replyTo).toEqual(replyTo);
   });
 
+  it("sends a forward flag to the peer and in the local sender copy", async () => {
+    const f = makeController({ initialSession: session("token-forward") });
+    f.controller.start();
+    await waitFor(() => f.sockets.length === 1);
+    await authenticate(f.sockets[0]!);
+    await f.controller.openChat(bobId);
+    await f.controller.sendText("forwarded text", undefined, true);
+
+    expect(f.controller.getSnapshot().error).toBe("");
+    const message = chatFor(f.controller, bobId)!.messages[0]!;
+    expect(message.forwarded).toBe(true);
+    expect(message.replyTo).toBeUndefined();
+    const frame = f.sockets[0]!.decoded().find((item) => item.type === "send")!;
+    expect(
+      decryptTextMessage({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        ciphertext: frame.ciphertext as string,
+      }),
+    ).toMatchObject({ text: "forwarded text", forwarded: true });
+    expect(
+      decryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId: frame.clientMsgId as string,
+        senderId: aliceId,
+        peerId: bobId,
+        entry: frame.senderCopy as string,
+      }),
+    ).toMatchObject({ text: "forwarded text", forwarded: true });
+    f.controller.stop();
+  });
+
+  it("rejects invalid forwarded values and a forward together with a reply", async () => {
+    const f = makeController({ initialSession: session("token-forward-bad") });
+    f.controller.start();
+    await waitFor(() => f.sockets.length === 1);
+    await authenticate(f.sockets[0]!);
+    await f.controller.openChat(bobId);
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other" as const,
+      preview: "quoted message",
+    };
+    for (const value of [false, "true", 1, 0, null, {}, []]) {
+      await f.controller.sendText("bad forward", undefined, value as never);
+      expect(f.controller.getSnapshot().error).toBe("invalid_text");
+    }
+    await f.controller.sendText("both", replyTo, true);
+    expect(f.controller.getSnapshot().error).toBe("invalid_text");
+    expect(chatFor(f.controller, bobId)?.messages).toEqual([]);
+    expect(
+      f.sockets[0]!.decoded().filter((item) => item.type === "send"),
+    ).toEqual([]);
+    f.controller.stop();
+  });
+
+  it("decrypts the forwarded flag from an incoming live message", async () => {
+    const ciphertext = encryptTextMessage({
+      senderEncryptionPrivateKey: bob.encryption.privateKey,
+      recipientEncryptionPublicKey: alice.encryption.publicKey,
+      senderId: bobId,
+      recipientId: aliceId,
+      text: "incoming forward",
+      sentAt: 1_700_000_000_000,
+      forwarded: true,
+    });
+    const f = makeController();
+    await deliverFrame(f.controller, {
+      type: "message",
+      id: "incoming-forward",
+      from: bobId,
+      seq: "1",
+      ciphertext,
+      createdAt: new Date(1_700_000_000_000).toISOString(),
+    });
+    expect(chatFor(f.controller, bobId)?.messages[0]?.forwarded).toBe(true);
+  });
+
+  it("loads the forwarded flag from history and own_message", async () => {
+    const clientMsgId = "99999999999999999999999999999999";
+    const historyController = new ChatController(
+      alice,
+      aliceId,
+      session("token"),
+      {
+        fetchPeerKeys: async () => userKeys(bob),
+        getHistory: async () => ({
+          hasMore: false,
+          messages: [
+            {
+              id: "history-forward",
+              seq: "1",
+              direction: "out" as const,
+              clientMsgId,
+              payload: encryptHistoryEntry({
+                historyKey: alice.historyKey,
+                clientMsgId,
+                peerId: bobId,
+                senderId: aliceId,
+                text: "forward from history",
+                sentAt: 1_700_000_000_000,
+                forwarded: true,
+              }),
+              createdAt: new Date(1_700_000_000_000).toISOString(),
+              deliveredAt: null,
+            },
+          ],
+        }),
+      },
+    );
+    await historyController.openChat(bobId);
+    await waitFor(
+      () => historyController.getSnapshot().chats[0]?.historyLoaded === true,
+    );
+    expect(
+      historyController.getSnapshot().chats[0]!.messages[0]!.forwarded,
+    ).toBe(true);
+    historyController.stop();
+
+    const replayId = newReplayMessageId();
+    const sentAt = 1_700_000_000_000;
+    const ownController = makeController();
+    await deliverFrame(ownController.controller, {
+      type: "own_message",
+      id: "00000000-0000-4000-8000-000000000009",
+      to: bobId,
+      clientMsgId,
+      senderCopy: encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        peerId: bobId,
+        senderId: aliceId,
+        messageId: replayId,
+        text: "sync forward",
+        sentAt,
+        forwarded: true,
+      }),
+      createdAt: new Date(sentAt).toISOString(),
+      seq: "8",
+    });
+    expect(
+      chatFor(ownController.controller, bobId)?.messages[0]?.forwarded,
+    ).toBe(true);
+  });
+
   it("merges a repeated own_message by clientMsgId without adding a row", async () => {
     const f = makeController({
       initialSession: session("token-own-duplicate"),
@@ -3022,6 +3169,7 @@ describe("ChatController", () => {
         peerId: bobId,
         text: "unsent text",
         sentAt: Date.now(),
+        forwarded: true,
       }),
     };
     const controller = new ChatController(alice, aliceId, session("token"), {
@@ -3045,6 +3193,7 @@ describe("ChatController", () => {
     const message = controller.getSnapshot().chats[0]?.messages[0];
     expect(message?.clientMsgId).toBe(frame.clientMsgId);
     expect(message?.text).toBe("unsent text");
+    expect(message?.forwarded).toBe(true);
     expect(message?.frame).toEqual(frame);
     controller.stop();
   });
@@ -3445,6 +3594,7 @@ describe("ChatController edits in place", () => {
     text: string,
     rev?: number,
     replyTo?: ChatMessage["replyTo"],
+    forwarded?: boolean,
   ) =>
     encryptTextMessage({
       senderEncryptionPrivateKey: bob.encryption.privateKey,
@@ -3456,6 +3606,7 @@ describe("ChatController edits in place", () => {
       messageId: target,
       ...(rev === undefined ? {} : { rev }),
       ...(replyTo === undefined ? {} : { replyTo }),
+      ...(forwarded === undefined ? {} : { forwarded }),
     });
   /* The sender copy of an edit keeps the message ID and the original sent time. */
   const ownCopy = (input: {
@@ -3662,6 +3813,88 @@ describe("ChatController edits in place", () => {
     expect(
       f.sockets[0]!.decoded().filter((frame) => frame.type === "send"),
     ).toHaveLength(1);
+    f.controller.stop();
+  });
+
+  it("keeps forwarded when your own message is edited", async () => {
+    const puts: Array<{ ciphertext: string; senderCopy: string }> = [];
+    const f = await connected({
+      updateMessage: async (_id, ciphertext, senderCopy) => {
+        puts.push({ ciphertext, senderCopy });
+      },
+    });
+    await f.controller.openChat(bobId);
+    await f.controller.sendText("hello", undefined, true);
+    const pending = chatOf(f, bobId)!.messages.at(-1)!;
+    expect(pending.forwarded).toBe(true);
+    f.sockets[0]!.frame({
+      type: "sent",
+      clientMsgId: pending.clientMsgId!,
+      id: "row-1",
+      seq: "1",
+      createdAt: rowTime(),
+    });
+    await waitFor(
+      () =>
+        chatOf(f, bobId)!.messages.find(
+          (message) => message.clientMsgId === pending.clientMsgId,
+        )?.status === "sent",
+    );
+    const mine = chatOf(f, bobId)!.messages.find(
+      (message) => message.clientMsgId === pending.clientMsgId,
+    )!;
+    expect(
+      await f.controller.sendEdit(bobId, mine.replayId!, "hello v2"),
+    ).toEqual({ ok: true });
+    expect(puts).toHaveLength(1);
+    expect(
+      decryptTextMessage({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        ciphertext: puts[0]!.ciphertext,
+      }),
+    ).toMatchObject({ text: "hello v2", rev: 1, forwarded: true });
+    expect(
+      decryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId: mine.clientMsgId!,
+        senderId: aliceId,
+        peerId: bobId,
+        entry: puts[0]!.senderCopy,
+      }),
+    ).toMatchObject({ text: "hello v2", rev: 1, forwarded: true });
+    expect(chatOf(f, bobId)!.messages[0]).toMatchObject({
+      text: "hello v2",
+      rev: 1,
+      edited: true,
+      forwarded: true,
+    });
+    expect(chatOf(f, bobId)!.messages[0]!.replyTo).toBeUndefined();
+    f.controller.stop();
+  });
+
+  it("keeps the forwarded flag of a peer message when it is edited", async () => {
+    const target = newReplayMessageId();
+    const f = await connected();
+    deliver(f, {
+      id: "row-1",
+      seq: "1",
+      ciphertext: peerText(target, "original", undefined, undefined, true),
+    });
+    await waitFor(() => chatOf(f, bobId)?.messages.length === 1);
+    expect(chatOf(f, bobId)!.messages[0]!.forwarded).toBe(true);
+    update(f, {
+      id: "row-1",
+      from: bobId,
+      to: aliceId,
+      seq: "1",
+      changeSeq: "9",
+      payload: peerText(target, "edited", 1, undefined, true),
+    });
+    await waitFor(() => chatOf(f, bobId)?.messages[0]?.text === "edited");
+    expect(chatOf(f, bobId)!.messages[0]!.forwarded).toBe(true);
     f.controller.stop();
   });
 

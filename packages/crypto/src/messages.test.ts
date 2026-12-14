@@ -22,6 +22,7 @@ import {
   newClientMsgId,
   newReplayMessageId,
   MAX_EDIT_REV,
+  validateForwarded,
   type ReplyRef,
 } from "./index.js";
 
@@ -1070,5 +1071,282 @@ describe("in-place message edits", () => {
     const packed = base64ToBytes(entry);
     packed[1] ^= 1;
     expect(() => decryptCopy(bytesToBase64(packed))).toThrow(DecryptError);
+  });
+});
+
+describe("forwarded messages", () => {
+  const clientMsgId = newClientMsgId();
+  const bodyText = "forwarded body survives";
+
+  function senderPublicKey() {
+    return x25519.getPublicKey(alice.encryption.privateKey);
+  }
+
+  function rawMessage(extra: Record<string, unknown>): string {
+    const senderKey = senderPublicKey();
+    const shared = x25519.getSharedSecret(
+      alice.encryption.privateKey,
+      bob.encryption.publicKey,
+    );
+    const nonce = new Uint8Array(24).fill(11);
+    const id = newReplayMessageId();
+    const key = hkdf(
+      sha256,
+      shared,
+      new Uint8Array(32),
+      concatenateBytes(
+        new TextEncoder().encode("messages/v1/message"),
+        senderKey,
+        bob.encryption.publicKey,
+      ),
+      32,
+    );
+    const aad = new TextEncoder().encode(
+      `messages/v2/message\n${aliceId}\n${bobId}\n${bytesToHex(senderKey)}\n${bytesToHex(bob.encryption.publicKey)}\n${id}`,
+    );
+    const plaintext = new TextEncoder().encode(
+      JSON.stringify({
+        v: 2,
+        id,
+        type: "text",
+        text: bodyText,
+        sentAt,
+        ...extra,
+      }),
+    );
+    return bytesToBase64(
+      concatenateBytes(
+        Uint8Array.of(2),
+        base64ToBytes(id),
+        nonce,
+        xchacha20poly1305(key, nonce, aad).encrypt(plaintext),
+      ),
+    );
+  }
+
+  function rawHistory(extra: Record<string, unknown>): string {
+    const key = hkdf(
+      sha256,
+      alice.historyKey,
+      new Uint8Array(32),
+      new TextEncoder().encode("messages/v1/history-entry"),
+      32,
+    );
+    const nonce = new Uint8Array(24).fill(12);
+    const id = newReplayMessageId();
+    const aad = new TextEncoder().encode(
+      `messages/v2/history-entry\n${aliceId}\n${bobId}\n${id}\n${clientMsgId}`,
+    );
+    const plaintext = new TextEncoder().encode(
+      JSON.stringify({
+        v: 2,
+        id,
+        type: "text",
+        text: bodyText,
+        sentAt,
+        ...extra,
+      }),
+    );
+    return bytesToBase64(
+      concatenateBytes(
+        Uint8Array.of(2),
+        base64ToBytes(id),
+        nonce,
+        xchacha20poly1305(key, nonce, aad).encrypt(plaintext),
+      ),
+    );
+  }
+
+  function decrypt(ciphertext: string) {
+    return decryptTextMessage({
+      recipientEncryptionPrivateKey: bob.encryption.privateKey,
+      senderEncryptionPublicKey: alice.encryption.publicKey,
+      senderId: aliceId,
+      recipientId: bobId,
+      ciphertext,
+    });
+  }
+
+  function decryptCopy(entry: string) {
+    return decryptHistoryEntry({
+      historyKey: alice.historyKey,
+      clientMsgId,
+      senderId: aliceId,
+      peerId: bobId,
+      entry,
+    });
+  }
+
+  function encrypt(forwarded?: boolean) {
+    return encryptTextMessage({
+      senderEncryptionPrivateKey: alice.encryption.privateKey,
+      recipientEncryptionPublicKey: bob.encryption.publicKey,
+      senderId: aliceId,
+      recipientId: bobId,
+      text: "forward me",
+      sentAt,
+      ...(forwarded === undefined ? {} : { forwarded }),
+    });
+  }
+
+  function encryptCopy(forwarded?: boolean, rev?: number) {
+    return encryptHistoryEntry({
+      historyKey: alice.historyKey,
+      clientMsgId,
+      senderId: aliceId,
+      peerId: bobId,
+      text: "forward me",
+      sentAt,
+      ...(rev === undefined ? {} : { rev }),
+      ...(forwarded === undefined ? {} : { forwarded }),
+    });
+  }
+
+  it("round-trips the forwarded flag in recipient and sender-copy envelopes", () => {
+    expect(decrypt(encrypt(true))).toEqual({
+      v: 2,
+      id: expect.any(String),
+      type: "text",
+      text: "forward me",
+      sentAt,
+      forwarded: true,
+    });
+    expect(decryptCopy(encryptCopy(true))).toEqual({
+      v: 2,
+      id: expect.any(String),
+      type: "text",
+      text: "forward me",
+      sentAt,
+      forwarded: true,
+    });
+    expect(decrypt(encrypt(true))).not.toHaveProperty("replyTo");
+    expect(decryptCopy(encryptCopy(true))).not.toHaveProperty("replyTo");
+  });
+
+  it("omits the flag when it is not true and keeps edit revisions", () => {
+    expect(decrypt(encrypt())).not.toHaveProperty("forwarded");
+    expect(decryptCopy(encryptCopy())).not.toHaveProperty("forwarded");
+    expect(decrypt(encrypt(true))).toMatchObject({ forwarded: true });
+    expect(decryptCopy(encryptCopy(true, 3))).toMatchObject({
+      forwarded: true,
+      rev: 3,
+    });
+  });
+
+  it.each([false, "true", 1, 0, null, {}, [], "yes"])(
+    "rejects forwarded value %p on encryption",
+    (value) => {
+      expect(() => encrypt(value as never)).toThrow(TypeError);
+      expect(() => encryptCopy(value as never)).toThrow(TypeError);
+    },
+  );
+
+  it("rejects a forwarded message that also has a reply reference", () => {
+    const replyTo: ReplyRef = {
+      id: newReplayMessageId(),
+      author: "other",
+      preview: "quoted",
+    };
+    expect(() =>
+      encryptTextMessage({
+        senderEncryptionPrivateKey: alice.encryption.privateKey,
+        recipientEncryptionPublicKey: bob.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        text: "both",
+        sentAt,
+        forwarded: true,
+        replyTo,
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        senderId: aliceId,
+        peerId: bobId,
+        text: "both",
+        sentAt,
+        forwarded: true,
+        replyTo,
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it.each([false, "true", 1, 0, null, {}, [], "yes"])(
+    "drops invalid forwarded value %p on decryption",
+    (value) => {
+      for (const decrypted of [
+        decrypt(rawMessage({ forwarded: value })),
+        decryptCopy(rawHistory({ forwarded: value })),
+      ]) {
+        expect(decrypted).toMatchObject({ text: bodyText });
+        expect(decrypted).not.toHaveProperty("forwarded");
+      }
+    },
+  );
+
+  it("keeps forwarded and drops replyTo when both arrive", () => {
+    const replyTo = {
+      id: newReplayMessageId(),
+      author: "other",
+      preview: "quoted",
+    };
+    for (const decrypted of [
+      decrypt(rawMessage({ forwarded: true, replyTo })),
+      decryptCopy(rawHistory({ forwarded: true, replyTo })),
+      decrypt(rawMessage({ forwarded: true, replyTo, rev: 2 })),
+      decryptCopy(rawHistory({ forwarded: true, replyTo, rev: 2 })),
+    ]) {
+      expect(decrypted).toMatchObject({
+        text: bodyText,
+        forwarded: true,
+      });
+      expect(decrypted).not.toHaveProperty("replyTo");
+    }
+  });
+
+  it("keeps the size limits unchanged with the forwarded flag", () => {
+    const longest = encryptTextMessage({
+      senderEncryptionPrivateKey: alice.encryption.privateKey,
+      recipientEncryptionPublicKey: bob.encryption.publicKey,
+      senderId: aliceId,
+      recipientId: bobId,
+      text: "😀".repeat(4000),
+      sentAt,
+      forwarded: true,
+    });
+    expect(decrypt(longest)).toMatchObject({
+      text: "😀".repeat(4000),
+      forwarded: true,
+    });
+    expect(() =>
+      encryptTextMessage({
+        senderEncryptionPrivateKey: alice.encryption.privateKey,
+        recipientEncryptionPublicKey: bob.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        text: "x".repeat(4001),
+        sentAt,
+        forwarded: true,
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        senderId: aliceId,
+        peerId: bobId,
+        text: "x".repeat(4001),
+        sentAt,
+        forwarded: true,
+      }),
+    ).toThrow(TypeError);
+  });
+
+  it("validates the forwarded flag helper", () => {
+    expect(validateForwarded(true)).toBe(true);
+    for (const value of [false, "true", 1, null, {}, [], undefined])
+      expect(() => validateForwarded(value)).toThrow(TypeError);
   });
 });

@@ -8,7 +8,12 @@ import {
   validateReplyTo,
 } from "@messages/crypto";
 import { ChatController } from "./chat-controller.js";
-import { canReplyTo, makeReplyPreview, resolveQuote } from "./reply.js";
+import {
+  canForward,
+  canReplyTo,
+  makeReplyPreview,
+  resolveQuote,
+} from "./reply.js";
 
 const alice = deriveKeys(
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
@@ -109,6 +114,25 @@ describe("canReplyTo", () => {
     ["missing ID", { id: "" }],
   ])("rejects a message that is %s", (_reason, overrides) => {
     expect(canReplyTo({ ...message, ...overrides })).toBe(false);
+  });
+});
+
+describe("canForward", () => {
+  const message = { text: "message" };
+
+  it("allows a message with local text, including a v1 row", () => {
+    expect(canForward(message)).toBe(true);
+    expect(canForward({ text: "legacy without replay id" })).toBe(true);
+  });
+
+  it.each([
+    ["empty text", { text: "" }],
+    ["blank text", { text: " \n\t " }],
+    ["deleted", { text: "message", deleted: true }],
+    ["decrypt failure", { text: "message", decryptFailed: true }],
+    ["deleted and failed", { text: "", deleted: true, decryptFailed: true }],
+  ])("rejects a message that is %s", (_reason, overrides) => {
+    expect(canForward({ ...message, ...overrides })).toBe(false);
   });
 });
 
