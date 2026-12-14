@@ -1530,7 +1530,8 @@ test.describe("real browser chat", () => {
       .filter({ hasText: startsWithText(messageText) });
     await row.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(3);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(4);
+    await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(a.page.getByTestId("message-menu-copy")).toHaveText("Copy");
     await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
     await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
@@ -2939,7 +2940,8 @@ test.describe("real browser chat", () => {
       .filter({ hasText: /^Menu own copy text/u });
     await ownRow.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(3);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(4);
+    await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(a.page.getByTestId("edit-message")).toHaveCount(0);
     await expect(a.page.getByTestId("delete-message")).toHaveCount(0);
     await a.page.keyboard.press("Escape");
@@ -2977,7 +2979,8 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: /^Menu own copy text/u });
     await incomingRow.getByTestId("message").click();
-    await expect(b.page.getByRole("menuitem")).toHaveCount(1);
+    await expect(b.page.getByRole("menuitem")).toHaveCount(2);
+    await expect(b.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(b.page.getByTestId("message-menu-copy")).toBeVisible();
 
     await b.page.mouse.click(5, 5);
@@ -2986,6 +2989,136 @@ test.describe("real browser chat", () => {
     await ownRow.getByTestId("message").click();
     await a.page.locator(".message-list").dispatchEvent("scroll");
     await expect(a.page.getByRole("menu")).toHaveCount(0);
+  });
+
+  test("replies with a quote, jumps to its source and clears deleted quotes", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    const sourceText = "Original message 👩‍💻";
+    await send(b.page, sourceText);
+
+    const rowWith = (page: Page, text: string) =>
+      page.getByTestId("message-row").filter({ hasText: startsWithText(text) });
+    const sourceTextRow = rowWith(a.page, sourceText);
+    await expect(sourceTextRow).toBeVisible();
+    const sourceReplayId = await sourceTextRow.getAttribute("data-replay-id");
+    if (!sourceReplayId) throw new Error("Source message has no replay ID");
+    const sourceRow = a.page.locator(
+      `[data-testid="message-row"][data-replay-id="${sourceReplayId}"]`,
+    );
+    const input = a.page.getByTestId("message-input");
+    const replyBanner = a.page.getByTestId("reply-banner");
+    await expect(sourceRow).toBeVisible();
+    const peerName = (
+      await a.page.getByTestId("chat-header-name").innerText()
+    ).trim();
+
+    await input.fill("draft to keep");
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(replyBanner).toContainText(peerName);
+    await expect(replyBanner).toContainText(sourceText);
+    await expect(input).not.toBeFocused();
+    await expect(input).toHaveValue("draft to keep");
+    await a.page.getByTestId("reply-cancel").click();
+    await expect(replyBanner).toHaveCount(0);
+    await expect(input).toHaveValue("draft to keep");
+
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await a.page.keyboard.press("Escape");
+    await expect(replyBanner).toHaveCount(0);
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await input.fill("Reply message");
+    await a.page.getByTestId("send-message").click();
+    await expect(replyBanner).toHaveCount(0);
+
+    const aReplyRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Reply message" });
+    const bReplyRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Reply message" });
+    await expect(aReplyRow.getByTestId("message-quote")).toHaveJSProperty(
+      "tagName",
+      "BUTTON",
+    );
+    await expect(aReplyRow.getByTestId("message-quote")).toContainText(
+      sourceText,
+    );
+    await expect(bReplyRow.getByTestId("message-quote")).toContainText(
+      sourceText,
+    );
+
+    await input.fill("draft to restore");
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(replyBanner).toBeVisible();
+    await aReplyRow.getByTestId("message-status").click();
+    await a.page.getByTestId("message-menu-edit").click();
+    await expect(replyBanner).toHaveCount(0);
+    await expect(a.page.getByTestId("edit-banner")).toBeVisible();
+    await input.press("Escape");
+    await expect(input).toHaveValue("draft to restore");
+
+    await input.fill("draft in another chat");
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await chatWith(a.page, alice.id).click();
+    await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
+    await expect(replyBanner).toHaveCount(0);
+    await expect(input).toHaveValue("draft in another chat");
+    await openChat(a.page, bob.id);
+
+    for (let index = 0; index < 12; index += 1) {
+      const historyText = `History line ${index}`;
+      await send(a.page, historyText);
+      await expect(rowWith(a.page, historyText)).toBeVisible();
+    }
+
+    const sourceIsInViewport = await sourceRow.evaluate((row) => {
+      const rowRect = row.getBoundingClientRect();
+      const listRect = row.closest(".message-list")!.getBoundingClientRect();
+      return rowRect.bottom > listRect.top && rowRect.top < listRect.bottom;
+    });
+    expect(sourceIsInViewport).toBe(false);
+    await aReplyRow.getByTestId("message-quote").click();
+    await expect(sourceRow).toHaveClass(/message-highlight/u);
+    await expect(sourceRow).toBeInViewport();
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(sourceRow).not.toHaveClass(/message-highlight/u);
+
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(replyBanner).toBeVisible();
+    const bSourceRow = rowWith(b.page, sourceText);
+    await bSourceRow.scrollIntoViewIfNeeded();
+    await bSourceRow.getByTestId("message-status").click();
+    await b.page.getByTestId("message-menu-delete").click();
+    await b.page.getByTestId("confirm-delete-message").click();
+
+    await expect(replyBanner).toHaveCount(0);
+    await expect(aReplyRow.getByTestId("message-quote")).toContainText(
+      "Message deleted",
+    );
+    await expect(aReplyRow.getByTestId("message-quote")).not.toContainText(
+      sourceText,
+    );
+    await aReplyRow.getByTestId("message-quote").click();
+    await expect(sourceRow).toHaveClass(/message-highlight/u);
+    await expect(sourceRow).toBeInViewport();
+    await expect(sourceRow).not.toHaveClass(/message-highlight/u);
+    await sourceRow.getByTestId("message-deleted").click();
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
   });
 
   test("links message URLs without opening the message menu", async ({

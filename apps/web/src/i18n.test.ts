@@ -99,6 +99,25 @@ describe("localization", () => {
       "Messages will remain on the server and with the other person.",
     );
     expect(strings.en.eraseChatFailed).toContain("try again");
+    expect([
+      strings.ru.replyAction,
+      strings.en.replyAction,
+      strings.uk.replyAction,
+    ]).toEqual(["Ответить", "Reply", "Відповісти"]);
+    expect([
+      strings.ru.replyCancel,
+      strings.en.replyCancel,
+      strings.uk.replyCancel,
+    ]).toEqual(["Отменить ответ", "Cancel reply", "Скасувати відповідь"]);
+    expect([
+      strings.ru.replyMissing,
+      strings.en.replyMissing,
+      strings.uk.replyMissing,
+    ]).toEqual([
+      "Сообщение не загружено",
+      "Message not loaded",
+      "Повідомлення не завантажено",
+    ]);
   });
   it("provides every video-call label and error in all languages", () => {
     const expected = {

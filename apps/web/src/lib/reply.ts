@@ -8,14 +8,58 @@ export function makeReplyPreview(text: string): string {
 export function canReplyTo(
   message: Pick<
     ChatMessage,
-    "id" | "clientMsgId" | "text" | "deleted" | "decryptFailed"
+    "id" | "clientMsgId" | "replayId" | "text" | "deleted" | "decryptFailed"
   >,
 ): boolean {
   return (
     Boolean(message.id) &&
     message.id !== message.clientMsgId &&
+    Boolean(message.replayId) &&
     !message.deleted &&
     !message.decryptFailed &&
-    Boolean(message.text.trim())
+    Boolean(makeReplyPreview(message.text))
   );
+}
+
+export type ResolvedQuote =
+  | { kind: "text"; authorLabel: string; text: string }
+  | { kind: "deleted"; authorLabel: string }
+  | { kind: "missing"; authorLabel: string };
+
+export function resolveQuote(input: {
+  ref: { id: string; author: "self" | "other"; preview: string };
+  replyDirection: "in" | "out";
+  messages: readonly Pick<
+    ChatMessage,
+    "replayId" | "direction" | "deleted" | "text"
+  >[];
+  myLabel: string;
+  peerLabel: string;
+  isSavedChat?: boolean;
+}): ResolvedQuote {
+  const authorIsMe =
+    input.isSavedChat ||
+    (input.replyDirection === "out"
+      ? input.ref.author === "self"
+      : input.ref.author === "other");
+  const authorLabel = authorIsMe ? input.myLabel : input.peerLabel;
+  const direction = authorIsMe ? "out" : "in";
+  const original = input.messages.find(
+    (message) =>
+      message.replayId === input.ref.id && message.direction === direction,
+  );
+
+  if (original?.deleted) return { kind: "deleted", authorLabel };
+  if (original)
+    return {
+      kind: "text",
+      authorLabel,
+      text: makeReplyPreview(original.text),
+    };
+  if (authorIsMe) return { kind: "missing", authorLabel };
+  return {
+    kind: "text",
+    authorLabel,
+    text: makeReplyPreview(input.ref.preview),
+  };
 }
