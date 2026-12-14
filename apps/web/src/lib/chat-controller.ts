@@ -18,6 +18,7 @@ import {
   newReplayMessageId,
   type DecryptedMessage,
   type ReplyRef,
+  validateForwarded,
   validateReplyTo,
 } from "@messages/crypto";
 import { MAX_CONVERSATIONS } from "@messages/shared";
@@ -97,6 +98,7 @@ export type ChatMessage = {
   /** Decrypted send time, which stays the same after an edit. */
   sentAt?: number;
   replyTo?: ReplyRef;
+  forwarded?: boolean;
 };
 export type Chat = {
   peerId: string;
@@ -530,6 +532,7 @@ export class ChatController {
         let rev: number | undefined;
         let sentAt: number | undefined;
         let replyTo: ReplyRef | undefined;
+        let forwarded: boolean | undefined;
         let createdAt = new Date().toISOString();
         let decryptFailed = false;
         /* Rows of the old mechanisms leave the queue instead of sending. */
@@ -551,6 +554,7 @@ export class ChatController {
             rev = decrypted.rev ?? 0;
             sentAt = decrypted.sentAt;
             replyTo = decrypted.replyTo;
+            forwarded = decrypted.forwarded;
             if (decrypted.sentAt !== undefined)
               createdAt = new Date(decrypted.sentAt).toISOString();
           }
@@ -580,6 +584,7 @@ export class ChatController {
           ...(rev ? { rev, edited: true } : {}),
           ...(sentAt !== undefined ? { sentAt } : {}),
           ...(replyTo === undefined ? {} : { replyTo }),
+          ...(forwarded === true ? { forwarded: true } : {}),
           ...(decryptFailed ? { decryptFailed: true } : {}),
           arrivalOrder: this.arrivalOrder++,
         });
@@ -2246,7 +2251,11 @@ export class ChatController {
     }
   }
 
-  async sendText(text: string, replyTo?: ReplyRef): Promise<void> {
+  async sendText(
+    text: string,
+    replyTo?: ReplyRef,
+    forwarded?: boolean,
+  ): Promise<void> {
     const peerId = this.state.activePeer;
     if (
       !peerId ||
@@ -2257,7 +2266,12 @@ export class ChatController {
       return;
     }
     let normalizedReplyTo: ReplyRef | undefined;
+    let normalizedForwarded: true | undefined;
     try {
+      normalizedForwarded =
+        forwarded === undefined ? undefined : validateForwarded(forwarded);
+      if (normalizedForwarded === true && replyTo !== undefined)
+        throw new TypeError("Forwarded message cannot have a reply reference");
       normalizedReplyTo =
         replyTo === undefined ? undefined : validateReplyTo(replyTo);
     } catch {
@@ -2293,6 +2307,7 @@ export class ChatController {
           ...(normalizedReplyTo === undefined
             ? {}
             : { replyTo: normalizedReplyTo }),
+          ...(normalizedForwarded === true ? { forwarded: true } : {}),
         }),
         senderCopy: encryptHistoryEntry({
           historyKey: this.keys.historyKey,
@@ -2305,6 +2320,7 @@ export class ChatController {
           ...(normalizedReplyTo === undefined
             ? {}
             : { replyTo: normalizedReplyTo }),
+          ...(normalizedForwarded === true ? { forwarded: true } : {}),
         }),
       };
       const message: ChatMessage = {
@@ -2322,6 +2338,7 @@ export class ChatController {
         ...(normalizedReplyTo === undefined
           ? {}
           : { replyTo: normalizedReplyTo }),
+        ...(normalizedForwarded === true ? { forwarded: true } : {}),
         arrivalOrder: this.arrivalOrder++,
       };
       await (this.deps.outbox ?? indexedDbOutbox).put(this.userId, frame);
@@ -2396,6 +2413,7 @@ export class ChatController {
           ...(original.replyTo === undefined
             ? {}
             : { replyTo: original.replyTo }),
+          ...(original.forwarded === true ? { forwarded: true } : {}),
         });
         senderCopy = encryptHistoryEntry({
           historyKey: this.keys.historyKey,
@@ -2409,6 +2427,7 @@ export class ChatController {
           ...(original.replyTo === undefined
             ? {}
             : { replyTo: original.replyTo }),
+          ...(original.forwarded === true ? { forwarded: true } : {}),
         });
       } catch {
         return { ok: false, error: "send_failed" };
@@ -2439,6 +2458,7 @@ export class ChatController {
       text,
       rev,
       original.replyTo,
+      original.forwarded,
     );
     this.update({ error: "" });
     return { ok: true };
@@ -2709,6 +2729,7 @@ export class ChatController {
         decrypted.text ?? "",
         rev,
         decrypted.replyTo,
+        decrypted.forwarded,
       );
     return true;
   }
@@ -2724,6 +2745,7 @@ export class ChatController {
     text: string,
     rev: number,
     replyTo: ReplyRef | undefined,
+    forwarded: boolean | undefined,
   ): void {
     const chat = this.state.chats.find((item) => item.peerId === peerId);
     if (!chat) return;
@@ -2735,6 +2757,8 @@ export class ChatController {
     const updated = { ...chat.messages[index]!, text, rev, edited: true };
     if (replyTo === undefined) delete updated.replyTo;
     else updated.replyTo = replyTo;
+    if (forwarded === true) updated.forwarded = true;
+    else delete updated.forwarded;
     messages[index] = updated;
     this.update({
       chats: this.state.chats.map((item) =>
@@ -3011,6 +3035,7 @@ export class ChatController {
       let sentAt: number | undefined;
       let rev: number | undefined;
       let replyTo: ReplyRef | undefined;
+      let forwarded: true | undefined;
       let decryptFailed = false;
       /* A note to yourself is encrypted with your own public key. */
       const isSavedMessage = frame.from === this.userId;
@@ -3031,6 +3056,7 @@ export class ChatController {
         sentAt = decrypted.sentAt;
         rev = decrypted.rev;
         replyTo = decrypted.replyTo;
+        forwarded = decrypted.forwarded;
       } catch {
         if (isV2Envelope(frame.ciphertext)) return;
         /* Render a safe placeholder; WebSocket still acks this frame. */
@@ -3048,7 +3074,7 @@ export class ChatController {
         ...(typeof frame.seq === "string" && /^\d+$/u.test(frame.seq)
           ? { seq: frame.seq }
           : {}),
-        ...plainEditFields({ rev, sentAt }),
+        ...plainEditFields({ rev, sentAt, forwarded }),
         ...(replyTo === undefined ? {} : { replyTo }),
         ...(decryptFailed ? { decryptFailed: true } : {}),
         arrivalOrder: this.arrivalOrder++,
@@ -3137,6 +3163,7 @@ export class ChatController {
       let sentAt: number | undefined;
       let rev: number | undefined;
       let replyTo: ReplyRef | undefined;
+      let forwarded: true | undefined;
       let decryptFailed = false;
       try {
         const decrypted = decryptHistoryEntry({
@@ -3152,6 +3179,7 @@ export class ChatController {
         sentAt = decrypted.sentAt;
         rev = decrypted.rev;
         replyTo = decrypted.replyTo;
+        forwarded = decrypted.forwarded;
       } catch {
         if (isV2Envelope(frame.senderCopy)) return;
         decryptFailed = true;
@@ -3168,7 +3196,7 @@ export class ChatController {
             : frame.createdAt,
         direction: "out",
         status: "sent",
-        ...plainEditFields({ rev, sentAt }),
+        ...plainEditFields({ rev, sentAt, forwarded }),
         ...(replyTo === undefined ? {} : { replyTo }),
         ...(decryptFailed ? { decryptFailed: true } : {}),
         arrivalOrder: this.arrivalOrder++,
@@ -3399,12 +3427,13 @@ export function unreadAfterHistoryMerge(
 
 /** Revision fields a decrypted text row adds to its chat message. */
 function plainEditFields(
-  decrypted: Pick<DecryptedMessage, "rev" | "sentAt" | "replyTo">,
+  decrypted: Pick<DecryptedMessage, "rev" | "sentAt" | "replyTo" | "forwarded">,
 ): {
   rev: number;
   sentAt?: number;
   edited?: boolean;
   replyTo?: ReplyRef;
+  forwarded?: boolean;
 } {
   const rev = decrypted.rev ?? 0;
   return {
@@ -3412,6 +3441,7 @@ function plainEditFields(
     ...(rev > 0 ? { edited: true } : {}),
     ...(decrypted.sentAt !== undefined ? { sentAt: decrypted.sentAt } : {}),
     ...(decrypted.replyTo === undefined ? {} : { replyTo: decrypted.replyTo }),
+    ...(decrypted.forwarded === true ? { forwarded: true } : {}),
   };
 }
 

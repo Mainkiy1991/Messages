@@ -21,6 +21,17 @@ export function canReplyTo(
   );
 }
 
+export function canForward(
+  message: Pick<ChatMessage, "text" | "deleted" | "decryptFailed">,
+): boolean {
+  return (
+    typeof message.text === "string" &&
+    message.text.trim().length > 0 &&
+    !message.deleted &&
+    !message.decryptFailed
+  );
+}
+
 export type ResolvedQuote =
   | { kind: "text"; authorLabel: string; text: string }
   | { kind: "deleted"; authorLabel: string }
