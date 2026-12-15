@@ -24,7 +24,12 @@ export async function forwardMessage(
 ): Promise<void> {
   if (!canForward(message)) return;
   if (controller.getSnapshot().activePeer !== targetPeerId) {
-    await controller.openChat(targetPeerId);
+    try {
+      await controller.openChat(targetPeerId);
+    } catch {
+      return;
+    }
   }
+  if (controller.getSnapshot().activePeer !== targetPeerId) return;
   await controller.sendText(message.text, undefined, true);
 }
