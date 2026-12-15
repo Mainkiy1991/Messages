@@ -3171,9 +3171,11 @@ test.describe("real browser chat", () => {
       .click();
     await expect(dialog).toHaveCount(0);
     await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
-    const favoritesRow = a.page
-      .getByTestId("message-row")
-      .filter({ hasText: startsWithText(sourceText) });
+    const favoritesRow = a.page.getByTestId("message-row").filter({
+      has: a.page.getByTestId("message-forwarded"),
+    });
+    await expect(favoritesRow).toHaveCount(1);
+    await expect(favoritesRow).toContainText(sourceText);
     await expect(favoritesRow.getByTestId("message-forwarded")).toHaveText(
       "Forwarded",
     );
