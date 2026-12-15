@@ -3216,6 +3216,116 @@ test.describe("real browser chat", () => {
     await expect(bForwardedRow).toContainText(sourceText);
   });
 
+  test("forward window closes with the phone Back button and keeps the chat open", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+
+    await openChat(a.page, bob.id);
+    const sourceText = "Forward phone Back source";
+    await send(a.page, sourceText);
+    const sourceRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(sourceRow).toBeVisible();
+    const dialog = a.page.getByTestId("forward-window");
+    const head = a.page.locator(".conversation-head");
+    const url = a.page.url();
+
+    await sourceRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("message-menu")).toBeVisible();
+    await a.page.goBack();
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+
+    await sourceRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-forward").click();
+    await expect(dialog).toBeVisible();
+    await a.page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect(a.page.getByTestId("message-input")).toBeVisible();
+    expect(a.page.url()).toBe(url);
+    expect(
+      await a.page.evaluate(() => ({
+        forward: history.state?.forward === true,
+        messageMenu: history.state?.messageMenu === true,
+      })),
+    ).toEqual({ forward: false, messageMenu: false });
+  });
+
+  test("closing the forward window leaves no forward or menu history entry", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+
+    await openChat(a.page, bob.id);
+    const sourceText = "Forward close source";
+    await send(a.page, sourceText);
+    const sourceRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(sourceRow).toBeVisible();
+    const dialog = a.page.getByTestId("forward-window");
+    const head = a.page.locator(".conversation-head");
+    const historyFlags = () =>
+      a.page.evaluate(() => ({
+        forward: history.state?.forward === true,
+        messageMenu: history.state?.messageMenu === true,
+      }));
+    const expectNoWindowEntries = () =>
+      expect.poll(historyFlags).toEqual({
+        forward: false,
+        messageMenu: false,
+      });
+    const openForward = async () => {
+      await sourceRow.getByTestId("message").click();
+      await a.page.getByTestId("message-menu-forward").click();
+      await expect(dialog).toBeVisible();
+    };
+
+    await openForward();
+    await a.page.getByTestId("forward-close").click();
+    await expect(dialog).toHaveCount(0);
+    await expectNoWindowEntries();
+
+    await openForward();
+    await a.page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expectNoWindowEntries();
+
+    await openForward();
+    await dialog
+      .locator(`[data-testid="forward-target"][data-peer-id="${alice.id}"]`)
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
+    await a.page.waitForFunction(
+      (peerId) => history.state?.chat === peerId,
+      alice.id,
+    );
+    await expectNoWindowEntries();
+
+    await a.page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    expect(await historyFlags()).toEqual({
+      forward: false,
+      messageMenu: false,
+    });
+  });
+
   test("links message URLs without opening the message menu", async ({
     browser,
   }) => {
