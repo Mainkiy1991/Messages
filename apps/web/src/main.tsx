@@ -32,7 +32,8 @@ import { indexedDbOutbox } from "./lib/outbox.js";
 import { nextFabState } from "./lib/fab-visibility.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
-import { canReplyTo, makeReplyPreview } from "./lib/reply.js";
+import { canForward, canReplyTo, makeReplyPreview } from "./lib/reply.js";
+import { forwardMessage } from "./lib/forward.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
 import { shouldSubmitOnEnter } from "./composer-keys.js";
 import { computeStickScrollTop } from "./stick-to-bottom.js";
@@ -60,6 +61,8 @@ import {
 } from "./components/message-delete.js";
 import { MessageMenu } from "./components/message-menu.js";
 import { MessageQuote } from "./components/message-quote.js";
+import { ForwardedMark } from "./components/message-forwarded.js";
+import { ForwardDialog } from "./components/forward-dialog.js";
 import {
   getMessageMenuItems,
   computeMenuPosition,
@@ -229,6 +232,7 @@ function App() {
     message: ChatMessage;
     position: MessageMenuPosition;
   } | null>(null);
+  const [forwardSource, setForwardSource] = useState<ChatMessage | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [composerError, setComposerError] = useState("");
@@ -975,6 +979,13 @@ function App() {
     peerId === userId
       ? null
       : peerDisplay(peerId, chatState.contacts, chatState.peerProfiles);
+  const forwardTargets = chats.map((chat) => ({
+    peerId: chat.peerId,
+    label:
+      chat.peerId === userId
+        ? t.savedMessages
+        : (chatTitle(chat.peerId)?.label ?? chat.peerId),
+  }));
   const activeChat = chats.find((chat) => chat.peerId === activePeer);
   const activeMessages = activeChat?.messages ?? [];
   const displayMessages = collapseDeletedMessages(activeMessages);
@@ -1468,6 +1479,7 @@ function App() {
             setPinForm(null);
             newChatViewRef.current = null;
             setNewChatView(null);
+            setForwardSource(null);
             showAuthScreen("welcome");
             setDeviceRevokedNotice(true);
           }
@@ -1592,6 +1604,16 @@ function App() {
     });
   }
 
+  async function forwardTo(peerId: string) {
+    const source = forwardSource;
+    const controller = controllerRef.current;
+    setForwardSource(null);
+    if (!source || !controller) return;
+    await forwardMessage(controller, peerId, source);
+    const error = controller.getSnapshot().error;
+    setComposerError(error ? errorText(error) : "");
+  }
+
   function closeMessageMenu() {
     setMessageMenu(null);
     setActiveEditId(null);
@@ -1621,6 +1643,7 @@ function App() {
       hasText: Boolean(message.text.trim()),
       decryptFailed: Boolean(message.decryptFailed),
       canReply: canReplyTo(message),
+      canForward: canForward(message),
       canEdit: canEditMessage(message, userId) && !editState,
       canDelete: canDeleteMessage(message) && !editState,
       cleared: Boolean(isClearedChat(activeChat)),
@@ -2428,6 +2451,15 @@ function App() {
                   }}
                 />
               )}
+            {forwardSource && controllerRef.current && (
+              <ForwardDialog
+                title={t.forwardTitle}
+                closeLabel={t.forwardClose}
+                targets={forwardTargets}
+                onPick={(peerId) => void forwardTo(peerId)}
+                onClose={() => setForwardSource(null)}
+              />
+            )}
             {newChatView && (
               <NewChatScreen
                 view={newChatView}
@@ -2967,6 +2999,10 @@ function App() {
                                 openMessageMenu(event, message)
                               }
                             >
+                              <ForwardedMark
+                                message={message}
+                                label={t.forwarded}
+                              />
                               {message.replyTo &&
                                 !message.deleted &&
                                 !message.decryptFailed && (
@@ -3361,6 +3397,7 @@ function App() {
                   hasText: Boolean(messageMenu.message.text.trim()),
                   decryptFailed: Boolean(messageMenu.message.decryptFailed),
                   canReply: canReplyTo(messageMenu.message),
+                  canForward: canForward(messageMenu.message),
                   canEdit:
                     canEditMessage(messageMenu.message, userId) && !editState,
                   canDelete:
@@ -3369,6 +3406,7 @@ function App() {
                 })}
                 labels={{
                   reply: t.replyAction,
+                  forward: t.forwardAction,
                   copy: t.copy,
                   edit: t.edit,
                   delete: t.delete,
@@ -3397,6 +3435,8 @@ function App() {
                               ).label,
                       });
                     }
+                  } else if (item === "forward") {
+                    setForwardSource(message);
                   } else if (item === "copy") {
                     void copyText(message.text);
                   } else if (item === "edit") {

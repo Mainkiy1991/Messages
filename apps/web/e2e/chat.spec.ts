@@ -1530,8 +1530,11 @@ test.describe("real browser chat", () => {
       .filter({ hasText: startsWithText(messageText) });
     await row.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(4);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(5);
     await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
+    await expect(a.page.getByTestId("message-menu-forward")).toHaveText(
+      "Forward",
+    );
     await expect(a.page.getByTestId("message-menu-copy")).toHaveText("Copy");
     await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
     await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
@@ -2940,8 +2943,11 @@ test.describe("real browser chat", () => {
       .filter({ hasText: /^Menu own copy text/u });
     await ownRow.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(4);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(5);
     await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
+    await expect(a.page.getByTestId("message-menu-forward")).toHaveText(
+      "Forward",
+    );
     await expect(a.page.getByTestId("edit-message")).toHaveCount(0);
     await expect(a.page.getByTestId("delete-message")).toHaveCount(0);
     await a.page.keyboard.press("Escape");
@@ -2979,8 +2985,11 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: /^Menu own copy text/u });
     await incomingRow.getByTestId("message").click();
-    await expect(b.page.getByRole("menuitem")).toHaveCount(2);
+    await expect(b.page.getByRole("menuitem")).toHaveCount(3);
     await expect(b.page.getByTestId("message-menu-reply")).toHaveText("Reply");
+    await expect(b.page.getByTestId("message-menu-forward")).toHaveText(
+      "Forward",
+    );
     await expect(b.page.getByTestId("message-menu-copy")).toBeVisible();
 
     await b.page.mouse.click(5, 5);
@@ -3119,6 +3128,91 @@ test.describe("real browser chat", () => {
     await expect(sourceRow).not.toHaveClass(/message-highlight/u);
     await sourceRow.getByTestId("message-deleted").click();
     await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+  });
+
+  test("forwards a message to Saved messages and to the peer with a caption", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    const sourceText = "Forward source message";
+    await send(a.page, sourceText);
+
+    const sourceRow = () =>
+      a.page
+        .getByTestId("message-row")
+        .filter({ hasText: startsWithText(sourceText) });
+    const bSourceRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(sourceRow()).toBeVisible();
+    await expect(bSourceRow).toBeVisible();
+
+    await sourceRow().getByTestId("message").click();
+    await a.page.getByTestId("message-menu-forward").click();
+    const dialog = a.page.getByTestId("forward-window");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("dialog")).toHaveAttribute(
+      "aria-label",
+      "Forward to…",
+    );
+    await expect(dialog.getByTestId("forward-target").first()).toContainText(
+      "Saved messages",
+    );
+
+    await dialog
+      .locator(`[data-testid="forward-target"][data-peer-id="${alice.id}"]`)
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
+    const favoritesRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(favoritesRow.getByTestId("message-forwarded")).toHaveText(
+      "Forwarded",
+    );
+    await expect(
+      favoritesRow.getByTestId("message-forwarded"),
+    ).toHaveJSProperty("tagName", "SPAN");
+    await expect(a.page.getByTestId("message-input")).not.toBeFocused();
+
+    await chatWith(a.page, bob.id).click();
+    await expect(a.page.locator(".conversation-head")).toContainText(
+      bob.id.slice(-10),
+    );
+    await expect(sourceRow()).toBeVisible();
+    await sourceRow().getByTestId("message").click();
+    await a.page.getByTestId("message-menu-forward").click();
+    await expect(dialog).toBeVisible();
+    await a.page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      b.page.getByTestId("message-row").filter({
+        has: b.page.getByTestId("message-forwarded"),
+      }),
+    ).toHaveCount(0);
+
+    await sourceRow().getByTestId("message").click();
+    await a.page.getByTestId("message-menu-forward").click();
+    await expect(dialog).toBeVisible();
+    await dialog
+      .locator(`[data-testid="forward-target"][data-peer-id="${bob.id}"]`)
+      .click();
+    await expect(dialog).toHaveCount(0);
+    const bForwardedRow = b.page.getByTestId("message-row").filter({
+      has: b.page.getByTestId("message-forwarded"),
+    });
+    await expect(bForwardedRow).toHaveCount(1);
+    await expect(bForwardedRow.getByTestId("message-forwarded")).toHaveText(
+      "Forwarded",
+    );
+    await expect(bForwardedRow).toContainText(sourceText);
   });
 
   test("links message URLs without opening the message menu", async ({

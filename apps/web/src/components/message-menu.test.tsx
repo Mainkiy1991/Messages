@@ -7,9 +7,10 @@ describe("MessageMenu", () => {
     const html = renderToStaticMarkup(
       <MessageMenu
         position={{ left: 40, top: 100, width: 280 }}
-        items={["reply", "copy", "edit", "delete"]}
+        items={["reply", "forward", "copy", "edit", "delete"]}
         labels={{
           reply: "Ответить",
+          forward: "Переслать",
           copy: "Копировать",
           edit: "Изменить",
           delete: "Удалить",
@@ -19,8 +20,9 @@ describe("MessageMenu", () => {
       />,
     );
     expect(html).toContain('role="menu"');
-    expect(html.match(/role="menuitem"/gu)?.length).toBe(4);
+    expect(html.match(/role="menuitem"/gu)?.length).toBe(5);
     expect(html).toContain("Ответить");
+    expect(html).toContain("Переслать");
     expect(html).toContain("Копировать");
     expect(html).toContain("Изменить");
     expect(html).toContain("Удалить");
