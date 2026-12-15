@@ -722,34 +722,6 @@ select {
 .muted {
   color: #70778a;
 }
-.forward-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: #20233366;
-}
-.forward-window {
-  display: flex;
-  flex-direction: column;
-  width: min(440px, 100%);
-  max-height: calc(100dvh - 32px);
-  border-radius: 12px;
-  background: #f4f5f8;
-  overflow: hidden;
-  box-shadow: 0 12px 32px #20233340;
-}
-.forward-window .contacts-header {
-  display: flex;
-  align-items: center;
-  border-radius: 12px 12px 0 0;
-}
-.forward-window .contacts-body {
-  flex: 1 1 auto;
-  overflow-y: auto;
-}
 .forward-list {
   display: grid;
   gap: 8px;

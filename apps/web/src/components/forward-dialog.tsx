@@ -28,46 +28,39 @@ export function ForwardDialog({
 
   return (
     <div
-      className="forward-backdrop"
+      className="contacts-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       data-testid="forward-window"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
     >
-      <div
-        className="forward-window"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <header className="contacts-header">
-          <h2>{title}</h2>
+      <header className="contacts-header">
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="text-button"
+          data-testid="forward-close"
+          aria-label={closeLabel}
+          title={closeLabel}
+          onClick={onClose}
+        >
+          ✕
+        </button>
+      </header>
+      <main className="contacts-body forward-list">
+        {targets.map((target) => (
           <button
             type="button"
-            className="text-button forward-close"
-            data-testid="forward-close"
-            aria-label={closeLabel}
-            title={closeLabel}
-            onClick={onClose}
+            className="contact-row forward-target"
+            data-testid="forward-target"
+            data-peer-id={target.peerId}
+            key={target.peerId}
+            onClick={() => onPick(target.peerId)}
           >
-            ✕
+            <strong>{target.label}</strong>
           </button>
-        </header>
-        <main className="contacts-body forward-list">
-          {targets.map((target) => (
-            <button
-              type="button"
-              className="contact-row forward-target"
-              data-testid="forward-target"
-              data-peer-id={target.peerId}
-              key={target.peerId}
-              onClick={() => onPick(target.peerId)}
-            >
-              <strong>{target.label}</strong>
-            </button>
-          ))}
-        </main>
-      </div>
+        ))}
+      </main>
     </div>
   );
 }

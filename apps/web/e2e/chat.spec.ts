@@ -3158,10 +3158,9 @@ test.describe("real browser chat", () => {
     await a.page.getByTestId("message-menu-forward").click();
     const dialog = a.page.getByTestId("forward-window");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("dialog")).toHaveAttribute(
-      "aria-label",
-      "Forward to…",
-    );
+    await expect(dialog).toHaveAttribute("role", "dialog");
+    await expect(dialog).toHaveClass(/contacts-overlay/u);
+    await expect(dialog).toHaveAttribute("aria-label", "Forward to…");
     await expect(dialog.getByTestId("forward-target").first()).toContainText(
       "Saved messages",
     );
