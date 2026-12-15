@@ -9,7 +9,13 @@ export function MessageMenu({
 }: {
   position: MessageMenuPosition;
   items: MessageMenuItem[];
-  labels: { reply: string; copy: string; edit: string; delete: string };
+  labels: {
+    reply: string;
+    forward: string;
+    copy: string;
+    edit: string;
+    delete: string;
+  };
   onAction: (item: MessageMenuItem) => void;
   onBackdrop?: () => void;
 }) {
@@ -43,6 +49,18 @@ export function MessageMenu({
               >
                 <path
                   d="M6 3 2 6.5 6 10V7.5h3.5a3 3 0 0 1 3 3v2h1.5v-2a4.5 4.5 0 0 0-4.5-4.5H6V3Z"
+                  fill="currentColor"
+                />
+              </svg>
+            )}
+            {item === "forward" && (
+              <svg
+                className="message-menu-icon"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M10 3 14 6.5 10 10V7.5H6.5a3 3 0 0 0-3 3v2H2v-2a4.5 4.5 0 0 1 4.5-4.5H10V3Z"
                   fill="currentColor"
                 />
               </svg>

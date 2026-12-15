@@ -22,6 +22,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: false,
         canDelete: false,
         cleared: false,
@@ -37,6 +38,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -52,6 +54,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -67,6 +70,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: false,
         canDelete: true,
         cleared: false,
@@ -82,6 +86,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: true,
+        canForward: true,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -94,6 +99,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: false,
         canDelete: false,
         cleared: true,
@@ -109,6 +115,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: true,
         canReply: true,
+        canForward: true,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -124,6 +131,7 @@ describe("getMessageMenuItems", () => {
         hasText: true,
         decryptFailed: true,
         canReply: true,
+        canForward: true,
         canEdit: false,
         canDelete: false,
         cleared: false,
@@ -139,6 +147,7 @@ describe("getMessageMenuItems", () => {
         hasText: false,
         decryptFailed: false,
         canReply: false,
+        canForward: false,
         canEdit: true,
         canDelete: true,
         cleared: false,
@@ -146,25 +155,50 @@ describe("getMessageMenuItems", () => {
     ).toEqual(["edit", "delete"]);
   });
 
-  it("places reply first when allowed and omits it when unavailable", () => {
+  it("places reply first and forward right after it when allowed", () => {
     const input = {
       direction: "out" as const,
       deleted: false,
       hasText: true,
       decryptFailed: false,
       canReply: true,
+      canForward: true,
       canEdit: true,
       canDelete: true,
       cleared: false,
     };
     expect(getMessageMenuItems(input)).toEqual([
       "reply",
+      "forward",
       "copy",
       "edit",
       "delete",
     ]);
-    expect(getMessageMenuItems({ ...input, canReply: false })).toEqual([
+    expect(
+      getMessageMenuItems({ ...input, canReply: false, canForward: false }),
+    ).toEqual(["copy", "edit", "delete"]);
+    expect(getMessageMenuItems({ ...input, canForward: false })).toEqual([
+      "reply",
       "copy",
+      "edit",
+      "delete",
+    ]);
+  });
+
+  it("omits forward for deleted and undecryptable messages", () => {
+    const base = {
+      direction: "out" as const,
+      deleted: false,
+      hasText: true,
+      decryptFailed: false,
+      canReply: true,
+      canForward: true,
+      canEdit: true,
+      canDelete: true,
+      cleared: false,
+    };
+    expect(getMessageMenuItems({ ...base, deleted: true })).toEqual([]);
+    expect(getMessageMenuItems({ ...base, decryptFailed: true })).toEqual([
       "edit",
       "delete",
     ]);

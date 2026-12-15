@@ -1,4 +1,4 @@
-export type MessageMenuItem = "reply" | "copy" | "edit" | "delete";
+export type MessageMenuItem = "reply" | "forward" | "copy" | "edit" | "delete";
 
 export function shouldSuppressMenuOpen(now: number, suppressUntil: number) {
   return now < suppressUntil;
@@ -10,6 +10,7 @@ export function getMessageMenuItems(input: {
   hasText: boolean;
   decryptFailed: boolean;
   canReply: boolean;
+  canForward: boolean;
   canEdit: boolean;
   canDelete: boolean;
   cleared: boolean;
@@ -17,6 +18,7 @@ export function getMessageMenuItems(input: {
   if (input.deleted || input.cleared) return [];
   const items: MessageMenuItem[] = [];
   if (!input.decryptFailed && input.canReply) items.push("reply");
+  if (!input.decryptFailed && input.canForward) items.push("forward");
   if (!input.decryptFailed && input.hasText) items.push("copy");
   if (input.direction === "out" && input.canEdit) items.push("edit");
   if (input.direction === "out" && input.canDelete) items.push("delete");

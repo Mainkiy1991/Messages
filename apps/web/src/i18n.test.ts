@@ -118,6 +118,26 @@ describe("localization", () => {
       "Message not loaded",
       "Повідомлення не завантажено",
     ]);
+    expect([
+      strings.ru.forwardAction,
+      strings.en.forwardAction,
+      strings.uk.forwardAction,
+    ]).toEqual(["Переслать", "Forward", "Переслати"]);
+    expect([
+      strings.ru.forwardTitle,
+      strings.en.forwardTitle,
+      strings.uk.forwardTitle,
+    ]).toEqual(["Переслать в…", "Forward to…", "Переслати до…"]);
+    expect([
+      strings.ru.forwarded,
+      strings.en.forwarded,
+      strings.uk.forwarded,
+    ]).toEqual(["Переслано", "Forwarded", "Переслано"]);
+    expect([
+      strings.ru.forwardClose,
+      strings.en.forwardClose,
+      strings.uk.forwardClose,
+    ]).toEqual(["Закрыть", "Close", "Закрити"]);
   });
   it("provides every video-call label and error in all languages", () => {
     const expected = {
