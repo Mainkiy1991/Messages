@@ -335,6 +335,8 @@ function App() {
   const contactsStepBackRef = useRef<(() => boolean) | null>(null);
   const longPressHandlersRef = useRef(new Map<string, LongPressHandlers>());
   const chatPointerTypesRef = useRef(new Map<string, string>());
+  const pendingForwardRef = useRef<ChatMessage | null>(null);
+  const forwardClosingRef = useRef(false);
 
   const contactsWindow = useHistoryWindow({
     key: "contacts",
@@ -371,12 +373,27 @@ function App() {
       setProfileCopyFailed(false);
     },
   });
+  const forwardWindow = useHistoryWindow({
+    key: "forward",
+    stepBack: () => false,
+    onClosed: () => {
+      forwardClosingRef.current = false;
+      setForwardSource(null);
+      syncChatEntryAfterForward();
+    },
+  });
   const messageMenuWindow = useHistoryWindow({
     key: "messageMenu",
     stepBack: () => false,
     onClosed: () => {
       setMessageMenu(null);
       setActiveEditId(null);
+      /* The Forward item waits for the menu entry to leave the history. */
+      const pending = pendingForwardRef.current;
+      pendingForwardRef.current = null;
+      if (!pending) return;
+      forwardWindow.open();
+      setForwardSource(pending);
     },
   });
 
@@ -387,6 +404,25 @@ function App() {
   function clearChatHistoryEntry() {
     window.history.replaceState(null, "", window.location.href);
     chatHistoryRef.current = false;
+  }
+
+  /* Picking a target switches the chat before the window entry is popped. */
+  function syncChatEntryAfterForward() {
+    if (screen !== "home" || !activePeer) return;
+    const entry = window.history.state as {
+      chat?: unknown;
+      forward?: unknown;
+    } | null;
+    if (!entry?.forward && entry?.chat === activePeer) return;
+    if (entry?.forward)
+      window.history.replaceState(
+        { chat: activePeer },
+        "",
+        window.location.href,
+      );
+    else
+      window.history.pushState({ chat: activePeer }, "", window.location.href);
+    chatHistoryRef.current = true;
   }
 
   function openContacts(options?: {
@@ -650,6 +686,10 @@ function App() {
     setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
+    forwardWindow.reset();
+    forwardClosingRef.current = false;
+    pendingForwardRef.current = null;
+    setForwardSource(null);
     setPhrase("");
     clearChatHistoryEntry();
     setScreen("home");
@@ -925,6 +965,10 @@ function App() {
     setPinForm(null);
     newChatViewRef.current = null;
     setNewChatView(null);
+    forwardWindow.reset();
+    forwardClosingRef.current = false;
+    pendingForwardRef.current = null;
+    setForwardSource(null);
     setPhrase("");
     setLogoutPhrase("");
     setLogoutError(false);
@@ -1040,6 +1084,7 @@ function App() {
   useEffect(() => {
     if (screen !== "home") return;
     const onPopState = (event: PopStateEvent) => {
+      if (forwardWindow.handlePopState(event)) return;
       if (messageMenuWindow.handlePopState(event)) return;
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
@@ -1058,12 +1103,18 @@ function App() {
       contacts?: unknown;
       profile?: unknown;
       newChat?: unknown;
+      forward?: unknown;
       chat?: unknown;
     } | null;
+    const forwardEntry =
+      forwardWindow.isOpen() &&
+      Boolean(state?.forward) &&
+      !forwardClosingRef.current;
     if (
       activePeer &&
       ((contactsWindow.isOpen() && state?.contacts) ||
         (newChatWindow.isOpen() && state?.newChat) ||
+        forwardEntry ||
         (profileWindow.isOpen() &&
           state?.profile &&
           profileViewRef.current === "contacts" &&
@@ -1076,6 +1127,10 @@ function App() {
       );
       if (contactsWindow.isOpen()) contactsWindow.entryReplacedByChat();
       if (newChatWindow.isOpen()) newChatWindow.entryReplacedByChat();
+      if (forwardEntry) {
+        forwardWindow.entryReplacedByChat();
+        forwardWindow.close();
+      }
       if (profileWindow.isOpen()) {
         profileWindow.entryReplacedByChat();
         profileWindow.close();
@@ -1479,6 +1534,9 @@ function App() {
             setPinForm(null);
             newChatViewRef.current = null;
             setNewChatView(null);
+            forwardWindow.reset();
+            forwardClosingRef.current = false;
+            pendingForwardRef.current = null;
             setForwardSource(null);
             showAuthScreen("welcome");
             setDeviceRevokedNotice(true);
@@ -1607,7 +1665,8 @@ function App() {
   async function forwardTo(peerId: string) {
     const source = forwardSource;
     const controller = controllerRef.current;
-    setForwardSource(null);
+    forwardClosingRef.current = true;
+    forwardWindow.close();
     if (!source || !controller) return;
     await forwardMessage(controller, peerId, source);
     const error = controller.getSnapshot().error;
@@ -2457,7 +2516,7 @@ function App() {
                 closeLabel={t.forwardClose}
                 targets={forwardTargets}
                 onPick={(peerId) => void forwardTo(peerId)}
-                onClose={() => setForwardSource(null)}
+                onClose={() => forwardWindow.close()}
               />
             )}
             {newChatView && (
@@ -3413,6 +3472,12 @@ function App() {
                 }}
                 onAction={(item) => {
                   const message = messageMenu.message;
+                  if (item === "forward") {
+                    /* The window open waits for the menu entry to be popped. */
+                    pendingForwardRef.current = message;
+                    closeMessageMenu();
+                    return;
+                  }
                   closeMessageMenu();
                   if (item === "reply") {
                     const preview = makeReplyPreview(message.text);
@@ -3435,8 +3500,6 @@ function App() {
                               ).label,
                       });
                     }
-                  } else if (item === "forward") {
-                    setForwardSource(message);
                   } else if (item === "copy") {
                     void copyText(message.text);
                   } else if (item === "edit") {

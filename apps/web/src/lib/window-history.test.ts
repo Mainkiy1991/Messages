@@ -36,9 +36,13 @@ function installWindow() {
   });
 }
 
-function makeWindow(stepBack = () => false, onClosed = vi.fn()) {
+function makeWindow(
+  stepBack = () => false,
+  onClosed = vi.fn(),
+  key: "profile" | "forward" = "profile",
+) {
   return {
-    window: useHistoryWindow({ key: "profile", stepBack, onClosed }),
+    window: useHistoryWindow({ key, stepBack, onClosed }),
     onClosed,
   };
 }
@@ -128,6 +132,20 @@ describe("useHistoryWindow", () => {
     window.close();
     expect(calls).toEqual(["pushState"]);
     expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(window.isOpen()).toBe(false);
+  });
+
+  it("closes the forward window on popstate without an internal step", () => {
+    const stepBack = vi.fn(() => false);
+    const { window, onClosed } = makeWindow(stepBack, vi.fn(), "forward");
+    window.open();
+    expect(calls).toEqual(["pushState"]);
+    expect(historyState).toEqual({ forward: true });
+    expect(window.isOpen()).toBe(true);
+    expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
+    expect(stepBack).toHaveBeenCalledTimes(1);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["pushState"]);
     expect(window.isOpen()).toBe(false);
   });
 
