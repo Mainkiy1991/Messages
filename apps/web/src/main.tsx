@@ -34,6 +34,12 @@ import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
 import { canForward, canReplyTo, makeReplyPreview } from "./lib/reply.js";
 import { forwardMessage } from "./lib/forward.js";
+import {
+  isSelectable,
+  joinSelectedTexts,
+  pruneSelection,
+  toggleSelected,
+} from "./lib/message-selection.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
 import { shouldSubmitOnEnter } from "./composer-keys.js";
 import { computeStickScrollTop } from "./stick-to-bottom.js";
@@ -233,6 +239,8 @@ function App() {
     position: MessageMenuPosition;
   } | null>(null);
   const [forwardSource, setForwardSource] = useState<ChatMessage | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [composerError, setComposerError] = useState("");
@@ -337,6 +345,14 @@ function App() {
   const chatPointerTypesRef = useRef(new Map<string, string>());
   const pendingForwardRef = useRef<ChatMessage | null>(null);
   const forwardClosingRef = useRef(false);
+  const pendingSelectRef = useRef<ChatMessage | null>(null);
+  const messageLongPressHandlersRef = useRef(
+    new Map<string, LongPressHandlers>(),
+  );
+  const messagePointerTypesRef = useRef(new Map<string, string>());
+  const startSelectionFromLongPressRef = useRef<(messageId: string) => void>(
+    () => undefined,
+  );
 
   const contactsWindow = useHistoryWindow({
     key: "contacts",
@@ -382,18 +398,35 @@ function App() {
       syncChatEntryAfterForward();
     },
   });
+  const selectionWindow = useHistoryWindow({
+    key: "selection",
+    stepBack: () => false,
+    onClosed: () => {
+      setSelectionMode(false);
+      setSelectedIds([]);
+    },
+  });
   const messageMenuWindow = useHistoryWindow({
     key: "messageMenu",
     stepBack: () => false,
     onClosed: () => {
       setMessageMenu(null);
       setActiveEditId(null);
-      /* The Forward item waits for the menu entry to leave the history. */
+      /* The Forward and Select items wait for the menu entry to leave. */
       const pending = pendingForwardRef.current;
       pendingForwardRef.current = null;
-      if (!pending) return;
-      forwardWindow.open();
-      setForwardSource(pending);
+      if (pending) {
+        dismissSelectionForWindow();
+        forwardWindow.open();
+        setForwardSource(pending);
+        return;
+      }
+      const pendingSelect = pendingSelectRef.current;
+      pendingSelectRef.current = null;
+      if (!pendingSelect) return;
+      selectionWindow.open();
+      setSelectionMode(true);
+      setSelectedIds([pendingSelect.id]);
     },
   });
 
@@ -404,6 +437,41 @@ function App() {
   function clearChatHistoryEntry() {
     window.history.replaceState(null, "", window.location.href);
     chatHistoryRef.current = false;
+  }
+
+  function dismissSelectionForWindow() {
+    if (!selectionWindow.isOpen()) {
+      setSelectionMode(false);
+      setSelectedIds((current) => (current.length ? [] : current));
+      return;
+    }
+    const state = window.history.state as Record<string, unknown> | null;
+    if (state?.selection) {
+      const next = { ...state };
+      delete next.selection;
+      window.history.replaceState(next, "", window.location.href);
+    }
+    selectionWindow.entryReplacedByChat();
+    selectionWindow.close();
+  }
+
+  function closeSelection() {
+    if (!selectionWindow.isOpen()) {
+      setSelectionMode(false);
+      setSelectedIds((current) => (current.length ? [] : current));
+      return;
+    }
+    selectionWindow.close();
+  }
+
+  function toggleMessageSelection(message: ChatMessage) {
+    if (!isSelectable(message)) return;
+    setSelectedIds((current) => toggleSelected(current, message.id));
+  }
+
+  async function copySelection() {
+    await copyText(joinSelectedTexts(activeMessages, selectedIds));
+    closeSelection();
   }
 
   /* Picking a target switches the chat before the window entry is popped. */
@@ -435,6 +503,7 @@ function App() {
       profileWindow.isOpen()
     )
       return;
+    dismissSelectionForWindow();
     setContactsOptions(options ?? {});
     contactsWindow.open();
     setContactsOpen(true);
@@ -461,6 +530,7 @@ function App() {
       profileWindow.isOpen()
     )
       return;
+    dismissSelectionForWindow();
     profileWindow.open();
     setProfileOpen(true);
   }
@@ -494,6 +564,7 @@ function App() {
       profileWindow.isOpen()
     )
       return;
+    dismissSelectionForWindow();
     newChatWindow.open();
     newChatViewRef.current = "menu";
     setNewChatView("menu");
@@ -690,6 +761,10 @@ function App() {
     forwardClosingRef.current = false;
     pendingForwardRef.current = null;
     setForwardSource(null);
+    selectionWindow.reset();
+    pendingSelectRef.current = null;
+    setSelectionMode(false);
+    setSelectedIds([]);
     setPhrase("");
     clearChatHistoryEntry();
     setScreen("home");
@@ -969,6 +1044,10 @@ function App() {
     forwardClosingRef.current = false;
     pendingForwardRef.current = null;
     setForwardSource(null);
+    selectionWindow.reset();
+    pendingSelectRef.current = null;
+    setSelectionMode(false);
+    setSelectedIds([]);
     setPhrase("");
     setLogoutPhrase("");
     setLogoutError(false);
@@ -1033,6 +1112,15 @@ function App() {
   const activeChat = chats.find((chat) => chat.peerId === activePeer);
   const activeMessages = activeChat?.messages ?? [];
   const displayMessages = collapseDeletedMessages(activeMessages);
+  startSelectionFromLongPressRef.current = (messageId) => {
+    if (selectionWindow.isOpen() || editState || isClearedChat(activeChat))
+      return;
+    const message = activeMessages.find((item) => item.id === messageId);
+    if (!message || !isSelectable(message)) return;
+    selectionWindow.open();
+    setSelectionMode(true);
+    setSelectedIds([messageId]);
+  };
   const confirmationIsSavedChat = chatConfirmation?.peerId === userId;
   function clearHoverReveal() {
     if (hoverRevealTimerRef.current !== null) {
@@ -1052,6 +1140,16 @@ function App() {
     }
     return handlers;
   }
+  function messageLongPressHandlersFor(messageId: string): LongPressHandlers {
+    let handlers = messageLongPressHandlersRef.current.get(messageId);
+    if (!handlers) {
+      handlers = createLongPressHandlers(() =>
+        startSelectionFromLongPressRef.current(messageId),
+      );
+      messageLongPressHandlersRef.current.set(messageId, handlers);
+    }
+    return handlers;
+  }
   useEffect(() => {
     const peerIds = new Set(chats.map((chat) => chat.peerId));
     for (const [peerId, handlers] of longPressHandlersRef.current) {
@@ -1065,9 +1163,20 @@ function App() {
     () => () => {
       for (const handlers of longPressHandlersRef.current.values())
         handlers.dispose();
+      for (const handlers of messageLongPressHandlersRef.current.values())
+        handlers.dispose();
     },
     [],
   );
+  useEffect(() => {
+    const messageIds = new Set(activeMessages.map((message) => message.id));
+    for (const [messageId, handlers] of messageLongPressHandlersRef.current) {
+      if (messageIds.has(messageId)) continue;
+      handlers.dispose();
+      messageLongPressHandlersRef.current.delete(messageId);
+      messagePointerTypesRef.current.delete(messageId);
+    }
+  }, [activeMessages]);
   useEffect(() => {
     if (!revealedPeerId) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -1085,6 +1194,7 @@ function App() {
     if (screen !== "home") return;
     const onPopState = (event: PopStateEvent) => {
       if (forwardWindow.handlePopState(event)) return;
+      if (selectionWindow.handlePopState(event)) return;
       if (messageMenuWindow.handlePopState(event)) return;
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
@@ -1104,17 +1214,21 @@ function App() {
       profile?: unknown;
       newChat?: unknown;
       forward?: unknown;
+      selection?: unknown;
       chat?: unknown;
     } | null;
     const forwardEntry =
       forwardWindow.isOpen() &&
       Boolean(state?.forward) &&
       !forwardClosingRef.current;
+    const selectionEntry =
+      selectionWindow.isOpen() && Boolean(state?.selection);
     if (
       activePeer &&
       ((contactsWindow.isOpen() && state?.contacts) ||
         (newChatWindow.isOpen() && state?.newChat) ||
         forwardEntry ||
+        selectionEntry ||
         (profileWindow.isOpen() &&
           state?.profile &&
           profileViewRef.current === "contacts" &&
@@ -1130,6 +1244,10 @@ function App() {
       if (forwardEntry) {
         forwardWindow.entryReplacedByChat();
         forwardWindow.close();
+      }
+      if (selectionEntry) {
+        selectionWindow.entryReplacedByChat();
+        selectionWindow.close();
       }
       if (profileWindow.isOpen()) {
         profileWindow.entryReplacedByChat();
@@ -1191,6 +1309,37 @@ function App() {
   useEffect(() => {
     setRevealedPeerId("");
   }, [activePeer]);
+  useEffect(() => {
+    if (!selectionMode) return;
+    const pruned = pruneSelection(selectedIds, activeMessages);
+    if (pruned.length !== selectedIds.length) setSelectedIds(pruned);
+  }, [activeMessages, selectedIds, selectionMode]);
+  useEffect(() => {
+    if (selectedIds.length > 0) return;
+    if (!selectionMode && !selectionWindow.isOpen()) return;
+    closeSelection();
+  }, [selectedIds, selectionMode]);
+  useEffect(() => {
+    if (!selectionMode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      closeSelection();
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+  }, [selectionMode]);
+  useEffect(() => {
+    if (!editState || !selectionWindow.isOpen()) return;
+    closeSelection();
+  }, [editState]);
+  useEffect(() => {
+    if (!selectionMode || !isClearedChat(activeChat)) return;
+    closeSelection();
+  }, [activeChat, selectionMode]);
   useEffect(() => {
     // The edit target belongs to one chat, so leaving the chat ends the mode.
     if (!editState || editState.peerId === activePeer) return;
@@ -1538,6 +1687,10 @@ function App() {
             forwardClosingRef.current = false;
             pendingForwardRef.current = null;
             setForwardSource(null);
+            selectionWindow.reset();
+            pendingSelectRef.current = null;
+            setSelectionMode(false);
+            setSelectedIds([]);
             showAuthScreen("welcome");
             setDeviceRevokedNotice(true);
           }
@@ -1643,6 +1796,7 @@ function App() {
 
   function beginEdit(message: ChatMessage) {
     if (!activePeer) return;
+    if (selectionWindow.isOpen()) closeSelection();
     const next = startMessageEdit({
       peerId: activePeer,
       message,
@@ -1705,6 +1859,7 @@ function App() {
       canForward: canForward(message),
       canEdit: canEditMessage(message, userId) && !editState,
       canDelete: canDeleteMessage(message) && !editState,
+      canSelect: isSelectable(message) && !editState,
       cleared: Boolean(isClearedChat(activeChat)),
     });
     if (items.length === 0) return;
@@ -2732,7 +2887,42 @@ function App() {
               <section className="conversation">
                 {activePeer ? (
                   <>
-                    <div className="conversation-head">
+                    <div
+                      className={`conversation-head${
+                        selectionMode ? " selection-head" : ""
+                      }`}
+                    >
+                      {selectionMode && (
+                        <div
+                          className="selection-bar"
+                          data-testid="selection-bar"
+                        >
+                          <button
+                            type="button"
+                            className="text-button selection-close"
+                            data-testid="selection-close"
+                            aria-label={t.selectCancel}
+                            title={t.selectCancel}
+                            onClick={closeSelection}
+                          >
+                            ✕
+                          </button>
+                          <span
+                            className="selection-count"
+                            data-testid="selection-count"
+                          >
+                            {t.selectedCount(selectedIds.length)}
+                          </span>
+                          <button
+                            type="button"
+                            className="text-button selection-copy"
+                            data-testid="selection-copy"
+                            onClick={() => void copySelection()}
+                          >
+                            {t.copy}
+                          </button>
+                        </div>
+                      )}
                       <button
                         className="text-button mobile-back"
                         aria-label={t.back}
@@ -3032,7 +3222,11 @@ function App() {
                           <div
                             className={`message-row ${message.direction}${
                               activeEditId === message.id ? " active" : ""
-                            }`}
+                            }${
+                              selectedIds.includes(message.id)
+                                ? " selected"
+                                : ""
+                            }${selectionMode ? " selecting" : ""}`}
                             data-testid="message-row"
                             data-created-at={message.createdAt}
                             data-replay-id={
@@ -3045,6 +3239,21 @@ function App() {
                               undefined
                             }
                           >
+                            {selectionMode && isSelectable(message) && (
+                              <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={selectedIds.includes(message.id)}
+                                aria-label={t.selectAction}
+                                className={`message-select-box${
+                                  selectedIds.includes(message.id)
+                                    ? " checked"
+                                    : ""
+                                }`}
+                                data-testid="message-select-box"
+                                onClick={() => toggleMessageSelection(message)}
+                              />
+                            )}
                             <article
                               data-testid="message"
                               data-status={message.status}
@@ -3054,9 +3263,67 @@ function App() {
                                   ? " message-editing"
                                   : ""
                               }`}
-                              onClick={(event) =>
-                                openMessageMenu(event, message)
+                              onPointerDown={(event) => {
+                                messagePointerTypesRef.current.set(
+                                  message.id,
+                                  event.pointerType,
+                                );
+                                if (selectionMode || !isSelectable(message))
+                                  return;
+                                messageLongPressHandlersFor(
+                                  message.id,
+                                ).onPointerDown(event);
+                              }}
+                              onPointerMove={
+                                messageLongPressHandlersFor(message.id)
+                                  .onPointerMove
                               }
+                              onPointerUp={
+                                messageLongPressHandlersFor(message.id)
+                                  .onPointerUp
+                              }
+                              onPointerCancel={
+                                messageLongPressHandlersFor(message.id)
+                                  .onPointerCancel
+                              }
+                              onContextMenu={(event) => {
+                                if (selectionMode) return;
+                                const pointerType =
+                                  messagePointerTypesRef.current.get(
+                                    message.id,
+                                  );
+                                if (
+                                  pointerType === "touch" ||
+                                  pointerType === "pen"
+                                )
+                                  event.preventDefault();
+                              }}
+                              onClickCapture={(event) => {
+                                if (!selectionMode) return;
+                                if (!(event.target instanceof Element)) return;
+                                if (!event.target.closest("a, button")) return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                toggleMessageSelection(message);
+                              }}
+                              onClick={(event) => {
+                                if (
+                                  messageLongPressHandlersFor(
+                                    message.id,
+                                  ).consumeSuppressedClick()
+                                ) {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  return;
+                                }
+                                if (selectionMode) {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  toggleMessageSelection(message);
+                                  return;
+                                }
+                                openMessageMenu(event, message);
+                              }}
                             >
                               <ForwardedMark
                                 message={message}
@@ -3461,6 +3728,7 @@ function App() {
                     canEditMessage(messageMenu.message, userId) && !editState,
                   canDelete:
                     canDeleteMessage(messageMenu.message) && !editState,
+                  canSelect: isSelectable(messageMenu.message) && !editState,
                   cleared: Boolean(isClearedChat(activeChat)),
                 })}
                 labels={{
@@ -3469,12 +3737,18 @@ function App() {
                   copy: t.copy,
                   edit: t.edit,
                   delete: t.delete,
+                  select: t.selectAction,
                 }}
                 onAction={(item) => {
                   const message = messageMenu.message;
                   if (item === "forward") {
                     /* The window open waits for the menu entry to be popped. */
                     pendingForwardRef.current = message;
+                    closeMessageMenu();
+                    return;
+                  }
+                  if (item === "select") {
+                    pendingSelectRef.current = message;
                     closeMessageMenu();
                     return;
                   }

@@ -1530,7 +1530,7 @@ test.describe("real browser chat", () => {
       .filter({ hasText: startsWithText(messageText) });
     await row.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(5);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(6);
     await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(a.page.getByTestId("message-menu-forward")).toHaveText(
       "Forward",
@@ -1539,6 +1539,13 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
     await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
       "Delete",
+    );
+    await expect(a.page.getByTestId("message-menu-select")).toHaveText(
+      "Select",
+    );
+    await expect(a.page.getByRole("menuitem").last()).toHaveAttribute(
+      "data-testid",
+      "message-menu-select",
     );
   });
 
@@ -1774,6 +1781,9 @@ test.describe("real browser chat", () => {
     for (let index = 1; index <= 15; index++) {
       await send(a.page, `Resize history ${index}`);
     }
+    await expect(
+      a.page.locator('.message-list [data-testid="message"]'),
+    ).toHaveCount(15);
     const messageList = a.page.locator(".message-list");
     const input = a.page.getByTestId("message-input");
     await a.page.setViewportSize({ width: 360, height: 640 });
@@ -2943,10 +2953,13 @@ test.describe("real browser chat", () => {
       .filter({ hasText: /^Menu own copy text/u });
     await ownRow.getByTestId("message").click();
     await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(5);
+    await expect(a.page.getByRole("menuitem")).toHaveCount(6);
     await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(a.page.getByTestId("message-menu-forward")).toHaveText(
       "Forward",
+    );
+    await expect(a.page.getByTestId("message-menu-select")).toHaveText(
+      "Select",
     );
     await expect(a.page.getByTestId("edit-message")).toHaveCount(0);
     await expect(a.page.getByTestId("delete-message")).toHaveCount(0);
@@ -2985,12 +2998,15 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: /^Menu own copy text/u });
     await incomingRow.getByTestId("message").click();
-    await expect(b.page.getByRole("menuitem")).toHaveCount(3);
+    await expect(b.page.getByRole("menuitem")).toHaveCount(4);
     await expect(b.page.getByTestId("message-menu-reply")).toHaveText("Reply");
     await expect(b.page.getByTestId("message-menu-forward")).toHaveText(
       "Forward",
     );
     await expect(b.page.getByTestId("message-menu-copy")).toBeVisible();
+    await expect(b.page.getByTestId("message-menu-select")).toHaveText(
+      "Select",
+    );
 
     await b.page.mouse.click(5, 5);
     await expect(b.page.getByRole("menu")).toHaveCount(0);
@@ -3324,6 +3340,246 @@ test.describe("real browser chat", () => {
       forward: false,
       messageMenu: false,
     });
+  });
+
+  test("long press selects a message and tapping toggles selection until empty", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser, {
+      viewport: { width: 360, height: 780 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection long press first");
+    await send(a.page, "Selection long press second");
+    const firstRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection long press first") });
+    const secondRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection long press second") });
+    const firstMessage = firstRow.getByTestId("message");
+    const secondMessage = secondRow.getByTestId("message");
+    const box = await firstMessage.boundingBox();
+    expect(box).not.toBeNull();
+    await firstMessage.dispatchEvent("pointerdown", {
+      pointerId: 11,
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: box!.x + 20,
+      clientY: box!.y + 20,
+    });
+    await a.page.waitForTimeout(600);
+    await firstMessage.dispatchEvent("pointerup", {
+      pointerId: 11,
+      pointerType: "touch",
+      isPrimary: true,
+      clientX: box!.x + 20,
+      clientY: box!.y + 20,
+    });
+    const bar = a.page.getByTestId("selection-bar");
+    await expect(bar).toBeVisible();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(a.page.getByTestId("message-select-box")).toHaveCount(2);
+    await expect(firstRow.getByRole("checkbox")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await firstMessage.click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+
+    await secondMessage.click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(secondRow.getByRole("checkbox")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+
+    await secondMessage.click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
+    await firstMessage.click();
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    await expect
+      .poll(() => a.page.evaluate(() => history.state?.selection === true))
+      .toBe(false);
+  });
+
+  test("Back, close and Escape leave selection mode without a selection history entry", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection back first");
+    await send(a.page, "Selection back second");
+    const head = a.page.locator(".conversation-head");
+    const bar = a.page.getByTestId("selection-bar");
+    const url = a.page.url();
+    const firstRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection back first") });
+    const secondRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection back second") });
+    const historyFlags = () =>
+      a.page.evaluate(() => ({
+        selection: history.state?.selection === true,
+        messageMenu: history.state?.messageMenu === true,
+      }));
+    const expectNoWindowEntries = () =>
+      expect
+        .poll(historyFlags)
+        .toEqual({ selection: false, messageMenu: false });
+    const openSelectionFromMenu = async (row: Locator) => {
+      await row.getByTestId("message").click();
+      await a.page.getByTestId("message-menu-select").click();
+      await expect(bar).toBeVisible();
+    };
+
+    await openSelectionFromMenu(firstRow);
+    await a.page.goBack();
+    await expect(bar).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect(a.page.getByTestId("message-input")).toBeVisible();
+    expect(a.page.url()).toBe(url);
+    await expectNoWindowEntries();
+
+    await openSelectionFromMenu(secondRow);
+    await a.page.getByTestId("selection-close").click();
+    await expect(bar).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expectNoWindowEntries();
+
+    await firstRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(a.page.getByTestId("reply-banner")).toBeVisible();
+    await expect
+      .poll(() => a.page.evaluate(() => history.state?.messageMenu === true))
+      .toBe(false);
+    await openSelectionFromMenu(secondRow);
+    await a.page.keyboard.press("Escape");
+    await expect(bar).toHaveCount(0);
+    await expect(a.page.getByTestId("reply-banner")).toBeVisible();
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expectNoWindowEntries();
+  });
+
+  test("copies selected messages in feed order and closes the mode", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await a.context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection copy first");
+    await send(a.page, "Selection copy second");
+    const firstRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection copy first") });
+    const secondRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection copy second") });
+
+    await secondRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
+    await firstRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(a.page.getByTestId("selection-copy")).toHaveText("Copy");
+    await a.page.getByTestId("selection-copy").click();
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    expect(
+      (await a.page.evaluate(() => navigator.clipboard.readText())).replace(
+        /\r\n/gu,
+        "\n",
+      ),
+    ).toBe("Selection copy first\nSelection copy second");
+    await expect
+      .poll(() => a.page.evaluate(() => history.state?.selection === true))
+      .toBe(false);
+  });
+
+  test("touch disables text selection outside selection mode and enables it in mode", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser, {
+      viewport: { width: 360, height: 780 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Touch selection text");
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Touch selection text") });
+    const bubble = row.getByTestId("message");
+    const messageText = row.locator(".message-text");
+    expect(
+      await a.page.evaluate(
+        () => window.matchMedia("(pointer: coarse)").matches,
+      ),
+    ).toBe(true);
+    await expect(bubble).toHaveCSS("user-select", "none");
+    expect(
+      await bubble.evaluate((element) => {
+        element.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            pointerId: 9,
+            pointerType: "touch",
+            bubbles: true,
+          }),
+        );
+        const event = new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        });
+        element.dispatchEvent(event);
+        element.dispatchEvent(
+          new PointerEvent("pointerup", {
+            pointerId: 9,
+            pointerType: "touch",
+            bubbles: true,
+          }),
+        );
+        return event.defaultPrevented;
+      }),
+    ).toBe(true);
+
+    await bubble.click();
+    await a.page.getByTestId("message-menu-select").click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(messageText).toHaveCSS("user-select", "text");
   });
 
   test("links message URLs without opening the message menu", async ({
