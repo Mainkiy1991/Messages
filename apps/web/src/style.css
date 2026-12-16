@@ -1602,12 +1602,15 @@ body:has(.call-window) {
   background: #e7e5ff;
 }
 @media (pointer: coarse) {
-  .message-row:not(.selecting) .message {
+  .message,
+  .message .message-text {
     user-select: none;
     -webkit-user-select: none;
+  }
+  .message-row:not(.selecting) .message {
     -webkit-touch-callout: none;
   }
-  .message-row.selecting .message-text {
+  .message-list.text-ready .message-row.selecting .message-text {
     user-select: text;
     -webkit-user-select: text;
   }
@@ -1675,6 +1678,15 @@ body:has(.call-window) {
   font-size: 0.72rem;
   line-height: 1.3;
   text-align: right;
+}
+small[data-testid="message-status"],
+.edited-mark,
+.message-forwarded,
+.message-quote,
+.message-quote-author,
+.message-quote-text {
+  user-select: none;
+  -webkit-user-select: none;
 }
 .message-editing {
   outline: 2px solid #796ff0;

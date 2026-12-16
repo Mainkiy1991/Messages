@@ -107,6 +107,11 @@ import {
   createLongPressHandlers,
   type LongPressHandlers,
 } from "./lib/long-press.js";
+import {
+  SELECTION_TEXT_READY_FALLBACK_MS,
+  selectionTextLocked,
+  selectionTextReadyOnEnter,
+} from "./lib/selection-text.js";
 import "./style.css";
 import { registerDeviceWithRetry, type SignInError } from "./lib/sign-in.js";
 import type { LogoutReason } from "./lib/api.js";
@@ -241,6 +246,7 @@ function App() {
   } | null>(null);
   const [forwardSource, setForwardSource] = useState<ChatMessage | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [selectionTextReady, setSelectionTextReady] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState("");
@@ -427,6 +433,7 @@ function App() {
       if (!pendingSelect) return;
       selectionWindow.open();
       setSelectionMode(true);
+      setSelectionTextReady(selectionTextReadyOnEnter("menu"));
       setSelectedIds([pendingSelect.id]);
     },
   });
@@ -1137,6 +1144,7 @@ function App() {
     if (!message || !isSelectable(message)) return;
     selectionWindow.open();
     setSelectionMode(true);
+    setSelectionTextReady(selectionTextReadyOnEnter("long-press"));
     setSelectedIds([messageId]);
   };
   const confirmationIsSavedChat = chatConfirmation?.peerId === userId;
@@ -1350,6 +1358,40 @@ function App() {
     return () =>
       window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [selectionMode]);
+  useEffect(() => {
+    if (!selectionMode) {
+      setSelectionTextReady(false);
+      return;
+    }
+    if (!selectionTextLocked(selectionMode, selectionTextReady)) return;
+    let active = true;
+    const onSelectionChange = () => {
+      window.getSelection()?.removeAllRanges();
+    };
+    const timer = window.setTimeout(
+      markReady,
+      SELECTION_TEXT_READY_FALLBACK_MS,
+    );
+    function cleanup() {
+      window.removeEventListener("pointerup", markReady, true);
+      window.removeEventListener("pointercancel", markReady, true);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      window.clearTimeout(timer);
+    }
+    function markReady() {
+      if (!active) return;
+      active = false;
+      cleanup();
+      setSelectionTextReady(true);
+    }
+    window.addEventListener("pointerup", markReady, true);
+    window.addEventListener("pointercancel", markReady, true);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      active = false;
+      cleanup();
+    };
+  }, [selectionMode, selectionTextReady]);
   useEffect(() => {
     if (!editState || !selectionWindow.isOpen()) return;
     closeSelection();
@@ -3204,7 +3246,12 @@ function App() {
                         <code data-testid="id-copy-fallback">{activePeer}</code>
                       </p>
                     )}
-                    <div className="message-list" ref={messageListRef}>
+                    <div
+                      className={`message-list${
+                        selectionTextReady ? " text-ready" : ""
+                      }`}
+                      ref={messageListRef}
+                    >
                       <div
                         className={`floating-day-label${
                           floatingDayVisible ? " visible" : ""
