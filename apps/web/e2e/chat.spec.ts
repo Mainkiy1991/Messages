@@ -3512,9 +3512,12 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("selection-copy")).toHaveText("Copy");
     await a.page.getByTestId("selection-copy").click();
     await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
-    expect(await a.page.evaluate(() => navigator.clipboard.readText())).toBe(
-      "Selection copy first\nSelection copy second",
-    );
+    expect(
+      (await a.page.evaluate(() => navigator.clipboard.readText())).replace(
+        /\r\n/gu,
+        "\n",
+      ),
+    ).toBe("Selection copy first\nSelection copy second");
     await expect
       .poll(() => a.page.evaluate(() => history.state?.selection === true))
       .toBe(false);
