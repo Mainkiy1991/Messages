@@ -25,6 +25,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: false,
         canDelete: false,
+        canSelect: false,
         cleared: false,
       }),
     ).toEqual(["copy"]);
@@ -41,6 +42,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: true,
         canDelete: true,
+        canSelect: false,
         cleared: false,
       }),
     ).toEqual(["copy"]);
@@ -57,6 +59,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: true,
         canDelete: true,
+        canSelect: false,
         cleared: false,
       }),
     ).toEqual(["copy", "edit", "delete"]);
@@ -73,6 +76,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: false,
         canDelete: true,
+        canSelect: false,
         cleared: false,
       }),
     ).toEqual(["copy", "delete"]);
@@ -89,6 +93,7 @@ describe("getMessageMenuItems", () => {
         canForward: true,
         canEdit: true,
         canDelete: true,
+        canSelect: true,
         cleared: false,
       }),
     ).toEqual([]);
@@ -102,6 +107,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: false,
         canDelete: false,
+        canSelect: true,
         cleared: true,
       }),
     ).toEqual([]);
@@ -118,6 +124,7 @@ describe("getMessageMenuItems", () => {
         canForward: true,
         canEdit: true,
         canDelete: true,
+        canSelect: true,
         cleared: false,
       }),
     ).toEqual(["edit", "delete"]);
@@ -134,6 +141,7 @@ describe("getMessageMenuItems", () => {
         canForward: true,
         canEdit: false,
         canDelete: false,
+        canSelect: true,
         cleared: false,
       }),
     ).toEqual([]);
@@ -150,6 +158,7 @@ describe("getMessageMenuItems", () => {
         canForward: false,
         canEdit: true,
         canDelete: true,
+        canSelect: true,
         cleared: false,
       }),
     ).toEqual(["edit", "delete"]);
@@ -165,6 +174,7 @@ describe("getMessageMenuItems", () => {
       canForward: true,
       canEdit: true,
       canDelete: true,
+      canSelect: false,
       cleared: false,
     };
     expect(getMessageMenuItems(input)).toEqual([
@@ -195,6 +205,7 @@ describe("getMessageMenuItems", () => {
       canForward: true,
       canEdit: true,
       canDelete: true,
+      canSelect: false,
       cleared: false,
     };
     expect(getMessageMenuItems({ ...base, deleted: true })).toEqual([]);
@@ -202,6 +213,54 @@ describe("getMessageMenuItems", () => {
       "edit",
       "delete",
     ]);
+  });
+
+  it("adds select as the last item only when selecting is allowed", () => {
+    const base = {
+      direction: "out" as const,
+      deleted: false,
+      hasText: true,
+      decryptFailed: false,
+      canReply: true,
+      canForward: true,
+      canEdit: true,
+      canDelete: true,
+      cleared: false,
+    };
+    expect(getMessageMenuItems({ ...base, canSelect: true })).toEqual([
+      "reply",
+      "forward",
+      "copy",
+      "edit",
+      "delete",
+      "select",
+    ]);
+    expect(getMessageMenuItems({ ...base, canSelect: false })).toEqual([
+      "reply",
+      "forward",
+      "copy",
+      "edit",
+      "delete",
+    ]);
+  });
+
+  it("omits select for deleted, cleared, empty and undecryptable messages", () => {
+    const base = {
+      direction: "in" as const,
+      deleted: false,
+      hasText: true,
+      decryptFailed: false,
+      canReply: false,
+      canForward: false,
+      canEdit: false,
+      canDelete: false,
+      canSelect: true,
+      cleared: false,
+    };
+    expect(getMessageMenuItems({ ...base, deleted: true })).toEqual([]);
+    expect(getMessageMenuItems({ ...base, cleared: true })).toEqual([]);
+    expect(getMessageMenuItems({ ...base, hasText: false })).toEqual([]);
+    expect(getMessageMenuItems({ ...base, decryptFailed: true })).toEqual([]);
   });
 });
 

@@ -39,7 +39,7 @@ function installWindow() {
 function makeWindow(
   stepBack = () => false,
   onClosed = vi.fn(),
-  key: "profile" | "forward" = "profile",
+  key: "profile" | "forward" | "selection" = "profile",
 ) {
   return {
     window: useHistoryWindow({ key, stepBack, onClosed }),
@@ -146,6 +146,34 @@ describe("useHistoryWindow", () => {
     expect(stepBack).toHaveBeenCalledTimes(1);
     expect(onClosed).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(["pushState"]);
+    expect(window.isOpen()).toBe(false);
+  });
+
+  it("closes the selection window on popstate without an internal step", () => {
+    const stepBack = vi.fn(() => false);
+    const { window, onClosed } = makeWindow(stepBack, vi.fn(), "selection");
+    window.open();
+    expect(calls).toEqual(["pushState"]);
+    expect(historyState).toEqual({ selection: true });
+    expect(window.isOpen()).toBe(true);
+    expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
+    expect(stepBack).toHaveBeenCalledTimes(1);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["pushState"]);
+    expect(window.isOpen()).toBe(false);
+  });
+
+  it("closes a selection window whose entry was replaced without history.back", () => {
+    const { window, onClosed } = makeWindow(
+      vi.fn(() => false),
+      vi.fn(),
+      "selection",
+    );
+    window.open();
+    window.entryReplacedByChat();
+    window.close();
+    expect(calls).toEqual(["pushState"]);
+    expect(onClosed).toHaveBeenCalledTimes(1);
     expect(window.isOpen()).toBe(false);
   });
 

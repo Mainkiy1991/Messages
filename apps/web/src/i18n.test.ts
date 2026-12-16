@@ -138,6 +138,21 @@ describe("localization", () => {
       strings.en.forwardClose,
       strings.uk.forwardClose,
     ]).toEqual(["Закрыть", "Close", "Закрити"]);
+    expect([
+      strings.ru.selectAction,
+      strings.en.selectAction,
+      strings.uk.selectAction,
+    ]).toEqual(["Выбрать", "Select", "Вибрати"]);
+    expect([
+      strings.ru.selectedCount(2),
+      strings.en.selectedCount(2),
+      strings.uk.selectedCount(2),
+    ]).toEqual(["Выбрано 2", "Selected 2", "Вибрано 2"]);
+    expect([
+      strings.ru.selectCancel,
+      strings.en.selectCancel,
+      strings.uk.selectCancel,
+    ]).toEqual(["Отменить выбор", "Cancel selection", "Скасувати вибір"]);
   });
   it("provides every video-call label and error in all languages", () => {
     const expected = {

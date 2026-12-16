@@ -15,6 +15,7 @@ export function MessageMenu({
     copy: string;
     edit: string;
     delete: string;
+    select: string;
   };
   onAction: (item: MessageMenuItem) => void;
   onBackdrop?: () => void;
@@ -94,6 +95,18 @@ export function MessageMenu({
               >
                 <path
                   d="M6.2 1h3.6l.5 1H13v1.5H3V2h2.7l.5-1ZM4.1 4.5h7.8l-.6 9.3a1.2 1.2 0 0 1-1.2 1.1H5.9a1.2 1.2 0 0 1-1.2-1.1l-.6-9.3Z"
+                  fill="currentColor"
+                />
+              </svg>
+            )}
+            {item === "select" && (
+              <svg
+                className="message-menu-icon"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13Zm0 1.5a5 5 0 1 1 0 10A5 5 0 0 1 8 3Zm2.7 3.2-3.5 3.5-1.7-1.7-1 1 2.7 2.7 4.5-4.5-1-1Z"
                   fill="currentColor"
                 />
               </svg>

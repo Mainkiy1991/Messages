@@ -17,7 +17,13 @@ export function popstateDecision({
 }
 
 type HistoryWindowOptions = {
-  key: "contacts" | "newChat" | "profile" | "messageMenu" | "forward";
+  key:
+    | "contacts"
+    | "newChat"
+    | "profile"
+    | "messageMenu"
+    | "forward"
+    | "selection";
   stepBack: () => boolean;
   onClosed: () => void;
 };
