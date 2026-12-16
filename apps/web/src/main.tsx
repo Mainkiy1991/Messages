@@ -38,6 +38,7 @@ import {
   isSelectable,
   joinSelectedTexts,
   pruneSelection,
+  selectionActions,
   toggleSelected,
 } from "./lib/message-selection.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
@@ -65,7 +66,7 @@ import {
   DeleteConfirmBar,
   DeletedMessageText,
 } from "./components/message-delete.js";
-import { MessageMenu } from "./components/message-menu.js";
+import { MessageMenu, MessageMenuIcon } from "./components/message-menu.js";
 import { MessageQuote } from "./components/message-quote.js";
 import { ForwardedMark } from "./components/message-forwarded.js";
 import { ForwardDialog } from "./components/forward-dialog.js";
@@ -470,8 +471,10 @@ function App() {
   }
 
   async function copySelection() {
-    await copyText(joinSelectedTexts(activeMessages, selectedIds));
-    closeSelection();
+    const copied = await copyText(
+      joinSelectedTexts(activeMessages, selectedIds),
+    );
+    if (copied) closeSelection();
   }
 
   /* Picking a target switches the chat before the window entry is popped. */
@@ -1112,6 +1115,21 @@ function App() {
   const activeChat = chats.find((chat) => chat.peerId === activePeer);
   const activeMessages = activeChat?.messages ?? [];
   const displayMessages = collapseDeletedMessages(activeMessages);
+  const selectionActionState = selectionActions(activeMessages, selectedIds, {
+    userId,
+    editState: Boolean(editState),
+  });
+  const singleSelectedMessage =
+    selectedIds.length === 1
+      ? (activeMessages.find((message) => message.id === selectedIds[0]) ??
+        null)
+      : null;
+  function runSelectionAction(action: (message: ChatMessage) => void) {
+    if (!singleSelectedMessage) return;
+    const message = singleSelectedMessage;
+    closeSelection();
+    action(message);
+  }
   startSelectionFromLongPressRef.current = (messageId) => {
     if (selectionWindow.isOpen() || editState || isClearedChat(activeChat))
       return;
@@ -1813,6 +1831,23 @@ function App() {
     setComposerError("");
     window.requestAnimationFrame(() => {
       resizeComposer();
+    });
+  }
+
+  function beginReply(message: ChatMessage) {
+    const preview = makeReplyPreview(message.text);
+    if (!message.replayId || !preview) return;
+    const authorOfOriginal: "me" | "peer" =
+      isSavedChat || message.direction === "out" ? "me" : "peer";
+    setReplyDraft({
+      messageKey: message.replayId,
+      authorOfOriginal,
+      preview,
+      label:
+        authorOfOriginal === "me"
+          ? t.you
+          : peerDisplay(activePeer, chatState.contacts, chatState.peerProfiles)
+              .label,
     });
   }
 
@@ -2915,12 +2950,52 @@ function App() {
                           </span>
                           <button
                             type="button"
-                            className="text-button selection-copy"
+                            className="text-button selection-action"
                             data-testid="selection-copy"
+                            aria-label={t.copy}
+                            title={t.copy}
                             onClick={() => void copySelection()}
                           >
-                            {t.copy}
+                            <MessageMenuIcon item="copy" />
                           </button>
+                          {selectionActionState.reply && (
+                            <button
+                              type="button"
+                              className="text-button selection-action"
+                              data-testid="selection-reply"
+                              aria-label={t.replyAction}
+                              title={t.replyAction}
+                              onClick={() => runSelectionAction(beginReply)}
+                            >
+                              <MessageMenuIcon item="reply" />
+                            </button>
+                          )}
+                          {selectionActionState.edit && (
+                            <button
+                              type="button"
+                              className="text-button selection-action"
+                              data-testid="selection-edit"
+                              aria-label={t.edit}
+                              title={t.edit}
+                              onClick={() => runSelectionAction(beginEdit)}
+                            >
+                              <MessageMenuIcon item="edit" />
+                            </button>
+                          )}
+                          {selectionActionState.delete && (
+                            <button
+                              type="button"
+                              className="text-button selection-action"
+                              data-testid="selection-delete"
+                              aria-label={t.delete}
+                              title={t.delete}
+                              onClick={() =>
+                                runSelectionAction(beginDeleteMessage)
+                              }
+                            >
+                              <MessageMenuIcon item="delete" />
+                            </button>
+                          )}
                         </div>
                       )}
                       <button
@@ -3268,8 +3343,13 @@ function App() {
                                   message.id,
                                   event.pointerType,
                                 );
-                                if (selectionMode || !isSelectable(message))
+                                if (selectionMode) {
+                                  messageLongPressHandlersFor(
+                                    message.id,
+                                  ).consumeSuppressedClick();
                                   return;
+                                }
+                                if (!isSelectable(message)) return;
                                 messageLongPressHandlersFor(
                                   message.id,
                                 ).onPointerDown(event);
@@ -3754,26 +3834,7 @@ function App() {
                   }
                   closeMessageMenu();
                   if (item === "reply") {
-                    const preview = makeReplyPreview(message.text);
-                    if (message.replayId && preview) {
-                      const authorOfOriginal: "me" | "peer" =
-                        isSavedChat || message.direction === "out"
-                          ? "me"
-                          : "peer";
-                      setReplyDraft({
-                        messageKey: message.replayId,
-                        authorOfOriginal,
-                        preview,
-                        label:
-                          authorOfOriginal === "me"
-                            ? t.you
-                            : peerDisplay(
-                                activePeer,
-                                chatState.contacts,
-                                chatState.peerProfiles,
-                              ).label,
-                      });
-                    }
+                    beginReply(message);
                   } else if (item === "copy") {
                     void copyText(message.text);
                   } else if (item === "edit") {

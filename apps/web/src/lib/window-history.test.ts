@@ -125,6 +125,18 @@ describe("useHistoryWindow", () => {
     expect(window.isOpen()).toBe(false);
   });
 
+  it("ignores repeated close calls while a back step is pending", () => {
+    const { window, onClosed } = makeWindow();
+    window.open();
+    window.close();
+    window.close();
+    expect(calls).toEqual(["pushState", "back"]);
+    expect(onClosed).not.toHaveBeenCalled();
+    expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(window.isOpen()).toBe(false);
+  });
+
   it("closes without history.back after its entry is replaced", () => {
     const { window, onClosed } = makeWindow();
     window.open();

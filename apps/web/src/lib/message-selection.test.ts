@@ -3,7 +3,9 @@ import {
   isSelectable,
   joinSelectedTexts,
   pruneSelection,
+  selectionActions,
   toggleSelected,
+  type SelectionActionMessage,
   type SelectionMessage,
 } from "./message-selection.js";
 
@@ -13,6 +15,23 @@ function message(
   extra: Partial<SelectionMessage> = {},
 ): SelectionMessage {
   return { id, text, ...extra };
+}
+
+function actionMessage(
+  id: string,
+  direction: "in" | "out",
+  extra: Partial<SelectionActionMessage> = {},
+): SelectionActionMessage {
+  return {
+    id,
+    clientMsgId: `client-${id}`,
+    text: "Hello",
+    direction,
+    status: "sent",
+    seq: "1",
+    replayId: `replay-${id}`,
+    ...extra,
+  };
 }
 
 describe("isSelectable", () => {
@@ -78,5 +97,38 @@ describe("joinSelectedTexts", () => {
     ];
     expect(joinSelectedTexts(messages, ["b", "c"])).toBe("Third");
     expect(joinSelectedTexts(messages, [])).toBe("");
+  });
+});
+
+describe("selectionActions", () => {
+  it("offers all four actions for one own delivered message", () => {
+    const messages = [actionMessage("a", "out")];
+    expect(
+      selectionActions(messages, ["a"], { userId: "me", editState: false }),
+    ).toEqual({ reply: true, edit: true, delete: true, copy: true });
+  });
+
+  it("offers reply and copy only for one foreign message", () => {
+    const messages = [actionMessage("a", "in")];
+    expect(
+      selectionActions(messages, ["a"], { userId: "me", editState: false }),
+    ).toEqual({ reply: true, edit: false, delete: false, copy: true });
+  });
+
+  it("offers copy only when two messages are selected", () => {
+    const messages = [actionMessage("a", "out"), actionMessage("b", "out")];
+    expect(
+      selectionActions(messages, ["a", "b"], {
+        userId: "me",
+        editState: false,
+      }),
+    ).toEqual({ reply: false, edit: false, delete: false, copy: true });
+  });
+
+  it("hides edit and delete while another edit is in progress", () => {
+    const messages = [actionMessage("a", "out")];
+    expect(
+      selectionActions(messages, ["a"], { userId: "me", editState: true }),
+    ).toEqual({ reply: true, edit: false, delete: false, copy: true });
   });
 });
