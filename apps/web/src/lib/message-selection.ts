@@ -1,8 +1,26 @@
+import type { ChatMessage } from "./chat-controller.js";
+import { canDeleteMessage } from "./message-delete.js";
+import { canEditMessage } from "./message-edit.js";
+import { canReplyTo } from "./reply.js";
+
 export type SelectionMessage = {
   id: string;
   text: string;
   deleted?: boolean;
   decryptFailed?: boolean;
+};
+
+export type SelectionActionMessage = SelectionMessage &
+  Pick<
+    ChatMessage,
+    "direction" | "status" | "replayId" | "clientMsgId" | "replayAuthor" | "seq"
+  >;
+
+export type SelectionActions = {
+  reply: boolean;
+  edit: boolean;
+  delete: boolean;
+  copy: boolean;
 };
 
 export function isSelectable(message: SelectionMessage): boolean {
@@ -36,4 +54,21 @@ export function joinSelectedTexts(
     .filter((message) => selected.has(message.id) && isSelectable(message))
     .map((message) => message.text)
     .join("\n");
+}
+
+export function selectionActions(
+  messages: readonly SelectionActionMessage[],
+  ids: readonly string[],
+  ctx: { userId?: string; editState: boolean },
+): SelectionActions {
+  const selectedIds = new Set(ids);
+  const selected = messages.filter((message) => selectedIds.has(message.id));
+  const single = selected.length === 1 ? selected[0]! : null;
+  return {
+    reply: single !== null && canReplyTo(single),
+    edit:
+      single !== null && !ctx.editState && canEditMessage(single, ctx.userId),
+    delete: single !== null && !ctx.editState && canDeleteMessage(single),
+    copy: true,
+  };
 }

@@ -63,6 +63,7 @@ export function useHistoryWindow({
       openRef.current = true;
     },
     close() {
+      if (closingRef.current) return;
       if (
         historyRef.current &&
         (window.history.state as Record<string, unknown> | null)?.[key]

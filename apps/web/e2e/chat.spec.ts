@@ -3393,11 +3393,6 @@ test.describe("real browser chat", () => {
       "aria-checked",
       "true",
     );
-    await firstMessage.click();
-    await expect(a.page.getByTestId("selection-count")).toHaveText(
-      "Selected 1",
-    );
-    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
 
     await secondMessage.click();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
@@ -3409,11 +3404,21 @@ test.describe("real browser chat", () => {
     );
     await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
 
-    await secondMessage.click();
+    await firstMessage.click();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 1",
     );
-    await firstMessage.click();
+    await expect(firstRow.getByRole("checkbox")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(secondRow.getByRole("checkbox")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+
+    await secondMessage.click();
     await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
     await expect
       .poll(() => a.page.evaluate(() => history.state?.selection === true))
@@ -3512,7 +3517,10 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 2",
     );
-    await expect(a.page.getByTestId("selection-copy")).toHaveText("Copy");
+    await expect(a.page.getByTestId("selection-copy")).toHaveAttribute(
+      "aria-label",
+      "Copy",
+    );
     await a.page.getByTestId("selection-copy").click();
     await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
     expect(
@@ -3524,6 +3532,112 @@ test.describe("real browser chat", () => {
     await expect
       .poll(() => a.page.evaluate(() => history.state?.selection === true))
       .toBe(false);
+  });
+
+  test("replies to a single selected message from the selection bar", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection reply text");
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection reply text") });
+
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(a.page.getByTestId("selection-reply")).toBeVisible();
+    await a.page.getByTestId("selection-reply").click();
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    const banner = a.page.getByTestId("reply-banner");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("Selection reply text");
+    await expect
+      .poll(() => a.page.evaluate(() => history.state?.selection === true))
+      .toBe(false);
+  });
+
+  test("edits a single selected message from the selection bar", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection edit text");
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection edit text") });
+
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(a.page.getByTestId("selection-edit")).toBeVisible();
+    await a.page.getByTestId("selection-edit").click();
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    await expect(a.page.getByTestId("edit-banner")).toBeVisible();
+    await expect(a.page.getByTestId("message-input")).toHaveValue(
+      "Selection edit text",
+    );
+    await expect
+      .poll(() =>
+        a.page.evaluate(() => Object.hasOwn(history.state ?? {}, "selection")),
+      )
+      .toBe(false);
+  });
+
+  test("deletes a single selected message from the selection bar", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection delete keep");
+    await send(a.page, "Selection delete target");
+    const rows = a.page.getByTestId("message-row");
+    const keepRow = rows.filter({
+      hasText: startsWithText("Selection delete keep"),
+    });
+    const targetRow = rows.filter({
+      hasText: startsWithText("Selection delete target"),
+    });
+
+    await keepRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    await targetRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(a.page.getByTestId("selection-copy")).toBeVisible();
+    await expect(a.page.getByTestId("selection-reply")).toHaveCount(0);
+    await expect(a.page.getByTestId("selection-edit")).toHaveCount(0);
+    await expect(a.page.getByTestId("selection-delete")).toHaveCount(0);
+
+    await keepRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
+    await expect(a.page.getByTestId("selection-delete")).toBeVisible();
+    await a.page.getByTestId("selection-delete").click();
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    const confirmation = a.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation).toContainText("Delete this message?");
+    await a.page.getByTestId("confirm-delete-message").click();
+    await expect(a.page.getByTestId("message-deleted")).toHaveText(
+      "You deleted this message",
+    );
+    await expect(keepRow).toBeVisible();
   });
 
   test("touch disables text selection outside selection mode and enables it in mode", async ({
