@@ -1781,6 +1781,9 @@ test.describe("real browser chat", () => {
     for (let index = 1; index <= 15; index++) {
       await send(a.page, `Resize history ${index}`);
     }
+    await expect(
+      a.page.locator('.message-list [data-testid="message"]'),
+    ).toHaveCount(15);
     const messageList = a.page.locator(".message-list");
     const input = a.page.getByTestId("message-input");
     await a.page.setViewportSize({ width: 360, height: 640 });
