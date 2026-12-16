@@ -3469,6 +3469,9 @@ test.describe("real browser chat", () => {
     await firstRow.getByTestId("message").click();
     await a.page.getByTestId("message-menu-reply").click();
     await expect(a.page.getByTestId("reply-banner")).toBeVisible();
+    await expect
+      .poll(() => a.page.evaluate(() => history.state?.messageMenu === true))
+      .toBe(false);
     await openSelectionFromMenu(secondRow);
     await a.page.keyboard.press("Escape");
     await expect(bar).toHaveCount(0);
