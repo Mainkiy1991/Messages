@@ -3659,12 +3659,17 @@ test.describe("real browser chat", () => {
       .filter({ hasText: startsWithText("Touch selection text") });
     const bubble = row.getByTestId("message");
     const messageText = row.locator(".message-text");
+    const status = row.getByTestId("message-status");
+    const selectionBar = a.page.getByTestId("selection-bar");
+    const list = a.page.locator(".message-list");
     expect(
       await a.page.evaluate(
         () => window.matchMedia("(pointer: coarse)").matches,
       ),
     ).toBe(true);
     await expect(bubble).toHaveCSS("user-select", "none");
+    await expect(messageText).toHaveCSS("user-select", "none");
+    await expect(status).toHaveCSS("user-select", "none");
     expect(
       await bubble.evaluate((element) => {
         element.dispatchEvent(
@@ -3692,8 +3697,106 @@ test.describe("real browser chat", () => {
 
     await bubble.click();
     await a.page.getByTestId("message-menu-select").click();
-    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(selectionBar).toBeVisible();
+    await expect(bubble).toHaveCSS("user-select", "none");
+    await expect(status).toHaveCSS("user-select", "none");
     await expect(messageText).toHaveCSS("user-select", "text");
+    await a.page.getByTestId("selection-close").click();
+    await expect(selectionBar).toHaveCount(0);
+    await expect(messageText).toHaveCSS("user-select", "none");
+
+    const press = (pointerId: number) =>
+      bubble.evaluate((element, id) => {
+        element.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            pointerId: id,
+            pointerType: "touch",
+            bubbles: true,
+          }),
+        );
+      }, pointerId);
+    const release = (pointerId: number) =>
+      bubble.evaluate((element, id) => {
+        element.dispatchEvent(
+          new PointerEvent("pointerup", {
+            pointerId: id,
+            pointerType: "touch",
+            bubbles: true,
+          }),
+        );
+      }, pointerId);
+
+    await press(11);
+    await expect(selectionBar).toBeVisible();
+    await expect(messageText).toHaveCSS("user-select", "none");
+    await expect(status).toHaveCSS("user-select", "none");
+    await expect
+      .poll(async () =>
+        a.page.evaluate(() => {
+          const probe = document.createElement("span");
+          probe.textContent = "probe";
+          probe.style.userSelect = "text";
+          document.body.append(probe);
+          const selection = window.getSelection();
+          selection?.removeAllRanges();
+          const range = document.createRange();
+          range.selectNodeContents(probe);
+          selection?.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+          const remaining = selection?.toString() ?? "";
+          selection?.removeAllRanges();
+          probe.remove();
+          return remaining;
+        }),
+      )
+      .toBe("");
+    await release(11);
+    await expect(list).toHaveClass(/\btext-ready\b/u);
+    await expect(messageText).toHaveCSS("user-select", "text");
+    await expect(bubble).toHaveCSS("user-select", "none");
+    await expect(status).toHaveCSS("user-select", "none");
+    await a.page.getByTestId("selection-close").click();
+    await expect(selectionBar).toHaveCount(0);
+    await expect(list).not.toHaveClass(/\btext-ready\b/u);
+    await expect(messageText).toHaveCSS("user-select", "none");
+
+    await press(12);
+    await expect(selectionBar).toBeVisible();
+    await expect(messageText).toHaveCSS("user-select", "none");
+    await expect(status).toHaveCSS("user-select", "none");
+    await release(12);
+    await expect(messageText).toHaveCSS("user-select", "text");
+    await a.page.getByTestId("selection-close").click();
+    await expect(selectionBar).toHaveCount(0);
+  });
+
+  test("mouse keeps message text selectable while the status is not", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Mouse selection text");
+    await openChat(b.page, alice.id);
+    const row = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Mouse selection text") });
+    expect(
+      await b.page.evaluate(
+        () => window.matchMedia("(pointer: coarse)").matches,
+      ),
+    ).toBe(false);
+    await expect(row.getByTestId("message-status")).toHaveCSS(
+      "user-select",
+      "none",
+    );
+    expect(
+      await row
+        .locator(".message-text")
+        .evaluate((element) => getComputedStyle(element).userSelect),
+    ).not.toBe("none");
   });
 
   test("links message URLs without opening the message menu", async ({
