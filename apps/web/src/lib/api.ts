@@ -56,6 +56,8 @@ export type HistoryMessage = {
   changeSeq?: string | null;
   /** The row was erased: its payload is empty. */
   deleted?: boolean;
+  /** The recipient hid the row: its payload is empty and it stays out of the feed. */
+  hidden?: boolean;
 };
 export type ContactBookResponse = { version: string; blob: string | null };
 export type ProfileResponse = { version: string; blob: string | null };
@@ -474,6 +476,43 @@ export function deleteMessage(
   fetcher: FetchLike = fetch,
 ) {
   return request<void>(fetcher, `/messages/${id}`, token, { method: "DELETE" });
+}
+
+export type HideMessagesResponse = {
+  hidden: number;
+  changeSeq: string | null;
+};
+
+/**
+ * Hides incoming rows of the recipient: the server clears their ciphertext
+ * and answers with how many rows were hidden and the newest change number
+ * (null when nothing changed). A malformed answer is treated as a server
+ * failure, so callers keep their state.
+ */
+export async function hideMessageRows(
+  ids: string[],
+  token: string,
+  fetcher: FetchLike = fetch,
+): Promise<HideMessagesResponse> {
+  const response = await request<unknown>(fetcher, "/messages/hide", token, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  if (typeof response !== "object" || response === null)
+    throw new ApiError(502, "invalid_response");
+  const data = response as Record<string, unknown>;
+  if (
+    typeof data.hidden !== "number" ||
+    !Number.isInteger(data.hidden) ||
+    data.hidden < 0 ||
+    !(
+      data.changeSeq === null ||
+      (typeof data.changeSeq === "string" && /^\d+$/u.test(data.changeSeq))
+    )
+  )
+    throw new ApiError(502, "invalid_response");
+  return { hidden: data.hidden, changeSeq: data.changeSeq as string | null };
 }
 
 /** Rows of one chat whose change number is above the known one. */

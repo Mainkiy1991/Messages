@@ -16,6 +16,7 @@ import {
   deleteMessage,
   eraseConversation,
   getHistoryChangedAfter,
+  hideMessageRows,
   getUserKeys,
   updateMessage,
   verifyUserKeys,
@@ -580,6 +581,66 @@ describe("delete own message API", () => {
     expect(headers.get("Authorization")).toBe("Bearer session-token");
     expect(requestInit?.body).toBeUndefined();
     expect(result).toBeUndefined();
+  });
+});
+
+describe("hide incoming messages API", () => {
+  it("posts the ids as JSON and reads the answer shape", async () => {
+    let requestUrl = "";
+    let requestInit: RequestInit | undefined;
+    const result = await hideMessageRows(
+      ["row-1", "row-2"],
+      "session-token",
+      async (input, init) => {
+        requestUrl = String(input);
+        requestInit = init;
+        return Response.json({ hidden: 2, changeSeq: "42" });
+      },
+    );
+    expect(requestUrl).toBe("http://localhost:3000/messages/hide");
+    expect(requestInit?.method).toBe("POST");
+    const headers = new Headers(requestInit?.headers);
+    expect(headers.get("Content-Type")).toBe("application/json");
+    expect(headers.get("Authorization")).toBe("Bearer session-token");
+    expect(JSON.parse(String(requestInit?.body))).toEqual({
+      ids: ["row-1", "row-2"],
+    });
+    expect(result).toEqual({ hidden: 2, changeSeq: "42" });
+  });
+
+  it("accepts a null changeSeq when the server changed nothing", async () => {
+    const result = await hideMessageRows(["row-1"], "token", async () =>
+      Response.json({ hidden: 0, changeSeq: null }),
+    );
+    expect(result).toEqual({ hidden: 0, changeSeq: null });
+  });
+
+  it("rejects a malformed answer as a server failure", async () => {
+    for (const body of [
+      null,
+      {},
+      { hidden: 1 },
+      { hidden: "1", changeSeq: "2" },
+      { hidden: 1, changeSeq: "abc" },
+      { hidden: -1, changeSeq: null },
+      { hidden: 1.5, changeSeq: null },
+    ])
+      await expect(
+        hideMessageRows(["row-1"], "token", async () => Response.json(body)),
+      ).rejects.toMatchObject({ status: 502, code: "invalid_response" });
+  });
+
+  it("keeps the server status and code on an error answer", async () => {
+    await expect(
+      hideMessageRows(["row-1"], "token", async () =>
+        Response.json({ error: "invalid_request" }, { status: 400 }),
+      ),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+    await expect(
+      hideMessageRows(["row-1"], "token", async () =>
+        Response.json({ error: "rate_limited" }, { status: 429 }),
+      ),
+    ).rejects.toMatchObject({ status: 429, code: "rate_limited" });
   });
 });
 

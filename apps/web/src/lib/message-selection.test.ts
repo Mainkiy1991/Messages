@@ -104,40 +104,52 @@ describe("selectionActions", () => {
   it("offers all actions for one own delivered message", () => {
     const messages = [actionMessage("a", "out")];
     expect(
-      selectionActions(messages, ["a"], { userId: "me", editState: false }),
+      selectionActions(messages, ["a"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }),
     ).toEqual({
       reply: true,
       edit: true,
       delete: true,
+      hide: false,
       copy: true,
       forward: true,
     });
   });
 
-  it("offers reply, copy and forward for one foreign message", () => {
+  it("offers reply, hide, copy and forward for one foreign message", () => {
     const messages = [actionMessage("a", "in")];
     expect(
-      selectionActions(messages, ["a"], { userId: "me", editState: false }),
+      selectionActions(messages, ["a"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }),
     ).toEqual({
       reply: true,
       edit: false,
       delete: false,
+      hide: true,
       copy: true,
       forward: true,
     });
   });
 
-  it("offers copy and forward when several messages are selected", () => {
+  it("offers copy and forward when several own messages are selected", () => {
     const messages = [actionMessage("a", "out"), actionMessage("b", "out")];
     expect(
       selectionActions(messages, ["a", "b"], {
         userId: "me",
+        peerId: "peer",
         editState: false,
       }),
     ).toEqual({
       reply: false,
       edit: false,
       delete: false,
+      hide: false,
       copy: true,
       forward: true,
     });
@@ -146,14 +158,94 @@ describe("selectionActions", () => {
   it("hides edit and delete while another edit is in progress", () => {
     const messages = [actionMessage("a", "out")];
     expect(
-      selectionActions(messages, ["a"], { userId: "me", editState: true }),
+      selectionActions(messages, ["a"], {
+        userId: "me",
+        peerId: "peer",
+        editState: true,
+      }),
     ).toEqual({
       reply: true,
       edit: false,
       delete: false,
+      hide: false,
       copy: true,
       forward: true,
     });
+  });
+
+  it("offers hide for incoming messages of a peer chat", () => {
+    const one = [actionMessage("a", "in")];
+    expect(
+      selectionActions(one, ["a"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }).hide,
+    ).toBe(true);
+    const many = [
+      actionMessage("a", "in"),
+      actionMessage("b", "in"),
+      actionMessage("c", "in"),
+    ];
+    expect(
+      selectionActions(many, ["a", "b", "c"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }).hide,
+    ).toBe(true);
+  });
+
+  it("offers neither delete nor hide for a mixed selection", () => {
+    const messages = [actionMessage("a", "out"), actionMessage("b", "in")];
+    const actions = selectionActions(messages, ["a", "b"], {
+      userId: "me",
+      peerId: "peer",
+      editState: false,
+    });
+    expect(actions.delete).toBe(false);
+    expect(actions.hide).toBe(false);
+  });
+
+  it("refuses hide in the saved chat and for deleted incoming rows", () => {
+    const incoming = [actionMessage("a", "in")];
+    expect(
+      selectionActions(incoming, ["a"], {
+        userId: "me",
+        peerId: "me",
+        editState: false,
+      }).hide,
+    ).toBe(false);
+    const deleted = [actionMessage("a", "in", { deleted: true })];
+    expect(
+      selectionActions(deleted, ["a"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }).hide,
+    ).toBe(false);
+  });
+
+  it("allows hide for one hundred incoming messages but not one hundred one", () => {
+    const hundred = Array.from({ length: 100 }, (_, index) =>
+      actionMessage(`m${index}`, "in"),
+    );
+    const idsHundred = hundred.map((message) => message.id);
+    expect(
+      selectionActions(hundred, idsHundred, {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }).hide,
+    ).toBe(true);
+    const hundredOne = [...hundred, actionMessage("m100", "in")];
+    expect(
+      selectionActions(hundredOne, [...idsHundred, "m100"], {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      }).hide,
+    ).toBe(false);
   });
 
   it("allows forward for exactly thirty selected messages but not thirty one", () => {
