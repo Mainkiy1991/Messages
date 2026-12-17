@@ -47,25 +47,38 @@ export function DeleteMessageButton({
 /** Row above the composer that asks for the final confirmation. */
 export function DeleteConfirmBar({
   text,
+  note,
   sendLabel,
   cancelLabel,
+  busy = false,
   onSend,
   onCancel,
 }: {
   text: string;
+  note?: string;
   sendLabel: string;
   cancelLabel: string;
+  busy?: boolean;
   onSend: () => void;
   onCancel: () => void;
 }) {
   return (
     <div className="edit-banner delete-confirm" data-testid="delete-confirm">
-      <span className="edit-banner-label">{text}</span>
+      <span className="edit-banner-label">
+        {text}
+        {note && (
+          <>
+            <br />
+            <span className="delete-confirm-note">{note}</span>
+          </>
+        )}
+      </span>
       <span className="delete-confirm-actions">
         <button
           type="button"
           className="text-button delete-confirm-send"
           data-testid="confirm-delete-message"
+          disabled={busy}
           onClick={onSend}
         >
           {sendLabel}
@@ -74,6 +87,7 @@ export function DeleteConfirmBar({
           type="button"
           className="text-button edit-banner-cancel"
           data-testid="cancel-delete-message"
+          disabled={busy}
           onClick={onCancel}
         >
           {cancelLabel}

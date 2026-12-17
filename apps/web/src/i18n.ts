@@ -284,6 +284,10 @@ export const strings = {
       "Удалить это сообщение? Его текст будет стёрт на сервере и у собеседника. Гарантий нет: собеседник мог уже прочитать или сохранить сообщение.",
     savedDeleteConfirm:
       "Удалить эту заметку? Её текст будет стёрт на сервере. Гарантий нет: текст могли прочитать, скопировать или сфотографировать раньше; хостинг может ограниченное время хранить резервные копии; изменённый клиент мог сохранить текст.",
+    hideConfirm: "Удалить выбранные сообщения только у вас?",
+    hideConfirmNote: "У собеседника они останутся.",
+    hideFailed: "Не удалось удалить сообщения. Попробуйте ещё раз.",
+    hideLimit: "Не больше 100 сообщений за раз",
     deletePending: "Подождите: удаление уже идёт",
     deleteNotDeletable: "Это сообщение нельзя удалить",
     deletedOwnMessage: "Вы удалили сообщение",
@@ -636,6 +640,10 @@ export const strings = {
       "Delete this message? Its text will be erased on the server and for the other person. Nothing is guaranteed: they may have already read or saved the message.",
     savedDeleteConfirm:
       "Delete this note? Its text will be erased on the server. Nothing is guaranteed: the text may have been read, copied, or photographed earlier; the host may keep backups for a limited time; a modified client may have saved it.",
+    hideConfirm: "Delete the selected messages only for you?",
+    hideConfirmNote: "They will stay with the other person.",
+    hideFailed: "Could not delete the messages. Please try again.",
+    hideLimit: "No more than 100 messages at a time",
     deletePending: "Wait: the deletion is already in progress",
     deleteNotDeletable: "This message cannot be deleted",
     deletedOwnMessage: "You deleted this message",
@@ -990,6 +998,10 @@ export const strings = {
       "Видалити це повідомлення? Його текст буде стерто на сервері та у співрозмовника. Гарантій немає: співрозмовник міг уже прочитати або зберегти повідомлення.",
     savedDeleteConfirm:
       "Видалити цю нотатку? Її текст буде стерто на сервері. Гарантій немає: текст могли прочитати, скопіювати або сфотографувати раніше; хостинг може обмежений час зберігати резервні копії; змінений клієнт міг зберегти текст.",
+    hideConfirm: "Видалити вибрані повідомлення лише у вас?",
+    hideConfirmNote: "У співрозмовника вони залишаться.",
+    hideFailed: "Не вдалося видалити повідомлення. Спробуйте ще раз.",
+    hideLimit: "Не більше 100 повідомлень за раз",
     deletePending: "Зачекайте: видалення вже виконується",
     deleteNotDeletable: "Це повідомлення не можна видалити",
     deletedOwnMessage: "Ви видалили повідомлення",

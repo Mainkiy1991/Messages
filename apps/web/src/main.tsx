@@ -39,6 +39,8 @@ import {
   type ForwardableMessage,
 } from "./lib/forward.js";
 import {
+  canHideSelection,
+  HIDE_MAX_MESSAGES,
   isSelectable,
   joinSelectedTexts,
   pruneSelection,
@@ -148,6 +150,9 @@ const logoutReasons = [
   "forgot_pin",
 ];
 const CHAT_ROW_DELETE_HOVER_DELAY_MS = 1000;
+type DeleteConfirmState =
+  | { kind: "message"; id: string }
+  | { kind: "hide"; peerId: string; ids: string[] };
 function App() {
   const [language, setLanguage] = useState<Language>(() =>
     getInitialLanguage(
@@ -254,7 +259,10 @@ function App() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionTextReady, setSelectionTextReady] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(
+    null,
+  );
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
@@ -361,6 +369,7 @@ function App() {
   const forwardBusyRef = useRef(false);
   const pendingSelectRef = useRef<ChatMessage | null>(null);
   const pendingBarRef = useRef(false);
+  const deleteRequestRef = useRef(0);
   const messageLongPressHandlersRef = useRef(
     new Map<string, LongPressHandlers>(),
   );
@@ -1190,9 +1199,16 @@ function App() {
   const displayMessages = collapseDeletedMessages(activeMessages);
   const selectionActionState = selectionActions(activeMessages, selectedIds, {
     userId,
+    peerId: activePeer,
     editState: Boolean(editState),
   });
   const selectionOverForwardLimit = selectedIds.length > FORWARD_MAX_MESSAGES;
+  const selectionOverHideLimit =
+    selectedIds.length > HIDE_MAX_MESSAGES &&
+    canHideSelection(activeMessages, selectedIds, {
+      userId,
+      peerId: activePeer,
+    });
   const singleSelectedMessage =
     selectedIds.length === 1
       ? (activeMessages.find((message) => message.id === selectedIds[0]) ??
@@ -1489,10 +1505,10 @@ function App() {
     setReplyDraft(null);
   }, [activePeer]);
   useEffect(() => {
-    if (replyDraft || editState || deleteConfirmId) return;
+    if (replyDraft || editState || deleteConfirm) return;
     if (!composerBarWindow.isOpen() || composerBarWindow.isClosing()) return;
     composerBarWindow.close();
-  }, [replyDraft, editState, deleteConfirmId]);
+  }, [replyDraft, editState, deleteConfirm]);
   useEffect(() => {
     if (!replyDraft) return;
     const source = activeMessages.find(
@@ -1532,19 +1548,33 @@ function App() {
     setEditState(null);
   }, [activeChat, activePeer, editState]);
   useEffect(() => {
-    /* The row waiting for the confirmation was erased on another device. */
-    if (!deleteConfirmId) return;
-    const target = activeChat?.messages.find(
-      (message) => message.id === deleteConfirmId,
+    /* The rows waiting for the confirmation vanished on another device. */
+    if (!deleteConfirm) return;
+    if (deleteConfirm.kind === "message") {
+      const target = activeChat?.messages.find(
+        (message) => message.id === deleteConfirm.id,
+      );
+      if (target && !target.deleted) return;
+      cancelDeleteMessage();
+      return;
+    }
+    if (deleteConfirm.peerId !== activePeer) {
+      cancelDeleteMessage();
+      return;
+    }
+    const remaining = deleteConfirm.ids.filter((id) =>
+      activeChat?.messages.some(
+        (message) =>
+          message.id === id && message.direction === "in" && !message.deleted,
+      ),
     );
-    if (target && !target.deleted) return;
-    setDeleteConfirmId(null);
-    setDeleteError("");
-  }, [activeChat, deleteConfirmId]);
+    if (remaining.length === 0) cancelDeleteMessage();
+    else if (remaining.length !== deleteConfirm.ids.length)
+      setDeleteConfirm({ ...deleteConfirm, ids: remaining });
+  }, [activeChat, activePeer, deleteConfirm]);
   useEffect(() => {
     setActiveEditId(null);
-    setDeleteConfirmId(null);
-    setDeleteError("");
+    cancelDeleteMessage();
     setComposerError("");
   }, [activePeer]);
   useLayoutEffect(() => {
@@ -1954,8 +1984,7 @@ function App() {
     setEditState(next);
     setReplyDraft(null);
     setActiveEditId(null);
-    setDeleteConfirmId(null);
-    setDeleteError("");
+    cancelDeleteMessage();
     setDraft(message.text);
     setComposerError("");
     openComposerBar();
@@ -2117,27 +2146,67 @@ function App() {
     if (!canDeleteMessage(message)) return;
     setActiveEditId(null);
     setDeleteError("");
-    setDeleteConfirmId(message.id);
+    setDeleteConfirm({ kind: "message", id: message.id });
+    openComposerBar();
+  }
+
+  /** Confirms hiding the selected incoming rows for this side only. */
+  function beginHideSelection() {
+    if (!activePeer || !selectionActionState.hide) return;
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    closeSelection();
+    setActiveEditId(null);
+    setDeleteError("");
+    setDeleteConfirm({ kind: "hide", peerId: activePeer, ids });
     openComposerBar();
   }
 
   function cancelDeleteMessage() {
-    setDeleteConfirmId(null);
+    deleteRequestRef.current += 1;
+    setDeleteConfirm(null);
+    setDeleteBusy(false);
     setDeleteError("");
   }
 
   async function confirmDeleteMessage() {
-    if (!deleteConfirmId || !activePeer) return;
+    if (!deleteConfirm || deleteConfirm.kind !== "message" || !activePeer)
+      return;
+    if (deleteBusy) return;
+    const request = ++deleteRequestRef.current;
+    setDeleteBusy(true);
+    setDeleteError("");
     const result = await controllerRef.current?.deleteMessage(
       activePeer,
-      deleteConfirmId,
+      deleteConfirm.id,
     );
+    if (request !== deleteRequestRef.current) return;
+    setDeleteBusy(false);
     if (!result?.ok) {
       /* The confirmation stays open, so the attempt can be repeated. */
       setDeleteError(errorText(result?.error ?? "server_unavailable"));
       return;
     }
-    setDeleteConfirmId(null);
+    setDeleteConfirm(null);
+    setDeleteError("");
+  }
+
+  async function confirmHideMessages() {
+    if (!deleteConfirm || deleteConfirm.kind !== "hide") return;
+    if (deleteBusy) return;
+    const { peerId, ids } = deleteConfirm;
+    const request = ++deleteRequestRef.current;
+    setDeleteBusy(true);
+    setDeleteError("");
+    const result = await controllerRef.current?.hideMessages(peerId, ids);
+    if (request !== deleteRequestRef.current) return;
+    setDeleteBusy(false);
+    if (!result?.ok) {
+      /* The confirmation stays open, so the attempt can be repeated. */
+      setDeleteError(t.hideFailed);
+      return;
+    }
+    setDeleteConfirm(null);
     setDeleteError("");
   }
 
@@ -3147,16 +3216,31 @@ function App() {
                               <MessageMenuIcon item="edit" />
                             </button>
                           )}
-                          {selectionActionState.delete && (
+                          {(selectionActionState.delete ||
+                            selectionActionState.hide ||
+                            selectionOverHideLimit) && (
                             <button
                               type="button"
                               className="text-button selection-action"
                               data-testid="selection-delete"
                               aria-label={t.delete}
-                              title={t.delete}
-                              onClick={() =>
-                                runSelectionAction(beginDeleteMessage)
+                              title={
+                                selectionActionState.hide ||
+                                selectionActionState.delete
+                                  ? t.delete
+                                  : t.hideLimit
                               }
+                              disabled={
+                                !(
+                                  selectionActionState.hide ||
+                                  selectionActionState.delete
+                                )
+                              }
+                              onClick={() => {
+                                if (selectionActionState.hide)
+                                  beginHideSelection();
+                                else runSelectionAction(beginDeleteMessage);
+                              }}
                             >
                               <MessageMenuIcon item="delete" />
                             </button>
@@ -3698,14 +3782,28 @@ function App() {
                         onCancel={cancelEdit}
                       />
                     )}
-                    {deleteConfirmId && !editState && (
+                    {deleteConfirm && !editState && (
                       <DeleteConfirmBar
                         text={
-                          isSavedChat ? t.savedDeleteConfirm : t.deleteConfirm
+                          deleteConfirm.kind === "hide"
+                            ? t.hideConfirm
+                            : isSavedChat
+                              ? t.savedDeleteConfirm
+                              : t.deleteConfirm
+                        }
+                        note={
+                          deleteConfirm.kind === "hide"
+                            ? t.hideConfirmNote
+                            : undefined
                         }
                         sendLabel={t.delete}
                         cancelLabel={t.cancel}
-                        onSend={() => void confirmDeleteMessage()}
+                        busy={deleteBusy}
+                        onSend={() =>
+                          void (deleteConfirm.kind === "hide"
+                            ? confirmHideMessages()
+                            : confirmDeleteMessage())
+                        }
                         onCancel={cancelDeleteMessage}
                       />
                     )}
