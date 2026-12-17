@@ -195,7 +195,7 @@ const uuidPattern =
 const eraseMessageSql = `UPDATE messages
   SET ciphertext='', sender_copy='', deleted_at=now(), change_seq=nextval('messages_change_seq')`;
 const hideMessagesSql = `UPDATE messages
-  SET ciphertext='', recipient_deleted_at=now()
+  SET ciphertext='', recipient_deleted_at=now(), change_seq=nextval('messages_change_seq')
   WHERE id=ANY($1::uuid[]) AND recipient_id=$2 AND sender_id<>recipient_id
     AND deleted_at IS NULL AND recipient_deleted_at IS NULL
   RETURNING id, change_seq::text AS "changeSeq"`;
@@ -1237,7 +1237,7 @@ export async function buildApp(options: {
                 change_seq::text AS "changeSeq",
                 (deleted_at IS NOT NULL
                   OR (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL)) AS deleted,
-                (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL) AS hidden
+                false AS hidden
          FROM messages WHERE ((sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1))
            AND seq::bigint > COALESCE(
              (SELECT cleared_before_seq FROM conversation_clears WHERE user_id=$1 AND peer_id=$2),
