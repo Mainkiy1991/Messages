@@ -913,6 +913,7 @@ export async function buildApp(options: {
            ON c.user_id=$1 AND c.peer_id=CASE WHEN m.sender_id=$1 THEN m.recipient_id ELSE m.sender_id END
          WHERE (m.sender_id=$1 OR m.recipient_id=$1)
            AND m.seq::bigint > COALESCE(c.cleared_before_seq, 0::bigint)
+           AND NOT (m.recipient_id=$1 AND m.sender_id<>$1 AND m.recipient_deleted_at IS NOT NULL)
          GROUP BY CASE WHEN m.sender_id=$1 THEN m.recipient_id ELSE m.sender_id END
        ), empty_cleared_conversations AS (
          SELECT c.peer_id, c.cleared_before_seq AS last_seq, c.updated_at AS last_created_at,
