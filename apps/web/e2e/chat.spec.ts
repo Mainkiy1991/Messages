@@ -3640,6 +3640,173 @@ test.describe("real browser chat", () => {
     await expect(keepRow).toBeVisible();
   });
 
+  test("phone Back closes the reply bar before leaving the chat", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+    await openChat(a.page, bob.id);
+    const sourceText = "Composer bar reply source";
+    await send(a.page, sourceText);
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(row).toBeVisible();
+    const head = a.page.locator(".conversation-head");
+    const banner = a.page.getByTestId("reply-banner");
+    const url = a.page.url();
+    const composerBarFlag = () =>
+      a.page.evaluate(() => history.state?.composerBar === true);
+    const expectNoComposerBarEntry = () =>
+      expect.poll(composerBarFlag).toBe(false);
+
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(banner).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(true);
+    await a.page.goBack();
+    await expect(banner).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect(a.page.getByTestId("message-input")).toBeVisible();
+    expect(a.page.url()).toBe(url);
+    await expectNoComposerBarEntry();
+    await a.page.goBack();
+    await expect(a.page.getByTestId("chat-list")).toBeVisible();
+    await expect(head).toHaveCount(0);
+  });
+
+  test("phone Back cancels an edit opened from the selection bar", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+    await openChat(a.page, bob.id);
+    const sourceText = "Composer bar edit text";
+    await send(a.page, sourceText);
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(row).toBeVisible();
+    const input = a.page.getByTestId("message-input");
+    const head = a.page.locator(".conversation-head");
+    const editBanner = a.page.getByTestId("edit-banner");
+    const composerBarFlag = () =>
+      a.page.evaluate(() => history.state?.composerBar === true);
+
+    await input.fill("draft to keep");
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
+    await a.page.getByTestId("selection-edit").click();
+    await expect(editBanner).toBeVisible();
+    await expect(input).toHaveValue(sourceText);
+    await expect.poll(composerBarFlag).toBe(true);
+    await a.page.goBack();
+    await expect(editBanner).toHaveCount(0);
+    await expect(input).toHaveValue("draft to keep");
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect.poll(composerBarFlag).toBe(false);
+  });
+
+  test("phone Back dismisses the delete confirmation from the message menu", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+    await openChat(a.page, bob.id);
+    const sourceText = "Composer bar delete text";
+    await send(a.page, sourceText);
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(row).toBeVisible();
+    const head = a.page.locator(".conversation-head");
+    const confirmation = a.page.getByTestId("delete-confirm");
+    const composerBarFlag = () =>
+      a.page.evaluate(() => history.state?.composerBar === true);
+
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-delete").click();
+    await expect(confirmation).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(true);
+    await a.page.goBack();
+    await expect(confirmation).toHaveCount(0);
+    await expect(row).toBeVisible();
+    await expect(a.page.getByTestId("message-deleted")).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect.poll(composerBarFlag).toBe(false);
+  });
+
+  test("phone Back leaves after a sent reply and survives reply plus selection", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await a.page.setViewportSize({ width: 360, height: 800 });
+    await openChat(a.page, bob.id);
+    const sourceText = "Composer bar send source";
+    await send(a.page, sourceText);
+    const row = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText(sourceText) });
+    await expect(row).toBeVisible();
+    const banner = a.page.getByTestId("reply-banner");
+    const input = a.page.getByTestId("message-input");
+    const head = a.page.locator(".conversation-head");
+    const composerBarFlag = () =>
+      a.page.evaluate(() => history.state?.composerBar === true);
+
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(banner).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(true);
+    await input.fill("Composer bar reply sent");
+    await a.page.getByTestId("send-message").click();
+    await expect(banner).toHaveCount(0);
+    await expect.poll(composerBarFlag).toBe(false);
+    await a.page.goBack();
+    await expect(a.page.getByTestId("chat-list")).toBeVisible();
+    await expect(head).toHaveCount(0);
+
+    await openChat(a.page, bob.id);
+    await expect(row).toBeVisible();
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-reply").click();
+    await expect(banner).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(true);
+    await row.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    const selectionBar = a.page.getByTestId("selection-bar");
+    await expect(selectionBar).toBeVisible();
+    await expect(banner).toBeVisible();
+    await a.page.getByTestId("selection-delete").click();
+    await expect(selectionBar).toHaveCount(0);
+    const confirmation = a.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(true);
+    await a.page.goBack();
+    await expect(confirmation).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
+    await expect(head).toContainText(bob.id.slice(-10));
+    await expect(input).toBeVisible();
+    await expect.poll(composerBarFlag).toBe(false);
+  });
+
   test("touch disables text selection outside selection mode and enables it in mode", async ({
     browser,
   }) => {

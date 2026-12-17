@@ -39,7 +39,7 @@ function installWindow() {
 function makeWindow(
   stepBack = () => false,
   onClosed = vi.fn(),
-  key: "profile" | "forward" | "selection" = "profile",
+  key: "profile" | "forward" | "selection" | "composerBar" = "profile",
 ) {
   return {
     window: useHistoryWindow({ key, stepBack, onClosed }),
@@ -153,6 +153,20 @@ describe("useHistoryWindow", () => {
     window.open();
     expect(calls).toEqual(["pushState"]);
     expect(historyState).toEqual({ forward: true });
+    expect(window.isOpen()).toBe(true);
+    expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
+    expect(stepBack).toHaveBeenCalledTimes(1);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["pushState"]);
+    expect(window.isOpen()).toBe(false);
+  });
+
+  it("closes the composer bar window on popstate without an internal step", () => {
+    const stepBack = vi.fn(() => false);
+    const { window, onClosed } = makeWindow(stepBack, vi.fn(), "composerBar");
+    window.open();
+    expect(calls).toEqual(["pushState"]);
+    expect(historyState).toEqual({ composerBar: true });
     expect(window.isOpen()).toBe(true);
     expect(window.handlePopState({ state: null } as PopStateEvent)).toBe(true);
     expect(stepBack).toHaveBeenCalledTimes(1);
