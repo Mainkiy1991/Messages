@@ -33,6 +33,7 @@ import {
   messageDeletedSchema,
   messageUpdatedSchema,
   messagesErasedSchema,
+  messagesHiddenSchema,
   profileUpdatedSchema,
   registerWebSocket,
 } from "./ws.js";
@@ -180,12 +181,27 @@ const base64Schema = z
 const updateMessageBodySchema = z
   .object({ ciphertext: base64Schema, senderCopy: base64Schema })
   .strict();
+const hideMessagesBodySchema = z
+  .object({
+    ids: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(100)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .strict();
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const eraseMessageSql = `UPDATE messages
   SET ciphertext='', sender_copy='', deleted_at=now(), change_seq=nextval('messages_change_seq')`;
+const hideMessagesSql = `UPDATE messages
+  SET ciphertext='', recipient_deleted_at=now(), change_seq=nextval('messages_change_seq')
+  WHERE id=ANY($1::uuid[]) AND recipient_id=$2 AND sender_id<>recipient_id
+    AND deleted_at IS NULL AND recipient_deleted_at IS NULL
+  RETURNING id, change_seq::text AS "changeSeq"`;
 const updateMessageSql = `UPDATE messages
-  SET ciphertext=$3, sender_copy=$4, change_seq=nextval('messages_change_seq')`;
+  SET ciphertext = CASE WHEN recipient_deleted_at IS NULL THEN $3 ELSE '' END,
+      sender_copy=$4, change_seq=nextval('messages_change_seq')`;
 const clearConversationSql = `WITH maximum AS (
    SELECT max(seq::bigint) AS seq FROM messages
    WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)
@@ -897,6 +913,7 @@ export async function buildApp(options: {
            ON c.user_id=$1 AND c.peer_id=CASE WHEN m.sender_id=$1 THEN m.recipient_id ELSE m.sender_id END
          WHERE (m.sender_id=$1 OR m.recipient_id=$1)
            AND m.seq::bigint > COALESCE(c.cleared_before_seq, 0::bigint)
+           AND NOT (m.recipient_id=$1 AND m.sender_id<>$1 AND m.recipient_deleted_at IS NOT NULL)
          GROUP BY CASE WHEN m.sender_id=$1 THEN m.recipient_id ELSE m.sender_id END
        ), empty_cleared_conversations AS (
          SELECT c.peer_id, c.cleared_before_seq AS last_seq, c.updated_at AS last_created_at,
@@ -908,6 +925,7 @@ export async function buildApp(options: {
              WHERE ((m.sender_id=$1 AND m.recipient_id=c.peer_id)
                  OR (m.sender_id=c.peer_id AND m.recipient_id=$1))
                AND m.seq::bigint > c.cleared_before_seq
+               AND NOT (m.recipient_id=$1 AND m.sender_id<>$1 AND m.recipient_deleted_at IS NOT NULL)
            )
        ), conversations AS (
          SELECT * FROM visible_conversations
@@ -925,6 +943,7 @@ export async function buildApp(options: {
                    AND u.sender_id=conversations.peer_id
                    AND u.sender_id<>$1
                    AND u.deleted_at IS NULL
+                   AND u.recipient_deleted_at IS NULL
                    AND u.seq::bigint > GREATEST(
                      COALESCE((SELECT rm.read_up_to_seq FROM read_markers rm
                                WHERE rm.reader_id=$1 AND rm.peer_id=conversations.peer_id), 0::bigint),
@@ -1044,6 +1063,39 @@ export async function buildApp(options: {
       return { erased: erasedRows.length, clearedBeforeSeq };
     },
   );
+  app.post(
+    "/messages/hide",
+    {
+      preHandler: authenticate,
+      bodyLimit: 8 * 1024,
+      config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      const parsed = hideMessagesBodySchema.safeParse(request.body);
+      if (!parsed.success)
+        return reply.code(400).send({ error: "invalid_request" });
+      const updated = await pool.query<{ id: string; changeSeq: string }>(
+        hideMessagesSql,
+        [parsed.data.ids, request.userId],
+      );
+      let changeSeq: string | null = null;
+      for (const row of updated.rows) {
+        if (changeSeq === null || BigInt(row.changeSeq) > BigInt(changeSeq))
+          changeSeq = row.changeSeq;
+      }
+      if (changeSeq !== null) {
+        messageHub.sendToUser(
+          request.userId!,
+          messagesHiddenSchema.parse({
+            type: "messages_hidden",
+            ids: updated.rows.map((row) => row.id),
+            changeSeq,
+          }),
+        );
+      }
+      return { hidden: updated.rowCount ?? 0, changeSeq };
+    },
+  );
   app.delete<{
     Params: { id: string };
   }>(
@@ -1117,10 +1169,12 @@ export async function buildApp(options: {
         seq: string;
         recipient_id: string;
         changeSeq: string;
+        recipientDeleted: boolean;
       }>(
         `${updateMessageSql}
          WHERE id=$1 AND sender_id=$2 AND deleted_at IS NULL
-         RETURNING id, seq::text AS seq, recipient_id, change_seq::text AS "changeSeq"`,
+         RETURNING id, seq::text AS seq, recipient_id, change_seq::text AS "changeSeq",
+                   recipient_deleted_at IS NOT NULL AS "recipientDeleted"`,
         [request.params.id, request.userId, ciphertext, senderCopy],
       );
       if (!updated.rowCount) {
@@ -1140,7 +1194,7 @@ export async function buildApp(options: {
         seq: row.seq,
         changeSeq: row.changeSeq,
       };
-      if (row.recipient_id !== request.userId) {
+      if (row.recipient_id !== request.userId && !row.recipientDeleted) {
         messageHub.sendToUser(
           row.recipient_id,
           messageUpdatedSchema.parse({ ...base, payload: ciphertext }),
@@ -1176,9 +1230,14 @@ export async function buildApp(options: {
       const forward = !!after;
       const rows = await pool.query(
         `SELECT id, seq::text AS seq, sender_id, client_msg_id AS "clientMsgId",
-                CASE WHEN sender_id=$1 THEN sender_copy ELSE ciphertext END AS payload,
+                CASE WHEN sender_id=$1 THEN sender_copy
+                     WHEN recipient_id=$1 AND recipient_deleted_at IS NOT NULL THEN ''
+                     ELSE ciphertext END AS payload,
                 created_at AS "createdAt", delivered_at AS "deliveredAt",
-                change_seq::text AS "changeSeq", deleted_at IS NOT NULL AS deleted
+                change_seq::text AS "changeSeq",
+                (deleted_at IS NOT NULL
+                  OR (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL)) AS deleted,
+                (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL) AS hidden
          FROM messages WHERE ((sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1))
            AND seq::bigint > COALESCE(
              (SELECT cleared_before_seq FROM conversation_clears WHERE user_id=$1 AND peer_id=$2),
@@ -1210,6 +1269,7 @@ export async function buildApp(options: {
         deliveredAt: row.deliveredAt,
         changeSeq: row.changeSeq,
         deleted: row.deleted,
+        hidden: row.hidden,
       }));
       const marker = await pool.query<{ readUpToSeq: string }>(
         `SELECT read_up_to_seq::text AS "readUpToSeq" FROM read_markers
