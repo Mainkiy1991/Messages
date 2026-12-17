@@ -6257,6 +6257,101 @@ suite("server authentication (PostgreSQL)", () => {
         }),
       );
     });
+
+    const conversationFor = async (token: string, peerId: string) =>
+      (
+        (
+          await app.inject({
+            method: "GET",
+            url: "/conversations",
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).json().conversations as Array<{
+          peerId: string;
+          unreadCount: number;
+          lastChangeSeq: string;
+        }>
+      ).find((item) => item.peerId === peerId);
+
+    it("keeps the chat and lastChangeSeq when the recipient hides one of two unread messages", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg=='),($1,$2,$4,'Yw==','ZA==') RETURNING id`,
+        [alice.userId, bob.userId, randomId(), randomId()],
+      );
+      const before = await conversationFor(bob.token, alice.userId);
+      expect(before?.unreadCount).toBe(2);
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [inserted.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const changeSeq = hidden.json().changeSeq as string;
+      const after = await conversationFor(bob.token, alice.userId);
+      expect(after).toMatchObject({ peerId: alice.userId, unreadCount: 1 });
+      expect(after?.lastChangeSeq).toBe(changeSeq);
+      expect(BigInt(after!.lastChangeSeq)).toBeGreaterThan(
+        BigInt(before!.lastChangeSeq),
+      );
+    });
+
+    it("keeps a chat whose incoming messages are all hidden with zero unread", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [inserted.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const conversation = await conversationFor(bob.token, alice.userId);
+      expect(conversation).toMatchObject({
+        peerId: alice.userId,
+        unreadCount: 0,
+        lastChangeSeq: hidden.json().changeSeq,
+      });
+    });
+
+    it("keeps the sender chat and unread count and raises lastChangeSeq after hiding", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const mine = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      await pool!.query(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Yw==','ZA==')`,
+        [bob.userId, alice.userId, randomId()],
+      );
+      const before = await conversationFor(alice.token, bob.userId);
+      expect(before?.unreadCount).toBe(1);
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [mine.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const changeSeq = hidden.json().changeSeq as string;
+      const after = await conversationFor(alice.token, bob.userId);
+      expect(after).toMatchObject({ peerId: bob.userId, unreadCount: 1 });
+      expect(after?.lastChangeSeq).toBe(changeSeq);
+      expect(BigInt(after!.lastChangeSeq)).toBeGreaterThan(
+        BigInt(before!.lastChangeSeq),
+      );
+    });
   });
 
   it("registers a device and exposes it as the current decrypted label", async () => {
