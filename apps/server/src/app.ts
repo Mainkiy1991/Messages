@@ -1237,7 +1237,7 @@ export async function buildApp(options: {
                 change_seq::text AS "changeSeq",
                 (deleted_at IS NOT NULL
                   OR (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL)) AS deleted,
-                false AS hidden
+                (recipient_id=$1 AND sender_id<>$1 AND recipient_deleted_at IS NOT NULL) AS hidden
          FROM messages WHERE ((sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1))
            AND seq::bigint > COALESCE(
              (SELECT cleared_before_seq FROM conversation_clears WHERE user_id=$1 AND peer_id=$2),

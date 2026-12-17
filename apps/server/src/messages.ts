@@ -41,7 +41,6 @@ export function createMessageHub(pool: Pool, batchSize = 200): MessageHub {
               sender_copy, created_at, delivered_at, deleted_at
        FROM messages
        WHERE recipient_id=$1 AND delivered_at IS NULL
-         AND recipient_deleted_at IS NULL
          AND seq::bigint > COALESCE(
            (SELECT cleared_before_seq FROM conversation_clears
             WHERE user_id=$1 AND peer_id=messages.sender_id),
