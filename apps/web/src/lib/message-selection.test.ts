@@ -101,34 +101,94 @@ describe("joinSelectedTexts", () => {
 });
 
 describe("selectionActions", () => {
-  it("offers all four actions for one own delivered message", () => {
+  it("offers all actions for one own delivered message", () => {
     const messages = [actionMessage("a", "out")];
     expect(
       selectionActions(messages, ["a"], { userId: "me", editState: false }),
-    ).toEqual({ reply: true, edit: true, delete: true, copy: true });
+    ).toEqual({
+      reply: true,
+      edit: true,
+      delete: true,
+      copy: true,
+      forward: true,
+    });
   });
 
-  it("offers reply and copy only for one foreign message", () => {
+  it("offers reply, copy and forward for one foreign message", () => {
     const messages = [actionMessage("a", "in")];
     expect(
       selectionActions(messages, ["a"], { userId: "me", editState: false }),
-    ).toEqual({ reply: true, edit: false, delete: false, copy: true });
+    ).toEqual({
+      reply: true,
+      edit: false,
+      delete: false,
+      copy: true,
+      forward: true,
+    });
   });
 
-  it("offers copy only when two messages are selected", () => {
+  it("offers copy and forward when several messages are selected", () => {
     const messages = [actionMessage("a", "out"), actionMessage("b", "out")];
     expect(
       selectionActions(messages, ["a", "b"], {
         userId: "me",
         editState: false,
       }),
-    ).toEqual({ reply: false, edit: false, delete: false, copy: true });
+    ).toEqual({
+      reply: false,
+      edit: false,
+      delete: false,
+      copy: true,
+      forward: true,
+    });
   });
 
   it("hides edit and delete while another edit is in progress", () => {
     const messages = [actionMessage("a", "out")];
     expect(
       selectionActions(messages, ["a"], { userId: "me", editState: true }),
-    ).toEqual({ reply: true, edit: false, delete: false, copy: true });
+    ).toEqual({
+      reply: true,
+      edit: false,
+      delete: false,
+      copy: true,
+      forward: true,
+    });
+  });
+
+  it("allows forward for exactly thirty selected messages but not thirty one", () => {
+    const thirty = Array.from({ length: 30 }, (_, index) =>
+      actionMessage(`m${index}`, "out"),
+    );
+    const idsThirty = thirty.map((message) => message.id);
+    expect(
+      selectionActions(thirty, idsThirty, {
+        userId: "me",
+        editState: false,
+      }).forward,
+    ).toBe(true);
+    const thirtyOne = [...thirty, actionMessage("m30", "out")];
+    expect(
+      selectionActions(thirtyOne, [...idsThirty, "m30"], {
+        userId: "me",
+        editState: false,
+      }).forward,
+    ).toBe(false);
+  });
+
+  it("disables forward when at least one selected message cannot be forwarded", () => {
+    for (const blocked of [
+      actionMessage("b", "out", { deleted: true }),
+      actionMessage("b", "in", { decryptFailed: true }),
+      actionMessage("b", "out", { text: "   " }),
+    ]) {
+      const messages = [actionMessage("a", "out"), blocked];
+      expect(
+        selectionActions(messages, ["a", "b"], {
+          userId: "me",
+          editState: false,
+        }).forward,
+      ).toBe(false);
+    }
   });
 });

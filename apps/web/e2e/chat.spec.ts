@@ -3342,6 +3342,148 @@ test.describe("real browser chat", () => {
     });
   });
 
+  test("forwards several selected messages in feed order to Saved messages", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser, {
+      viewport: { width: 360, height: 800 },
+    });
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+
+    await send(a.page, "Forward many first");
+    const bFirstRow = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Forward many first") });
+    await expect(bFirstRow).toBeVisible();
+    await send(b.page, "Forward many second");
+    await send(a.page, "Forward many third");
+
+    const firstRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Forward many first") });
+    const secondRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Forward many second") });
+    const thirdRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Forward many third") });
+    await expect(firstRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+    await expect(thirdRow).toBeVisible();
+
+    await secondRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    const bar = a.page.getByTestId("selection-bar");
+    await expect(bar).toBeVisible();
+    await firstRow.getByTestId("message").click();
+    await thirdRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 3",
+    );
+    const forwardButton = a.page.getByTestId("selection-forward");
+    await expect(forwardButton).toBeVisible();
+    await expect(forwardButton).toHaveAttribute("aria-label", "Forward");
+    await forwardButton.click();
+    await expect(bar).toHaveCount(0);
+
+    const dialog = a.page.getByTestId("forward-window");
+    await expect(dialog).toBeVisible();
+    await dialog
+      .locator(`[data-testid="forward-target"][data-peer-id="${alice.id}"]`)
+      .click();
+    await expect(dialog).toHaveCount(0);
+    await expect(a.page.getByTestId("saved-chat-title")).toBeVisible();
+
+    const forwardedRows = a.page.getByTestId("message-row").filter({
+      has: a.page.getByTestId("message-forwarded"),
+    });
+    await expect(forwardedRows).toHaveCount(3);
+    await expect(forwardedRows.nth(0)).toContainText("Forward many first");
+    await expect(forwardedRows.nth(1)).toContainText("Forward many second");
+    await expect(forwardedRows.nth(2)).toContainText("Forward many third");
+    for (let index = 0; index < 3; index++) {
+      await expect(
+        forwardedRows.nth(index).getByTestId("message-forwarded"),
+      ).toHaveText("Forwarded");
+    }
+
+    await a.page.waitForFunction(
+      (peerId) => history.state?.chat === peerId,
+      alice.id,
+    );
+    expect(
+      await a.page.evaluate(() => ({
+        selection: Object.hasOwn(history.state ?? {}, "selection"),
+        forward: Object.hasOwn(history.state ?? {}, "forward"),
+        composerBar: Object.hasOwn(history.state ?? {}, "composerBar"),
+      })),
+    ).toEqual({ selection: false, forward: false, composerBar: false });
+
+    await a.page.goBack();
+    await expect(a.page.locator(".conversation-head")).toContainText(
+      bob.id.slice(-10),
+    );
+    await expect(firstRow).toBeVisible();
+  });
+
+  test("phone Back from the selection forward window closes only the window", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser, {
+      viewport: { width: 360, height: 800 },
+    });
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Selection forward back first");
+    await send(a.page, "Selection forward back second");
+    const firstRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection forward back first") });
+    const secondRow = a.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Selection forward back second") });
+    await expect(firstRow).toBeVisible();
+    await expect(secondRow).toBeVisible();
+
+    await firstRow.getByTestId("message").click();
+    await a.page.getByTestId("message-menu-select").click();
+    const bar = a.page.getByTestId("selection-bar");
+    await expect(bar).toBeVisible();
+    await secondRow.getByTestId("message").click();
+    await expect(a.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await a.page.getByTestId("selection-forward").click();
+    const dialog = a.page.getByTestId("forward-window");
+    await expect(dialog).toBeVisible();
+    await expect(bar).toHaveCount(0);
+
+    await a.page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(bar).toHaveCount(0);
+    await expect(a.page.locator(".conversation-head")).toContainText(
+      bob.id.slice(-10),
+    );
+    await expect(a.page.getByTestId("message-input")).toBeVisible();
+    await expect
+      .poll(() =>
+        a.page.evaluate(() => ({
+          selection: Object.hasOwn(history.state ?? {}, "selection"),
+          forward: Object.hasOwn(history.state ?? {}, "forward"),
+          composerBar: Object.hasOwn(history.state ?? {}, "composerBar"),
+        })),
+      )
+      .toEqual({ selection: false, forward: false, composerBar: false });
+  });
+
   test("long press selects a message and tapping toggles selection until empty", async ({
     browser,
   }) => {

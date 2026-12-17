@@ -264,6 +264,9 @@ export const strings = {
     forwardTitle: "Переслать в…",
     forwarded: "Переслано",
     forwardClose: "Закрыть",
+    forwardLimit: "Не больше 30 сообщений за раз",
+    forwardedPartial: (sent: number, total: number) =>
+      `Переслано ${sent} из ${total}`,
     selectAction: "Выбрать",
     selectedCount: (count: number) => `Выбрано ${count}`,
     selectCancel: "Отменить выбор",
@@ -612,6 +615,9 @@ export const strings = {
     forwardTitle: "Forward to…",
     forwarded: "Forwarded",
     forwardClose: "Close",
+    forwardLimit: "No more than 30 messages at a time",
+    forwardedPartial: (sent: number, total: number) =>
+      `Forwarded ${sent} of ${total}`,
     selectAction: "Select",
     selectedCount: (count: number) => `Selected ${count}`,
     selectCancel: "Cancel selection",
@@ -964,6 +970,9 @@ export const strings = {
     forwardTitle: "Переслати до…",
     forwarded: "Переслано",
     forwardClose: "Закрити",
+    forwardLimit: "Не більше 30 повідомлень за раз",
+    forwardedPartial: (sent: number, total: number) =>
+      `Переслано ${sent} з ${total}`,
     selectAction: "Вибрати",
     selectedCount: (count: number) => `Вибрано ${count}`,
     selectCancel: "Скасувати вибір",

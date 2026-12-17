@@ -33,7 +33,11 @@ import { nextFabState } from "./lib/fab-visibility.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
 import { canForward, canReplyTo, makeReplyPreview } from "./lib/reply.js";
-import { forwardMessage } from "./lib/forward.js";
+import {
+  FORWARD_MAX_MESSAGES,
+  forwardMessages,
+  type ForwardableMessage,
+} from "./lib/forward.js";
 import {
   isSelectable,
   joinSelectedTexts,
@@ -244,7 +248,9 @@ function App() {
     message: ChatMessage;
     position: MessageMenuPosition;
   } | null>(null);
-  const [forwardSource, setForwardSource] = useState<ChatMessage | null>(null);
+  const [forwardSource, setForwardSource] = useState<
+    ForwardableMessage[] | null
+  >(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionTextReady, setSelectionTextReady] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -350,8 +356,9 @@ function App() {
   const contactsStepBackRef = useRef<(() => boolean) | null>(null);
   const longPressHandlersRef = useRef(new Map<string, LongPressHandlers>());
   const chatPointerTypesRef = useRef(new Map<string, string>());
-  const pendingForwardRef = useRef<ChatMessage | null>(null);
+  const pendingForwardRef = useRef<ForwardableMessage[] | null>(null);
   const forwardClosingRef = useRef(false);
+  const forwardBusyRef = useRef(false);
   const pendingSelectRef = useRef<ChatMessage | null>(null);
   const pendingBarRef = useRef(false);
   const messageLongPressHandlersRef = useRef(
@@ -421,6 +428,15 @@ function App() {
     onClosed: () => {
       setSelectionMode(false);
       setSelectedIds([]);
+      const pending = pendingForwardRef.current;
+      pendingForwardRef.current = null;
+      if (pending) {
+        if (!forwardBusyRef.current) {
+          forwardWindow.open();
+          setForwardSource(pending);
+        }
+        return;
+      }
       if (!pendingBarRef.current) return;
       pendingBarRef.current = false;
       composerBarWindow.open();
@@ -437,8 +453,10 @@ function App() {
       pendingForwardRef.current = null;
       if (pending) {
         dismissSelectionForWindow();
-        forwardWindow.open();
-        setForwardSource(pending);
+        if (!forwardBusyRef.current) {
+          forwardWindow.open();
+          setForwardSource(pending);
+        }
         return;
       }
       const pendingSelect = pendingSelectRef.current;
@@ -509,6 +527,21 @@ function App() {
       joinSelectedTexts(activeMessages, selectedIds),
     );
     if (copied) closeSelection();
+  }
+
+  function beginForwardSelection() {
+    if (!selectionActionState.forward) return;
+    const selected = new Set(selectedIds);
+    const sources = activeMessages
+      .filter((message) => selected.has(message.id) && isSelectable(message))
+      .map((message) => ({
+        text: message.text,
+        deleted: message.deleted,
+        decryptFailed: message.decryptFailed,
+      }));
+    if (sources.length === 0) return;
+    pendingForwardRef.current = sources;
+    closeSelection();
   }
 
   /* Picking a target switches the chat before the window entry is popped. */
@@ -796,6 +829,7 @@ function App() {
     setNewChatView(null);
     forwardWindow.reset();
     forwardClosingRef.current = false;
+    forwardBusyRef.current = false;
     pendingForwardRef.current = null;
     setForwardSource(null);
     selectionWindow.reset();
@@ -1081,6 +1115,7 @@ function App() {
     setNewChatView(null);
     forwardWindow.reset();
     forwardClosingRef.current = false;
+    forwardBusyRef.current = false;
     pendingForwardRef.current = null;
     setForwardSource(null);
     selectionWindow.reset();
@@ -1157,6 +1192,7 @@ function App() {
     userId,
     editState: Boolean(editState),
   });
+  const selectionOverForwardLimit = selectedIds.length > FORWARD_MAX_MESSAGES;
   const singleSelectedMessage =
     selectedIds.length === 1
       ? (activeMessages.find((message) => message.id === selectedIds[0]) ??
@@ -1793,6 +1829,7 @@ function App() {
             setNewChatView(null);
             forwardWindow.reset();
             forwardClosingRef.current = false;
+            forwardBusyRef.current = false;
             pendingForwardRef.current = null;
             setForwardSource(null);
             selectionWindow.reset();
@@ -1946,14 +1983,29 @@ function App() {
   }
 
   async function forwardTo(peerId: string) {
-    const source = forwardSource;
+    const sources = forwardSource;
     const controller = controllerRef.current;
+    if (
+      forwardBusyRef.current ||
+      !sources ||
+      sources.length === 0 ||
+      !controller
+    )
+      return;
+    forwardBusyRef.current = true;
     forwardClosingRef.current = true;
     forwardWindow.close();
-    if (!source || !controller) return;
-    await forwardMessage(controller, peerId, source);
-    const error = controller.getSnapshot().error;
-    setComposerError(error ? errorText(error) : "");
+    try {
+      const result = await forwardMessages(controller, peerId, sources);
+      if (result.sent < result.total) {
+        setComposerError(t.forwardedPartial(result.sent, result.total));
+      } else {
+        const error = controller.getSnapshot().error;
+        setComposerError(error ? errorText(error) : "");
+      }
+    } finally {
+      forwardBusyRef.current = false;
+    }
   }
 
   function closeMessageMenu() {
@@ -3065,6 +3117,24 @@ function App() {
                               <MessageMenuIcon item="reply" />
                             </button>
                           )}
+                          {(selectionActionState.forward ||
+                            selectionOverForwardLimit) && (
+                            <button
+                              type="button"
+                              className="text-button selection-action"
+                              data-testid="selection-forward"
+                              aria-label={t.forwardAction}
+                              title={
+                                selectionActionState.forward
+                                  ? t.forwardAction
+                                  : t.forwardLimit
+                              }
+                              disabled={!selectionActionState.forward}
+                              onClick={beginForwardSelection}
+                            >
+                              <MessageMenuIcon item="forward" />
+                            </button>
+                          )}
                           {selectionActionState.edit && (
                             <button
                               type="button"
@@ -3923,7 +3993,7 @@ function App() {
                   const message = messageMenu.message;
                   if (item === "forward") {
                     /* The window open waits for the menu entry to be popped. */
-                    pendingForwardRef.current = message;
+                    pendingForwardRef.current = [message];
                     closeMessageMenu();
                     return;
                   }

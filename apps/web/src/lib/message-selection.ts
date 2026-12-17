@@ -1,7 +1,8 @@
 import type { ChatMessage } from "./chat-controller.js";
+import { FORWARD_MAX_MESSAGES } from "./forward.js";
 import { canDeleteMessage } from "./message-delete.js";
 import { canEditMessage } from "./message-edit.js";
-import { canReplyTo } from "./reply.js";
+import { canForward, canReplyTo } from "./reply.js";
 
 export type SelectionMessage = {
   id: string;
@@ -21,6 +22,7 @@ export type SelectionActions = {
   edit: boolean;
   delete: boolean;
   copy: boolean;
+  forward: boolean;
 };
 
 export function isSelectable(message: SelectionMessage): boolean {
@@ -70,5 +72,9 @@ export function selectionActions(
       single !== null && !ctx.editState && canEditMessage(single, ctx.userId),
     delete: single !== null && !ctx.editState && canDeleteMessage(single),
     copy: true,
+    forward:
+      selected.length > 0 &&
+      selected.length <= FORWARD_MAX_MESSAGES &&
+      selected.every((message) => canForward(message)),
   };
 }
