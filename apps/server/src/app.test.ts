@@ -169,6 +169,17 @@ suite("server authentication (PostgreSQL)", () => {
         "utf8",
       ),
     );
+    await pool!.query(
+      await readFile(
+        join(
+          import.meta.dirname,
+          "..",
+          "migrations",
+          "015_recipient_deleted.sql",
+        ),
+        "utf8",
+      ),
+    );
     app = await buildApp({
       databaseUrl: databaseUrl!,
       now: () => clock,
@@ -4896,6 +4907,7 @@ suite("server authentication (PostgreSQL)", () => {
       deliveredAt: null,
       changeSeq: change,
       deleted: true,
+      hidden: false,
     });
     expect(
       peerMessages.find((message) => message.id === erasedId),
@@ -5879,6 +5891,467 @@ suite("server authentication (PostgreSQL)", () => {
       headers: { authorization: `Bearer ${alice.token}` },
     });
     expect(upToDate.json().messages).toEqual([]);
+  });
+
+  describe("recipient hidden messages", () => {
+    it("hides an incoming message for the recipient and keeps the sender copy", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Y2lwaGVy','Y29weQ==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const id = inserted.rows[0]!.id;
+      const response = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [id] },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as {
+        hidden: number;
+        changeSeq: string | null;
+      };
+      expect(body.hidden).toBe(1);
+      expect(body.changeSeq).toEqual(expect.any(String));
+      const row = (
+        await pool!.query<{
+          ciphertext: string;
+          sender_copy: string;
+          recipient_deleted_at: Date | null;
+          deleted_at: Date | null;
+          change_seq: string;
+        }>(
+          `SELECT ciphertext, sender_copy, recipient_deleted_at, deleted_at,
+                  change_seq::text AS change_seq
+           FROM messages WHERE id=$1`,
+          [id],
+        )
+      ).rows[0]!;
+      expect(row.ciphertext).toBe("");
+      expect(row.sender_copy).toBe("Y29weQ==");
+      expect(row.recipient_deleted_at).not.toBeNull();
+      expect(row.deleted_at).toBeNull();
+      expect(row.change_seq).toBe(body.changeSeq);
+      const recipientHistory = await app.inject({
+        method: "GET",
+        url: `/history/${alice.userId}`,
+        headers: { authorization: `Bearer ${bob.token}` },
+      });
+      expect(recipientHistory.json().messages).toContainEqual(
+        expect.objectContaining({
+          id,
+          hidden: true,
+          deleted: true,
+          payload: "",
+          changeSeq: body.changeSeq,
+        }),
+      );
+      const senderHistory = await app.inject({
+        method: "GET",
+        url: `/history/${bob.userId}`,
+        headers: { authorization: `Bearer ${alice.token}` },
+      });
+      expect(senderHistory.json().messages).toContainEqual(
+        expect.objectContaining({
+          id,
+          hidden: false,
+          deleted: false,
+          payload: "Y29weQ==",
+        }),
+      );
+    });
+
+    it("ignores foreign, own, unknown, repeated and Favorites rows", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const carol = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Y2lwaGVy','Y29weQ==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const id = inserted.rows[0]!.id;
+      const note = (
+        await pool!.query<{ id: string }>(
+          `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+           VALUES($1,$1,$2,'bm90ZQ==','bm90ZS1jb3B5') RETURNING id`,
+          [alice.userId, randomId()],
+        )
+      ).rows[0]!.id;
+      const intact = async (messageId: string) =>
+        (
+          await pool!.query<{
+            ciphertext: string;
+            recipient_deleted_at: Date | null;
+            change_seq: string | null;
+          }>(
+            `SELECT ciphertext, recipient_deleted_at, change_seq::text AS change_seq
+             FROM messages WHERE id=$1`,
+            [messageId],
+          )
+        ).rows[0]!;
+      const hide = (token: string, ids: string[]) =>
+        app.inject({
+          method: "POST",
+          url: "/messages/hide",
+          headers: { authorization: `Bearer ${token}` },
+          payload: { ids },
+        });
+      const sender = await hide(alice.token, [id]);
+      expect(sender.statusCode).toBe(200);
+      expect(sender.json()).toEqual({ hidden: 0, changeSeq: null });
+      expect(await intact(id)).toEqual({
+        ciphertext: "Y2lwaGVy",
+        recipient_deleted_at: null,
+        change_seq: null,
+      });
+      const third = await hide(carol.token, [id]);
+      expect(third.json()).toEqual({ hidden: 0, changeSeq: null });
+      const unknown = await hide(bob.token, [randomUUID()]);
+      expect(unknown.statusCode).toBe(200);
+      expect(unknown.json()).toEqual({ hidden: 0, changeSeq: null });
+      const favorites = await hide(alice.token, [note]);
+      expect(favorites.json()).toEqual({ hidden: 0, changeSeq: null });
+      expect(await intact(note)).toEqual({
+        ciphertext: "bm90ZQ==",
+        recipient_deleted_at: null,
+        change_seq: null,
+      });
+      const hidden = await hide(bob.token, [id]);
+      expect(hidden.statusCode).toBe(200);
+      expect(hidden.json()).toEqual({
+        hidden: 1,
+        changeSeq: expect.any(String),
+      });
+      const repeat = await hide(bob.token, [id]);
+      expect(repeat.json()).toEqual({ hidden: 0, changeSeq: null });
+      const row = await intact(id);
+      expect(row.ciphertext).toBe("");
+      expect(row.recipient_deleted_at).not.toBeNull();
+      expect(row.change_seq).toBe(hidden.json().changeSeq);
+    });
+
+    it("does not resurrect a hidden recipient copy on a sender edit", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Y2lwaGVy','Y29weQ==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const id = inserted.rows[0]!.id;
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const url = await listen();
+      const sender = (await connectAuth(alice.token, url)).socket;
+      const recipient = (await connectAuth(bob.token, url)).socket;
+      const senderCopy = Buffer.from("copy-v2").toString("base64");
+      const senderUpdated = nextFrame(
+        sender,
+        (frame) => frame.type === "message_updated" && frame.id === id,
+      );
+      const edited = await app.inject({
+        method: "PUT",
+        url: `/messages/${id}`,
+        headers: { authorization: `Bearer ${alice.token}` },
+        payload: {
+          ciphertext: Buffer.from("cipher-v2").toString("base64"),
+          senderCopy,
+        },
+      });
+      expect(edited.statusCode).toBe(204);
+      expect(await senderUpdated).toMatchObject({
+        type: "message_updated",
+        id,
+        payload: senderCopy,
+      });
+      const pong = nextFrame(recipient, (frame) => frame.type === "pong");
+      sendFrame(recipient, { type: "ping" });
+      await pong;
+      expect(
+        (frameBuffers.get(recipient) ?? []).some(
+          (frame) => frame.type === "message_updated" && frame.id === id,
+        ),
+      ).toBe(false);
+      const stored = (
+        await pool!.query<{
+          ciphertext: string;
+          sender_copy: string;
+          recipient_deleted_at: Date | null;
+          deleted_at: Date | null;
+        }>(
+          `SELECT ciphertext, sender_copy, recipient_deleted_at, deleted_at
+           FROM messages WHERE id=$1`,
+          [id],
+        )
+      ).rows[0]!;
+      expect(stored.ciphertext).toBe("");
+      expect(stored.sender_copy).toBe(senderCopy);
+      expect(stored.recipient_deleted_at).not.toBeNull();
+      expect(stored.deleted_at).toBeNull();
+      const deleted = await app.inject({
+        method: "DELETE",
+        url: `/messages/${id}`,
+        headers: { authorization: `Bearer ${alice.token}` },
+      });
+      expect(deleted.statusCode).toBe(204);
+      sender.close();
+      recipient.close();
+    });
+
+    it("sends messages_hidden to every recipient socket and not to the sender", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const first = (await connectAuth(bob.token, url)).socket;
+      const second = (await connectAuth(bob.token, url)).socket;
+      const sender = (await connectAuth(alice.token, url)).socket;
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Y2lwaGVy','Y29weQ==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const id = inserted.rows[0]!.id;
+      const firstFrame = nextFrame(
+        first,
+        (frame) => frame.type === "messages_hidden",
+      );
+      const secondFrame = nextFrame(
+        second,
+        (frame) => frame.type === "messages_hidden",
+      );
+      const hide = () =>
+        app.inject({
+          method: "POST",
+          url: "/messages/hide",
+          headers: { authorization: `Bearer ${bob.token}` },
+          payload: { ids: [id] },
+        });
+      const response = await hide();
+      expect(response.statusCode).toBe(200);
+      const expected = {
+        type: "messages_hidden",
+        ids: [id],
+        changeSeq: response.json().changeSeq,
+      };
+      expect(await firstFrame).toEqual(expected);
+      expect(await secondFrame).toEqual(expected);
+      const senderPong = nextFrame(sender, (frame) => frame.type === "pong");
+      sendFrame(sender, { type: "ping" });
+      await senderPong;
+      expect(
+        (frameBuffers.get(sender) ?? []).some(
+          (frame) => frame.type === "messages_hidden",
+        ),
+      ).toBe(false);
+      const repeat = await hide();
+      expect(repeat.json()).toEqual({ hidden: 0, changeSeq: null });
+      const repeatPong = nextFrame(first, (frame) => frame.type === "pong");
+      sendFrame(first, { type: "ping" });
+      await repeatPong;
+      expect(
+        (frameBuffers.get(first) ?? []).some(
+          (frame) => frame.type === "messages_hidden",
+        ),
+      ).toBe(false);
+      first.close();
+      second.close();
+      sender.close();
+    });
+
+    it("does not deliver a hidden undelivered message to the recipient mailbox", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const url = await listen();
+      const sender = (await connectAuth(alice.token, url)).socket;
+      const clientMsgId = randomId();
+      const sent = nextFrame(
+        sender,
+        (frame) => frame.type === "sent" && frame.clientMsgId === clientMsgId,
+      );
+      sendFrame(sender, payload(bob.userId, clientMsgId));
+      const sentFrame = await sent;
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [String(sentFrame.id)] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      expect(hidden.json().hidden).toBe(1);
+      const recipient = (await connectAuth(bob.token, url)).socket;
+      const pong = nextFrame(recipient, (frame) => frame.type === "pong");
+      sendFrame(recipient, { type: "ping" });
+      await pong;
+      expect(
+        (frameBuffers.get(recipient) ?? []).some(
+          (frame) => frame.type === "message" && frame.id === sentFrame.id,
+        ),
+      ).toBe(false);
+      sender.close();
+      recipient.close();
+    });
+
+    it("validates hide requests and returns hidden rows through changedAfter", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Y2lwaGVy','Y29weQ==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const id = inserted.rows[0]!.id;
+      const headers = { authorization: `Bearer ${bob.token}` };
+      const invalidBodies = [
+        { ids: [] },
+        { ids: ["not-a-uuid"] },
+        { ids: Array.from({ length: 101 }, () => randomUUID()) },
+        { ids: [id, id] },
+        { ids: [id], extra: true },
+      ];
+      for (const body of invalidBodies) {
+        const response = await app.inject({
+          method: "POST",
+          url: "/messages/hide",
+          headers,
+          payload: body,
+        });
+        expect(response.statusCode).toBe(400);
+        expect(response.json()).toEqual({ error: "invalid_request" });
+      }
+      const unauthorized = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        payload: { ids: [id] },
+      });
+      expect(unauthorized.statusCode).toBe(401);
+      expect(unauthorized.json()).toEqual({ error: "unauthorized" });
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers,
+        payload: { ids: [id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const changed = await app.inject({
+        method: "GET",
+        url: `/history/${alice.userId}?changedAfter=0`,
+        headers,
+      });
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json().messages).toContainEqual(
+        expect.objectContaining({
+          id,
+          hidden: true,
+          deleted: true,
+          payload: "",
+          changeSeq: hidden.json().changeSeq,
+        }),
+      );
+    });
+
+    const conversationFor = async (token: string, peerId: string) =>
+      (
+        (
+          await app.inject({
+            method: "GET",
+            url: "/conversations",
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).json().conversations as Array<{
+          peerId: string;
+          unreadCount: number;
+          lastChangeSeq: string;
+        }>
+      ).find((item) => item.peerId === peerId);
+
+    it("keeps the chat and lastChangeSeq when the recipient hides one of two unread messages", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg=='),($1,$2,$4,'Yw==','ZA==') RETURNING id`,
+        [alice.userId, bob.userId, randomId(), randomId()],
+      );
+      const before = await conversationFor(bob.token, alice.userId);
+      expect(before?.unreadCount).toBe(2);
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [inserted.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const changeSeq = hidden.json().changeSeq as string;
+      const after = await conversationFor(bob.token, alice.userId);
+      expect(after).toMatchObject({ peerId: alice.userId, unreadCount: 1 });
+      expect(after?.lastChangeSeq).toBe(changeSeq);
+      expect(BigInt(after!.lastChangeSeq)).toBeGreaterThan(
+        BigInt(before!.lastChangeSeq),
+      );
+    });
+
+    it("keeps a chat whose incoming messages are all hidden with zero unread", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const inserted = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [inserted.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const conversation = await conversationFor(bob.token, alice.userId);
+      expect(conversation).toMatchObject({
+        peerId: alice.userId,
+        unreadCount: 0,
+        lastChangeSeq: hidden.json().changeSeq,
+      });
+    });
+
+    it("keeps the sender chat and unread count and raises lastChangeSeq after hiding", async () => {
+      const alice = await createAccount();
+      const bob = await createAccount();
+      const mine = await pool!.query<{ id: string }>(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'YQ==','Yg==') RETURNING id`,
+        [alice.userId, bob.userId, randomId()],
+      );
+      await pool!.query(
+        `INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy)
+         VALUES($1,$2,$3,'Yw==','ZA==')`,
+        [bob.userId, alice.userId, randomId()],
+      );
+      const before = await conversationFor(alice.token, bob.userId);
+      expect(before?.unreadCount).toBe(1);
+      const hidden = await app.inject({
+        method: "POST",
+        url: "/messages/hide",
+        headers: { authorization: `Bearer ${bob.token}` },
+        payload: { ids: [mine.rows[0]!.id] },
+      });
+      expect(hidden.statusCode).toBe(200);
+      const changeSeq = hidden.json().changeSeq as string;
+      const after = await conversationFor(alice.token, bob.userId);
+      expect(after).toMatchObject({ peerId: bob.userId, unreadCount: 1 });
+      expect(after?.lastChangeSeq).toBe(changeSeq);
+      expect(BigInt(after!.lastChangeSeq)).toBeGreaterThan(
+        BigInt(before!.lastChangeSeq),
+      );
+    });
   });
 
   it("registers a device and exposes it as the current decrypted label", async () => {

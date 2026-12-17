@@ -118,6 +118,13 @@ export const messageDeletedSchema = z
     changeSeq: sequenceValueSchema,
   })
   .strict();
+export const messagesHiddenSchema = z
+  .object({
+    type: z.literal("messages_hidden"),
+    ids: z.array(z.string().uuid()).min(1).max(100),
+    changeSeq: sequenceValueSchema,
+  })
+  .strict();
 export const messagesErasedSchema = z
   .object({
     type: z.literal("messages_erased"),
