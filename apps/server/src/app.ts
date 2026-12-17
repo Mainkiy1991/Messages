@@ -196,7 +196,7 @@ const eraseMessageSql = `UPDATE messages
   SET ciphertext='', sender_copy='', deleted_at=now(), change_seq=nextval('messages_change_seq')`;
 const hideMessagesSql = `UPDATE messages
   SET ciphertext='', recipient_deleted_at=now(), change_seq=nextval('messages_change_seq')
-  WHERE id=ANY($1::uuid[]) AND recipient_id=$2 AND sender_id<>recipient_id
+  WHERE id=ANY($1::uuid[]) AND recipient_id=$2
     AND deleted_at IS NULL AND recipient_deleted_at IS NULL
   RETURNING id, change_seq::text AS "changeSeq"`;
 const updateMessageSql = `UPDATE messages
