@@ -195,12 +195,13 @@ const uuidPattern =
 const eraseMessageSql = `UPDATE messages
   SET ciphertext='', sender_copy='', deleted_at=now(), change_seq=nextval('messages_change_seq')`;
 const hideMessagesSql = `UPDATE messages
-  SET ciphertext='', recipient_deleted_at=now(), change_seq=nextval('messages_change_seq')
+  SET ciphertext='', recipient_deleted_at=now()
   WHERE id=ANY($1::uuid[]) AND recipient_id=$2 AND sender_id<>recipient_id
     AND deleted_at IS NULL AND recipient_deleted_at IS NULL
   RETURNING id, change_seq::text AS "changeSeq"`;
 const updateMessageSql = `UPDATE messages
-  SET ciphertext=$3, sender_copy=$4, change_seq=nextval('messages_change_seq')`;
+  SET ciphertext = CASE WHEN recipient_deleted_at IS NULL THEN $3 ELSE '' END,
+      sender_copy=$4, change_seq=nextval('messages_change_seq')`;
 const clearConversationSql = `WITH maximum AS (
    SELECT max(seq::bigint) AS seq FROM messages
    WHERE (sender_id=$1 AND recipient_id=$2) OR (sender_id=$2 AND recipient_id=$1)
