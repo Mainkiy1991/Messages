@@ -353,6 +353,7 @@ function App() {
   const pendingForwardRef = useRef<ChatMessage | null>(null);
   const forwardClosingRef = useRef(false);
   const pendingSelectRef = useRef<ChatMessage | null>(null);
+  const pendingBarRef = useRef(false);
   const messageLongPressHandlersRef = useRef(
     new Map<string, LongPressHandlers>(),
   );
@@ -405,12 +406,24 @@ function App() {
       syncChatEntryAfterForward();
     },
   });
+  const composerBarWindow = useHistoryWindow({
+    key: "composerBar",
+    stepBack: () => false,
+    onClosed: () => {
+      setReplyDraft(null);
+      cancelEdit();
+      cancelDeleteMessage();
+    },
+  });
   const selectionWindow = useHistoryWindow({
     key: "selection",
     stepBack: () => false,
     onClosed: () => {
       setSelectionMode(false);
       setSelectedIds([]);
+      if (!pendingBarRef.current) return;
+      pendingBarRef.current = false;
+      composerBarWindow.open();
     },
   });
   const messageMenuWindow = useHistoryWindow({
@@ -430,11 +443,16 @@ function App() {
       }
       const pendingSelect = pendingSelectRef.current;
       pendingSelectRef.current = null;
-      if (!pendingSelect) return;
-      selectionWindow.open();
-      setSelectionMode(true);
-      setSelectionTextReady(selectionTextReadyOnEnter("menu"));
-      setSelectedIds([pendingSelect.id]);
+      if (pendingSelect) {
+        selectionWindow.open();
+        setSelectionMode(true);
+        setSelectionTextReady(selectionTextReadyOnEnter("menu"));
+        setSelectedIds([pendingSelect.id]);
+        return;
+      }
+      if (!pendingBarRef.current) return;
+      pendingBarRef.current = false;
+      composerBarWindow.open();
     },
   });
 
@@ -470,6 +488,15 @@ function App() {
       return;
     }
     selectionWindow.close();
+  }
+
+  function openComposerBar() {
+    if (composerBarWindow.isOpen()) return;
+    if (messageMenuWindow.isClosing() || selectionWindow.isClosing()) {
+      pendingBarRef.current = true;
+      return;
+    }
+    composerBarWindow.open();
   }
 
   function toggleMessageSelection(message: ChatMessage) {
@@ -775,6 +802,8 @@ function App() {
     pendingSelectRef.current = null;
     setSelectionMode(false);
     setSelectedIds([]);
+    composerBarWindow.reset();
+    pendingBarRef.current = false;
     setPhrase("");
     clearChatHistoryEntry();
     setScreen("home");
@@ -1058,6 +1087,8 @@ function App() {
     pendingSelectRef.current = null;
     setSelectionMode(false);
     setSelectedIds([]);
+    composerBarWindow.reset();
+    pendingBarRef.current = false;
     setPhrase("");
     setLogoutPhrase("");
     setLogoutError(false);
@@ -1225,6 +1256,7 @@ function App() {
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
       if (profileWindow.handlePopState(event)) return;
+      if (composerBarWindow.handlePopState(event)) return;
       const peerId = (event.state as { chat?: unknown } | null)?.chat;
       chatHistoryRef.current = false;
       if (typeof peerId === "string" && /^[0-9a-f]{64}$/u.test(peerId))
@@ -1241,6 +1273,7 @@ function App() {
       newChat?: unknown;
       forward?: unknown;
       selection?: unknown;
+      composerBar?: unknown;
       chat?: unknown;
     } | null;
     const forwardEntry =
@@ -1249,12 +1282,17 @@ function App() {
       !forwardClosingRef.current;
     const selectionEntry =
       selectionWindow.isOpen() && Boolean(state?.selection);
+    const composerBarEntry =
+      composerBarWindow.isOpen() &&
+      Boolean(state?.composerBar) &&
+      !composerBarWindow.isClosing();
     if (
       activePeer &&
       ((contactsWindow.isOpen() && state?.contacts) ||
         (newChatWindow.isOpen() && state?.newChat) ||
         forwardEntry ||
         selectionEntry ||
+        composerBarEntry ||
         (profileWindow.isOpen() &&
           state?.profile &&
           profileViewRef.current === "contacts" &&
@@ -1274,6 +1312,11 @@ function App() {
       if (selectionEntry) {
         selectionWindow.entryReplacedByChat();
         selectionWindow.close();
+      }
+      if (composerBarEntry) {
+        composerBarWindow.entryReplacedByChat();
+        composerBarWindow.close();
+        pendingBarRef.current = false;
       }
       if (profileWindow.isOpen()) {
         profileWindow.entryReplacedByChat();
@@ -1409,6 +1452,11 @@ function App() {
   useEffect(() => {
     setReplyDraft(null);
   }, [activePeer]);
+  useEffect(() => {
+    if (replyDraft || editState || deleteConfirmId) return;
+    if (!composerBarWindow.isOpen() || composerBarWindow.isClosing()) return;
+    composerBarWindow.close();
+  }, [replyDraft, editState, deleteConfirmId]);
   useEffect(() => {
     if (!replyDraft) return;
     const source = activeMessages.find(
@@ -1751,6 +1799,8 @@ function App() {
             pendingSelectRef.current = null;
             setSelectionMode(false);
             setSelectedIds([]);
+            composerBarWindow.reset();
+            pendingBarRef.current = false;
             showAuthScreen("welcome");
             setDeviceRevokedNotice(true);
           }
@@ -1871,6 +1921,7 @@ function App() {
     setDeleteError("");
     setDraft(message.text);
     setComposerError("");
+    openComposerBar();
     window.requestAnimationFrame(() => {
       resizeComposer();
     });
@@ -1891,6 +1942,7 @@ function App() {
           : peerDisplay(activePeer, chatState.contacts, chatState.peerProfiles)
               .label,
     });
+    openComposerBar();
   }
 
   async function forwardTo(peerId: string) {
@@ -2014,6 +2066,7 @@ function App() {
     setActiveEditId(null);
     setDeleteError("");
     setDeleteConfirmId(message.id);
+    openComposerBar();
   }
 
   function cancelDeleteMessage() {

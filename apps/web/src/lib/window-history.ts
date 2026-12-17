@@ -23,7 +23,8 @@ type HistoryWindowOptions = {
     | "profile"
     | "messageMenu"
     | "forward"
-    | "selection";
+    | "selection"
+    | "composerBar";
   stepBack: () => boolean;
   onClosed: () => void;
 };
@@ -52,6 +53,7 @@ export function useHistoryWindow({
 
   return {
     isOpen: () => openRef.current,
+    isClosing: () => closingRef.current,
     open() {
       if (openRef.current) return;
       window.history.pushState(
