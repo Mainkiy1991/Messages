@@ -198,7 +198,7 @@ const hideMessagesSql = `UPDATE messages
   SET ciphertext='', recipient_deleted_at=now(), change_seq=nextval('messages_change_seq')
   WHERE id=ANY($1::uuid[]) AND recipient_id=$2 AND sender_id<>recipient_id
     AND deleted_at IS NULL AND recipient_deleted_at IS NULL
-  RETURNING id, change_seq::text AS "changeSeq"`;
+  RETURNING id, sender_id, change_seq::text AS "changeSeq"`;
 const updateMessageSql = `UPDATE messages
   SET ciphertext = CASE WHEN recipient_deleted_at IS NULL THEN $3 ELSE '' END,
       sender_copy=$4, change_seq=nextval('messages_change_seq')`;
@@ -941,6 +941,7 @@ export async function buildApp(options: {
                    AND u.sender_id=conversations.peer_id
                    AND u.sender_id<>$1
                    AND u.deleted_at IS NULL
+                   AND u.recipient_deleted_at IS NULL
                    AND u.seq::bigint > GREATEST(
                      COALESCE((SELECT rm.read_up_to_seq FROM read_markers rm
                                WHERE rm.reader_id=$1 AND rm.peer_id=conversations.peer_id), 0::bigint),
@@ -1071,24 +1072,24 @@ export async function buildApp(options: {
       const parsed = hideMessagesBodySchema.safeParse(request.body);
       if (!parsed.success)
         return reply.code(400).send({ error: "invalid_request" });
-      const updated = await pool.query<{ id: string; changeSeq: string }>(
-        hideMessagesSql,
-        [parsed.data.ids, request.userId],
-      );
+      const updated = await pool.query<{
+        id: string;
+        sender_id: string;
+        changeSeq: string;
+      }>(hideMessagesSql, [parsed.data.ids, request.userId]);
       let changeSeq: string | null = null;
       for (const row of updated.rows) {
         if (changeSeq === null || BigInt(row.changeSeq) > BigInt(changeSeq))
           changeSeq = row.changeSeq;
       }
       if (changeSeq !== null) {
-        messageHub.sendToUser(
-          request.userId!,
-          messagesHiddenSchema.parse({
-            type: "messages_hidden",
-            ids: updated.rows.map((row) => row.id),
-            changeSeq,
-          }),
-        );
+        const frame = messagesHiddenSchema.parse({
+          type: "messages_hidden",
+          ids: updated.rows.map((row) => row.id),
+          changeSeq,
+        });
+        messageHub.sendToUser(request.userId!, frame);
+        messageHub.sendToUser(updated.rows[0]!.sender_id, frame);
       }
       return { hidden: updated.rowCount ?? 0, changeSeq };
     },
