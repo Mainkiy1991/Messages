@@ -114,6 +114,12 @@ import {
   type LongPressHandlers,
 } from "./lib/long-press.js";
 import {
+  messageRowBlocksContextMenu,
+  messageRowClickAction,
+  messageRowPointerDownPlan,
+  messageRowTargetsEmptyArea,
+} from "./lib/message-row.js";
+import {
   SELECTION_TEXT_READY_FALLBACK_MS,
   selectionTextLocked,
   selectionTextReadyOnEnter,
@@ -3584,80 +3590,117 @@ function App() {
                               undefined
                             }
                             onPointerDown={(event) => {
-                              if (event.target !== event.currentTarget) return;
-                              if (!isSelectable(message)) return;
+                              const plan = messageRowPointerDownPlan({
+                                emptyArea: messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                ),
+                                selectable: isSelectable(message),
+                                selectionMode,
+                              });
+                              if (!plan.trackPointer) return;
                               messagePointerTypesRef.current.set(
                                 message.id,
                                 event.pointerType,
                               );
-                              if (selectionMode) {
+                              if (plan.consumeSuppressedClick)
                                 messageLongPressHandlersFor(
                                   message.id,
                                 ).consumeSuppressedClick();
-                                return;
-                              }
-                              messageLongPressHandlersFor(
-                                message.id,
-                              ).onPointerDown(event);
+                              if (plan.startLongPress)
+                                messageLongPressHandlersFor(
+                                  message.id,
+                                ).onPointerDown(event);
                             }}
                             onPointerMove={(event) => {
-                              if (event.target !== event.currentTarget) return;
+                              if (
+                                !messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                )
+                              )
+                                return;
                               if (!isSelectable(message)) return;
                               messageLongPressHandlersFor(
                                 message.id,
                               ).onPointerMove(event);
                             }}
                             onPointerUp={(event) => {
-                              if (event.target !== event.currentTarget) return;
+                              if (
+                                !messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                )
+                              )
+                                return;
                               if (!isSelectable(message)) return;
                               messageLongPressHandlersFor(
                                 message.id,
                               ).onPointerUp(event);
                             }}
                             onPointerCancel={(event) => {
-                              if (event.target !== event.currentTarget) return;
+                              if (
+                                !messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                )
+                              )
+                                return;
                               if (!isSelectable(message)) return;
                               messageLongPressHandlersFor(
                                 message.id,
                               ).onPointerCancel(event);
                             }}
                             onContextMenu={(event) => {
-                              if (event.target !== event.currentTarget) return;
-                              if (!isSelectable(message)) return;
-                              if (selectionMode) return;
-                              const pointerType =
-                                messagePointerTypesRef.current.get(message.id);
                               if (
-                                pointerType === "touch" ||
-                                pointerType === "pen"
+                                !messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                )
+                              )
+                                return;
+                              if (!isSelectable(message)) return;
+                              if (
+                                messageRowBlocksContextMenu({
+                                  selectionMode,
+                                  pointerType:
+                                    messagePointerTypesRef.current.get(
+                                      message.id,
+                                    ),
+                                })
                               )
                                 event.preventDefault();
                             }}
                             onClick={(event) => {
-                              if (event.target !== event.currentTarget) return;
-                              if (!isSelectable(message)) return;
                               if (
-                                messageLongPressHandlersFor(
+                                !messageRowTargetsEmptyArea(
+                                  event.target,
+                                  event.currentTarget,
+                                )
+                              )
+                                return;
+                              if (!isSelectable(message)) return;
+                              const action = messageRowClickAction({
+                                selectionMode,
+                                pointerType: messagePointerTypesRef.current.get(
                                   message.id,
-                                ).consumeSuppressedClick()
-                              ) {
+                                ),
+                                suppressedClick: messageLongPressHandlersFor(
+                                  message.id,
+                                ).consumeSuppressedClick(),
+                              });
+                              if (action === "ignore") return;
+                              if (action === "suppress") {
                                 event.preventDefault();
                                 event.stopPropagation();
                                 return;
                               }
-                              if (selectionMode) {
+                              if (action === "toggle") {
                                 event.preventDefault();
                                 event.stopPropagation();
                                 toggleMessageSelection(message);
                                 return;
                               }
-                              const pointerType =
-                                messagePointerTypesRef.current.get(message.id);
-                              if (
-                                pointerType !== "touch" &&
-                                pointerType !== "pen"
-                              )
-                                return;
                               openMessageMenu(
                                 event,
                                 message,
