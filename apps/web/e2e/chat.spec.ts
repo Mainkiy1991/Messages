@@ -3782,6 +3782,157 @@ test.describe("real browser chat", () => {
     await expect(keepRow).toBeVisible();
   });
 
+  test("hides selected incoming messages for Bob only and on his second device", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const mobile = { viewport: { width: 360, height: 800 } };
+    const a = await openUser(browser, mobile);
+    const b = await openUser(browser, mobile);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    const b2 = await openUser(browser, mobile);
+    expect(await signIn(b2.page, bob.phrase)).toBe(bob.id);
+    await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
+    await openChat(b2.page, alice.id);
+    const messageTexts = (page: Page) =>
+      page.locator(".message-list .message-text");
+    await send(a.page, "Hide one");
+    await send(a.page, "Hide two");
+    await send(a.page, "Hide keep");
+    for (const page of [a.page, b.page, b2.page])
+      await expect(messageTexts(page)).toHaveText([
+        "Hide one",
+        "Hide two",
+        "Hide keep",
+      ]);
+
+    const rows = b.page.getByTestId("message-row");
+    const rowWith = (text: string) =>
+      rows.filter({ hasText: startsWithText(text) });
+    await rowWith("Hide one").getByTestId("message").click();
+    await b.page.getByTestId("message-menu-select").click();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await rowWith("Hide two").getByTestId("message").click();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(b.page.getByTestId("selection-delete")).toBeVisible();
+    await b.page.getByTestId("selection-delete").click();
+    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
+    const confirmation = b.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect(confirmation).toContainText(
+      "Delete the selected messages only for you?",
+    );
+    await expect(confirmation).toContainText(
+      "They will stay with the other person.",
+    );
+    await b.page.getByTestId("confirm-delete-message").click();
+
+    await expect(messageTexts(b.page)).toHaveText(["Hide keep"]);
+    await expect(messageTexts(b2.page)).toHaveText(["Hide keep"]);
+    await expect(messageTexts(a.page)).toHaveText([
+      "Hide one",
+      "Hide two",
+      "Hide keep",
+    ]);
+    await expect(b.page.getByTestId("delete-confirm")).toHaveCount(0);
+    await expect(b.page.getByTestId("message-deleted")).toHaveCount(0);
+    expect(await b.page.content()).not.toContain("Hide one");
+
+    /* A reload brings back only the row that stayed visible. */
+    await b.page.reload();
+    await expect(b.page.getByTestId("connection-status")).toHaveAttribute(
+      "data-state",
+      "connected",
+    );
+    await expect(messageTexts(b.page)).toHaveText(["Hide keep"]);
+  });
+
+  test("phone Back closes the hide confirmation and keeps the messages", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const mobile = { viewport: { width: 360, height: 800 } };
+    const a = await openUser(browser, mobile);
+    const b = await openUser(browser, mobile);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Hide back stays");
+    await openChat(b.page, alice.id);
+    const row = b.page
+      .getByTestId("message-row")
+      .filter({ hasText: startsWithText("Hide back stays") });
+    await expect(row).toBeVisible();
+    const head = b.page.locator(".conversation-head");
+    const url = b.page.url();
+    await row.getByTestId("message").click();
+    await b.page.getByTestId("message-menu-select").click();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await b.page.getByTestId("selection-delete").click();
+    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
+    const confirmation = b.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect
+      .poll(() => b.page.evaluate(() => history.state?.composerBar === true))
+      .toBe(true);
+    await expect
+      .poll(() => b.page.evaluate(() => history.state?.selection === true))
+      .toBe(false);
+    await b.page.goBack();
+    await expect(confirmation).toHaveCount(0);
+    await expect(row).toBeVisible();
+    await expect(b.page.getByTestId("message-deleted")).toHaveCount(0);
+    await expect(head).toContainText(alice.id.slice(-10));
+    await expect(b.page.getByTestId("message-input")).toBeVisible();
+    expect(b.page.url()).toBe(url);
+    await expect
+      .poll(() =>
+        b.page.evaluate(() => {
+          const state = (history.state ?? {}) as Record<string, unknown>;
+          return !("selection" in state) && !("composerBar" in state);
+        }),
+      )
+      .toBe(true);
+  });
+
+  test("mixed selection offers neither delete nor hide", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const mobile = { viewport: { width: 360, height: 800 } };
+    const a = await openUser(browser, mobile);
+    const b = await openUser(browser, mobile);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Mixed foreign");
+    await openChat(b.page, alice.id);
+    await expect(
+      b.page
+        .locator(".message-list .message-text")
+        .filter({ hasText: startsWithText("Mixed foreign") }),
+    ).toBeVisible();
+    await send(b.page, "Mixed own");
+    const rows = b.page.getByTestId("message-row");
+    const foreignRow = rows.filter({
+      hasText: startsWithText("Mixed foreign"),
+    });
+    const ownRow = rows.filter({ hasText: startsWithText("Mixed own") });
+    await expect(ownRow).toBeVisible();
+    await foreignRow.getByTestId("message").click();
+    await b.page.getByTestId("message-menu-select").click();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await ownRow.getByTestId("message").click();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(b.page.getByTestId("selection-delete")).toHaveCount(0);
+  });
+
   test("phone Back closes the reply bar before leaving the chat", async ({
     browser,
   }) => {

@@ -35,6 +35,7 @@ import {
   deleteConversation,
   eraseConversation as eraseConversationRequest,
   deleteMessage as deleteMessageRow,
+  hideMessageRows,
   putContacts,
   putProfile,
   putProfileShare,
@@ -177,6 +178,10 @@ export type SendDeleteError =
   ChatError | "unknown_message" | "not_deletable" | "delete_pending";
 export type SendDeleteResult =
   { ok: true } | { ok: false; error: SendDeleteError };
+/** Why hiding incoming messages was rejected; the confirmation shows one text. */
+export type SendHideError =
+  ChatError | "unknown_message" | "not_hideable" | "hide_pending";
+export type SendHideResult = { ok: true } | { ok: false; error: SendHideError };
 export type DevicesError =
   "network" | "rate_limited" | "not_found" | "failed" | "revoked" | "busy";
 export type ListDevicesResult =
@@ -251,6 +256,11 @@ export type ChatControllerDependencies = {
   ) => Promise<void>;
   /** Erases the content of your own row; the answer is an empty 204. */
   deleteMessage?: (id: string, token: string) => Promise<void>;
+  /** Hides incoming rows of the recipient; the answer names the new change. */
+  hideMessages?: (
+    ids: string[],
+    token: string,
+  ) => Promise<{ hidden: number; changeSeq: string | null }>;
   getContacts?: (token: string) => Promise<ContactBookResponse>;
   getProfile?: (token: string) => Promise<ProfileResponse>;
   putProfile?: (
@@ -342,6 +352,8 @@ export class ChatController {
   private readonly pendingEdits = new Set<string>();
   /** Row IDs whose delete request is still on its way to the server. */
   private readonly pendingDeletes = new Set<string>();
+  /** Row IDs whose hide request is still on its way to the server. */
+  private readonly pendingHides = new Set<string>();
   private devicesOperationBusy = false;
   /** Highest change number of a chat whose rows are already applied here. */
   private readonly knownChangeSeqs = new Map<string, string>();
@@ -1352,6 +1364,11 @@ export class ChatController {
         if (!/^\d+$/u.test(entry.seq)) continue;
         const threshold = this.clearedBeforeSeqs.get(peerId);
         if (threshold && BigInt(entry.seq) <= BigInt(threshold)) continue;
+        /* A hidden row leaves the feed entirely: no stub is kept for it. */
+        if (entry.hidden === true) {
+          this.removeHidden([entry.id]);
+          continue;
+        }
         /* An erased row has no payload left: it only leaves a stub behind. */
         if (entry.deleted) {
           this.applyDeleted(peerId, entry.id, entry.direction);
@@ -1539,7 +1556,9 @@ export class ChatController {
         threshold !== undefined &&
         page.messages.some((entry) => BigInt(entry.seq) <= BigInt(threshold));
       const visibleMessages = page.messages.filter(
-        (entry) => !threshold || BigInt(entry.seq) > BigInt(threshold),
+        (entry) =>
+          entry.hidden !== true &&
+          (!threshold || BigInt(entry.seq) > BigInt(threshold)),
       );
       const messages = await Promise.all(
         visibleMessages.map(async (entry) => {
@@ -2513,6 +2532,91 @@ export class ChatController {
     return { ok: true };
   }
 
+  /**
+   * Hides incoming rows of one chat for your eyes only: POST /messages/hide by
+   * the server IDs of the rows. The rows leave the feed entirely (no stub) and
+   * lose their unread mark; the peer keeps them. The whole list is validated
+   * before the request, and a repeat while the first one is in flight is
+   * rejected, so no parallel hides of the same row are sent.
+   */
+  async hideMessages(
+    peerId: string,
+    rowIds: readonly string[],
+  ): Promise<SendHideResult> {
+    /* Saved messages are yours alone: there is no other side to hide from. */
+    if (peerId === this.userId) return { ok: false, error: "not_hideable" };
+    if (rowIds.length === 0 || rowIds.length > HIDE_MESSAGES_MAX)
+      return { ok: false, error: "not_hideable" };
+    if (new Set(rowIds).size !== rowIds.length)
+      return { ok: false, error: "not_hideable" };
+    const chat = this.state.chats.find((item) => item.peerId === peerId);
+    if (!chat) return { ok: false, error: "unknown_message" };
+    const rows: ChatMessage[] = [];
+    for (const id of rowIds) {
+      const message = chat.messages.find((item) => item.id === id);
+      if (!message) return { ok: false, error: "unknown_message" };
+      if (message.direction !== "in" || message.deleted || !message.seq)
+        return { ok: false, error: "not_hideable" };
+      rows.push(message);
+    }
+    if (rows.some((row) => this.pendingHides.has(row.id)))
+      return { ok: false, error: "hide_pending" };
+    for (const row of rows) this.pendingHides.add(row.id);
+    let response: { hidden: number; changeSeq: string | null };
+    try {
+      const session = await this.connection.ensureSession();
+      const hide =
+        this.deps.hideMessages ??
+        ((ids: string[], token: string) =>
+          hideMessageRows(ids, token, this.deps.fetcher));
+      response = await this.withFreshSession(session.token, (token) =>
+        hide([...rowIds], token),
+      );
+    } catch (error) {
+      return { ok: false, error: hideRequestError(error) };
+    } finally {
+      for (const row of rows) this.pendingHides.delete(row.id);
+    }
+    this.removeHidden(rowIds);
+    this.raiseKnownChangeSeq(peerId, response.changeSeq);
+    this.update({ error: "" });
+    return { ok: true };
+  }
+
+  /**
+   * Drops hidden incoming rows from every chat that holds them, without a
+   * stub, and releases their unread marks. Returns the chats that lost a row,
+   * so an unknown id changes nothing.
+   */
+  private removeHidden(ids: readonly string[]): string[] {
+    const target = new Set(ids);
+    if (target.size === 0) return [];
+    const affected: string[] = [];
+    let changed = false;
+    const chats = this.state.chats.map((chat) => {
+      let removed = 0;
+      let wasUnread = 0;
+      const messages = chat.messages.filter((message) => {
+        if (target.has(message.id) && message.direction === "in") {
+          removed += 1;
+          if (message.countedUnread === true) wasUnread += 1;
+          return false;
+        }
+        return true;
+      });
+      if (removed === 0) return chat;
+      changed = true;
+      affected.push(chat.peerId);
+      return {
+        ...chat,
+        messages,
+        unreadCount: Math.max(0, chat.unreadCount - wasUnread),
+      };
+    });
+    if (changed) this.update({ chats });
+    return affected;
+  }
+
   async runAuthorized<T>(fn: (token: string) => Promise<T>): Promise<T> {
     const session = await this.connection.ensureSession();
     return this.withFreshSession(session.token, fn);
@@ -2875,6 +2979,20 @@ export class ChatController {
           )
             this.contactsPendingVersion = version;
         } else void this.refreshContacts();
+      return;
+    }
+    if (
+      frame.type === "messages_hidden" &&
+      Array.isArray(frame.ids) &&
+      frame.ids.length > 0 &&
+      frame.ids.length <= HIDE_MESSAGES_MAX &&
+      frame.ids.every((id) => typeof id === "string") &&
+      typeof frame.changeSeq === "string" &&
+      /^\d+$/u.test(frame.changeSeq)
+    ) {
+      const affected = this.removeHidden(frame.ids as string[]);
+      for (const peerId of affected)
+        this.raiseKnownChangeSeq(peerId, frame.changeSeq);
       return;
     }
     if (
@@ -3396,6 +3514,8 @@ export const WAKING_TIMEOUT_MS = 90_000;
 export const MAX_MESSAGE_CHARS = 4000;
 /** Reserve of change numbers read again on the first catch-up request. */
 const CHANGE_CATCHUP_RESERVE = 100n;
+/** Most rows one POST /messages/hide request may carry. */
+const HIDE_MESSAGES_MAX = 100;
 
 export function unreadAfterHistoryMerge(
   chat: Chat,
@@ -3461,6 +3581,19 @@ function editRequestError(error: unknown): SendEditError {
 
 /** Why DELETE /messages/:id failed: a foreign or missing row, no connection. */
 function deleteRequestError(error: unknown): SendDeleteError {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return "unknown_message";
+    if (error.status === 0 || error.code === "network_timeout")
+      return "server_unavailable";
+    if (error.status >= 500) return "server_unavailable";
+    return "send_failed";
+  }
+  if (error instanceof TypeError) return "server_unavailable";
+  return "send_failed";
+}
+
+/** Why POST /messages/hide failed; the kinds match the delete request. */
+function hideRequestError(error: unknown): SendHideError {
   if (error instanceof ApiError) {
     if (error.status === 404) return "unknown_message";
     if (error.status === 0 || error.code === "network_timeout")

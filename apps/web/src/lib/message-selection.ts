@@ -21,9 +21,43 @@ export type SelectionActions = {
   reply: boolean;
   edit: boolean;
   delete: boolean;
+  hide: boolean;
   copy: boolean;
   forward: boolean;
 };
+
+/** Most incoming messages one hide request may carry. */
+export const HIDE_MAX_MESSAGES = 100;
+
+type HideContext = { userId?: string; peerId?: string };
+
+function isHideable(message: SelectionActionMessage): boolean {
+  return message.direction === "in" && !message.deleted && Boolean(message.seq);
+}
+
+function isSavedChat(ctx: HideContext): boolean {
+  return (
+    ctx.peerId !== undefined &&
+    ctx.userId !== undefined &&
+    ctx.peerId === ctx.userId
+  );
+}
+
+/**
+ * True when the selection holds only incoming rows of a peer chat, with no
+ * upper bound on the count. The action itself is offered up to the request
+ * limit; beyond it the button stays visible but disabled.
+ */
+export function canHideSelection(
+  messages: readonly SelectionActionMessage[],
+  ids: readonly string[],
+  ctx: HideContext,
+): boolean {
+  if (isSavedChat(ctx)) return false;
+  const selectedIds = new Set(ids);
+  const selected = messages.filter((message) => selectedIds.has(message.id));
+  return selected.length > 0 && selected.every(isHideable);
+}
 
 export function isSelectable(message: SelectionMessage): boolean {
   return (
@@ -61,7 +95,7 @@ export function joinSelectedTexts(
 export function selectionActions(
   messages: readonly SelectionActionMessage[],
   ids: readonly string[],
-  ctx: { userId?: string; editState: boolean },
+  ctx: { userId?: string; editState: boolean; peerId?: string },
 ): SelectionActions {
   const selectedIds = new Set(ids);
   const selected = messages.filter((message) => selectedIds.has(message.id));
@@ -71,6 +105,9 @@ export function selectionActions(
     edit:
       single !== null && !ctx.editState && canEditMessage(single, ctx.userId),
     delete: single !== null && !ctx.editState && canDeleteMessage(single),
+    hide:
+      selected.length <= HIDE_MAX_MESSAGES &&
+      canHideSelection(messages, ids, ctx),
     copy: true,
     forward:
       selected.length > 0 &&
