@@ -264,6 +264,10 @@ function App() {
   );
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  /* The hide confirmation sits on top of the selection mode; a single message
+     confirmation owns the composer bar instead. */
+  const hideConfirmOpen = deleteConfirm?.kind === "hide";
+  const messageDeleteConfirm = deleteConfirm?.kind === "message";
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
   const [floatingDayLabel, setFloatingDayLabel] = useState("");
@@ -527,6 +531,7 @@ function App() {
   }
 
   function toggleMessageSelection(message: ChatMessage) {
+    if (hideConfirmOpen) return;
     if (!isSelectable(message)) return;
     setSelectedIds((current) => toggleSelected(current, message.id));
   }
@@ -1496,6 +1501,11 @@ function App() {
     closeSelection();
   }, [activeChat, selectionMode]);
   useEffect(() => {
+    /* Leaving the selection mode takes its hide confirmation with it. */
+    if (selectionMode || !hideConfirmOpen) return;
+    cancelDeleteMessage();
+  }, [hideConfirmOpen, selectionMode]);
+  useEffect(() => {
     // The edit target belongs to one chat, so leaving the chat ends the mode.
     if (!editState || editState.peerId === activePeer) return;
     setDraft(draftAfterEdit(editState));
@@ -1505,10 +1515,10 @@ function App() {
     setReplyDraft(null);
   }, [activePeer]);
   useEffect(() => {
-    if (replyDraft || editState || deleteConfirm) return;
+    if (replyDraft || editState || messageDeleteConfirm) return;
     if (!composerBarWindow.isOpen() || composerBarWindow.isClosing()) return;
     composerBarWindow.close();
-  }, [replyDraft, editState, deleteConfirm]);
+  }, [replyDraft, editState, messageDeleteConfirm]);
   useEffect(() => {
     if (!replyDraft) return;
     const source = activeMessages.find(
@@ -2155,11 +2165,9 @@ function App() {
     if (!activePeer || !selectionActionState.hide) return;
     const ids = [...selectedIds];
     if (ids.length === 0) return;
-    closeSelection();
     setActiveEditId(null);
     setDeleteError("");
     setDeleteConfirm({ kind: "hide", peerId: activePeer, ids });
-    openComposerBar();
   }
 
   function cancelDeleteMessage() {
@@ -2208,6 +2216,7 @@ function App() {
     }
     setDeleteConfirm(null);
     setDeleteError("");
+    closeSelection();
   }
 
   function retryMessage(message: ChatMessage) {
@@ -3170,6 +3179,7 @@ function App() {
                             data-testid="selection-copy"
                             aria-label={t.copy}
                             title={t.copy}
+                            disabled={hideConfirmOpen}
                             onClick={() => void copySelection()}
                           >
                             <MessageMenuIcon item="copy" />
@@ -3181,6 +3191,7 @@ function App() {
                               data-testid="selection-reply"
                               aria-label={t.replyAction}
                               title={t.replyAction}
+                              disabled={hideConfirmOpen}
                               onClick={() => runSelectionAction(beginReply)}
                             >
                               <MessageMenuIcon item="reply" />
@@ -3198,7 +3209,9 @@ function App() {
                                   ? t.forwardAction
                                   : t.forwardLimit
                               }
-                              disabled={!selectionActionState.forward}
+                              disabled={
+                                !selectionActionState.forward || hideConfirmOpen
+                              }
                               onClick={beginForwardSelection}
                             >
                               <MessageMenuIcon item="forward" />
@@ -3211,6 +3224,7 @@ function App() {
                               data-testid="selection-edit"
                               aria-label={t.edit}
                               title={t.edit}
+                              disabled={hideConfirmOpen}
                               onClick={() => runSelectionAction(beginEdit)}
                             >
                               <MessageMenuIcon item="edit" />
@@ -3231,6 +3245,7 @@ function App() {
                                   : t.hideLimit
                               }
                               disabled={
+                                hideConfirmOpen ||
                                 !(
                                   selectionActionState.hide ||
                                   selectionActionState.delete
