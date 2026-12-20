@@ -531,7 +531,6 @@ function App() {
   }
 
   function toggleMessageSelection(message: ChatMessage) {
-    if (hideConfirmOpen) return;
     if (!isSelectable(message)) return;
     setSelectedIds((current) => toggleSelected(current, message.id));
   }
@@ -2175,7 +2174,6 @@ function App() {
     setDeleteConfirm(null);
     setDeleteBusy(false);
     setDeleteError("");
-    closeSelection();
   }
 
   async function confirmDeleteMessage() {
