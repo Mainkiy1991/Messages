@@ -1559,6 +1559,7 @@ body:has(.call-window) {
   display: flex;
   align-items: center;
   gap: 4px;
+  width: 100%;
   max-width: 75%;
   min-width: 0;
 }
@@ -1567,6 +1568,7 @@ body:has(.call-window) {
 }
 .message-row.out {
   align-self: flex-end;
+  justify-content: flex-end;
   max-width: 75%;
 }
 .message-row .message {
@@ -1609,6 +1611,11 @@ body:has(.call-window) {
   background: #e7e5ff;
 }
 @media (pointer: coarse) {
+  .message-row {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
   .message,
   .message .message-text {
     user-select: none;
