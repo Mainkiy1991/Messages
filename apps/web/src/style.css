@@ -1560,7 +1560,7 @@ body:has(.call-window) {
   align-items: center;
   gap: 4px;
   width: 100%;
-  max-width: 75%;
+  max-width: 100%;
   min-width: 0;
 }
 .message-row.in {
@@ -1569,11 +1569,10 @@ body:has(.call-window) {
 .message-row.out {
   align-self: flex-end;
   justify-content: flex-end;
-  max-width: 75%;
 }
 .message-row .message {
   align-self: center;
-  max-width: 100%;
+  max-width: 75%;
   min-width: 0;
 }
 .message-row.active .message {
@@ -1611,7 +1610,12 @@ body:has(.call-window) {
   background: #e7e5ff;
 }
 @media (pointer: coarse) {
+  .message-list {
+    user-select: none;
+    -webkit-user-select: none;
+  }
   .message-row {
+    cursor: pointer;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -2004,10 +2008,7 @@ button.primary.pin-action-incorrect:disabled {
   .message {
     max-width: 88%;
   }
-  .message-row {
-    max-width: 88%;
-  }
-  .message-row.out {
+  .message-row .message {
     max-width: 88%;
   }
   .composer textarea {

@@ -699,9 +699,29 @@ test.describe("real browser chat", () => {
     const widthRatio = messageBox!.width / listBox!.width;
     expect(widthRatio).toBeGreaterThan(0.78);
     expect(widthRatio).toBeLessThanOrEqual(0.9);
-    const rowBox = await message.locator("xpath=..").boundingBox();
-    expect(rowBox).not.toBeNull();
-    expect(Math.abs(rowBox!.width - messageBox!.width)).toBeLessThanOrEqual(1);
+    const row = message.locator("xpath=..");
+    const rowSpan = await row.evaluate((element) => {
+      const list = element.closest(".message-list")!;
+      const listStyle = getComputedStyle(list);
+      const listRect = list.getBoundingClientRect();
+      const rowRect = element.getBoundingClientRect();
+      return {
+        paddingLeft: parseFloat(listStyle.paddingLeft),
+        paddingRight: parseFloat(listStyle.paddingRight),
+        left: rowRect.left - listRect.left,
+        width: rowRect.width,
+        innerWidth: list.clientWidth,
+      };
+    });
+    /* The row takes the whole feed, while the bubble keeps its share of it. */
+    expect(Math.abs(rowSpan.left - rowSpan.paddingLeft)).toBeLessThanOrEqual(1);
+    expect(
+      Math.abs(
+        rowSpan.width -
+          (rowSpan.innerWidth - rowSpan.paddingLeft - rowSpan.paddingRight),
+      ),
+    ).toBeLessThanOrEqual(1);
+    expect(messageBox!.width).toBeLessThanOrEqual(rowSpan.width * 0.88 + 1);
     expect(
       await message.evaluate((element) => {
         const style = getComputedStyle(element);
@@ -3506,19 +3526,27 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: startsWithText("Selection long press second") });
     const firstMessage = firstRow.getByTestId("message");
+    const list = a.page.locator(".message-list");
     const menu = a.page.getByTestId("message-menu");
     const menuHistoryFlag = () =>
       a.page.evaluate(() => history.state?.messageMenu === true);
     const emptySpot = async (row: Locator, bubble: Locator) => {
+      const listBox = await list.boundingBox();
       const rowBox = await row.boundingBox();
       const bubbleBox = await bubble.boundingBox();
+      expect(listBox).not.toBeNull();
       expect(rowBox).not.toBeNull();
       expect(bubbleBox).not.toBeNull();
-      const x = rowBox!.x + 10;
+      const x = listBox!.x + 20;
       expect(x).toBeLessThan(bubbleBox!.x);
+      expect(x).toBeLessThanOrEqual(rowBox!.x + rowBox!.width);
+      expect(x).toBeGreaterThanOrEqual(rowBox!.x);
       return { x, y: rowBox!.y + rowBox!.height / 2 };
     };
     const firstSpot = await emptySpot(firstRow, firstMessage);
+    await expect(list).toHaveCSS("user-select", "none");
+    await expect(list).toHaveCSS("-webkit-user-select", "none");
+    await expect(firstRow).toHaveCSS("cursor", "pointer");
     await expect(firstRow).toHaveCSS("user-select", "none");
     await expect(firstRow).toHaveCSS("-webkit-user-select", "none");
 
