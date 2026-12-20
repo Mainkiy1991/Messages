@@ -3820,7 +3820,10 @@ test.describe("real browser chat", () => {
     );
     await expect(b.page.getByTestId("selection-delete")).toBeVisible();
     await b.page.getByTestId("selection-delete").click();
-    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
     const confirmation = b.page.getByTestId("delete-confirm");
     await expect(confirmation).toBeVisible();
     await expect(confirmation).toContainText(
@@ -3839,6 +3842,7 @@ test.describe("real browser chat", () => {
       "Hide keep",
     ]);
     await expect(b.page.getByTestId("delete-confirm")).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
     await expect(b.page.getByTestId("message-deleted")).toHaveCount(0);
     expect(await b.page.content()).not.toContain("Hide one");
 
@@ -3873,22 +3877,157 @@ test.describe("real browser chat", () => {
     await b.page.getByTestId("message-menu-select").click();
     await expect(b.page.getByTestId("selection-bar")).toBeVisible();
     await b.page.getByTestId("selection-delete").click();
-    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 1",
+    );
     const confirmation = b.page.getByTestId("delete-confirm");
     await expect(confirmation).toBeVisible();
     await expect
-      .poll(() => b.page.evaluate(() => history.state?.composerBar === true))
+      .poll(() => b.page.evaluate(() => history.state?.selection === true))
       .toBe(true);
     await expect
-      .poll(() => b.page.evaluate(() => history.state?.selection === true))
+      .poll(() => b.page.evaluate(() => history.state?.composerBar === true))
       .toBe(false);
     await b.page.goBack();
     await expect(confirmation).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
     await expect(row).toBeVisible();
     await expect(b.page.getByTestId("message-deleted")).toHaveCount(0);
     await expect(head).toContainText(alice.id.slice(-10));
     await expect(b.page.getByTestId("message-input")).toBeVisible();
     expect(b.page.url()).toBe(url);
+    await expect
+      .poll(() =>
+        b.page.evaluate(() => {
+          const state = (history.state ?? {}) as Record<string, unknown>;
+          return !("selection" in state) && !("composerBar" in state);
+        }),
+      )
+      .toBe(true);
+  });
+
+  test("hide confirmation cancel keeps the selection and row taps keep it", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const mobile = { viewport: { width: 360, height: 800 } };
+    const a = await openUser(browser, mobile);
+    const b = await openUser(browser, mobile);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Hide cancel one");
+    await send(a.page, "Hide cancel two");
+    await send(a.page, "Hide cancel keep");
+    await openChat(b.page, alice.id);
+    const rows = b.page.getByTestId("message-row");
+    const rowWith = (text: string) =>
+      rows.filter({ hasText: startsWithText(text) });
+    const first = rowWith("Hide cancel one");
+    const second = rowWith("Hide cancel two");
+    const keep = rowWith("Hide cancel keep");
+    await expect(keep).toBeVisible();
+    await first.getByTestId("message").click();
+    await b.page.getByTestId("message-menu-select").click();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await second.getByTestId("message").click();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await b.page.getByTestId("selection-delete").click();
+    const confirmation = b.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(b.page.getByTestId("selection-copy")).toBeDisabled();
+    await expect(b.page.getByTestId("selection-forward")).toBeDisabled();
+    await expect(b.page.getByTestId("selection-delete")).toBeDisabled();
+    await expect(first.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(keep.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+
+    /* Taps on the rows change nothing while the confirmation is open. */
+    await keep.getByTestId("message").click();
+    await first.getByTestId("message").click();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(keep.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+
+    await b.page.getByTestId("cancel-delete-message").click();
+    await expect(confirmation).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await expect(first.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(second.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(keep.getByTestId("message-select-box")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    await expect(b.page.getByTestId("selection-copy")).toBeEnabled();
+    await expect
+      .poll(() => b.page.evaluate(() => history.state?.selection === true))
+      .toBe(true);
+  });
+
+  test("hide confirmation success closes the selection mode", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const mobile = { viewport: { width: 360, height: 800 } };
+    const a = await openUser(browser, mobile);
+    const b = await openUser(browser, mobile);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Hide done one");
+    await send(a.page, "Hide done two");
+    await send(a.page, "Hide done keep");
+    await openChat(b.page, alice.id);
+    const messageTexts = b.page.locator(".message-list .message-text");
+    await expect(messageTexts).toHaveText([
+      "Hide done one",
+      "Hide done two",
+      "Hide done keep",
+    ]);
+    const rows = b.page.getByTestId("message-row");
+    const rowWith = (text: string) =>
+      rows.filter({ hasText: startsWithText(text) });
+    await rowWith("Hide done one").getByTestId("message").click();
+    await b.page.getByTestId("message-menu-select").click();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await rowWith("Hide done two").getByTestId("message").click();
+    await expect(b.page.getByTestId("selection-count")).toHaveText(
+      "Selected 2",
+    );
+    await b.page.getByTestId("selection-delete").click();
+    const confirmation = b.page.getByTestId("delete-confirm");
+    await expect(confirmation).toBeVisible();
+    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
+    await b.page.getByTestId("confirm-delete-message").click();
+    await expect(messageTexts).toHaveText(["Hide done keep"]);
+    await expect(confirmation).toHaveCount(0);
+    await expect(b.page.getByTestId("selection-bar")).toHaveCount(0);
+    await expect(b.page.getByTestId("message-select-box")).toHaveCount(0);
     await expect
       .poll(() =>
         b.page.evaluate(() => {
