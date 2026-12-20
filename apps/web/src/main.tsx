@@ -1501,6 +1501,11 @@ function App() {
     closeSelection();
   }, [activeChat, selectionMode]);
   useEffect(() => {
+    /* Leaving the selection mode takes its hide confirmation with it. */
+    if (selectionMode || !hideConfirmOpen) return;
+    cancelDeleteMessage();
+  }, [hideConfirmOpen, selectionMode]);
+  useEffect(() => {
     // The edit target belongs to one chat, so leaving the chat ends the mode.
     if (!editState || editState.peerId === activePeer) return;
     setDraft(draftAfterEdit(editState));
@@ -2163,6 +2168,7 @@ function App() {
     setActiveEditId(null);
     setDeleteError("");
     setDeleteConfirm({ kind: "hide", peerId: activePeer, ids });
+    openComposerBar();
   }
 
   function cancelDeleteMessage() {
