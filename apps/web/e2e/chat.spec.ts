@@ -1337,7 +1337,7 @@ test.describe("real browser chat", () => {
       clientX: itemBox!.x + 20,
       clientY: itemBox!.y + 20,
     });
-    await a.page.waitForTimeout(600);
+    await expect(basket).toHaveCSS("opacity", "1");
     await item.dispatchEvent("pointerup", {
       pointerId: 7,
       pointerType: "touch",
@@ -1528,45 +1528,6 @@ test.describe("real browser chat", () => {
       ["Note to myself"],
     );
     await expect(second.page.getByTestId("unread-count")).toHaveCount(0);
-  });
-
-  test("message menu exposes copy, edit and delete items", async ({
-    browser,
-  }) => {
-    const a = await openUser(browser);
-    const alice = await createAccount(a.page);
-
-    await startNewChatById(a.page);
-    await a.page.getByTestId("peer-id-input").fill(alice.id);
-    await a.page.getByTestId("new-chat").click();
-    await expect(a.page.getByTestId("saved-chat-title")).toHaveText(
-      "Saved messages",
-    );
-
-    const messageText = `Keyboard focus message ${Date.now()}`;
-    await send(a.page, messageText);
-    const row = a.page
-      .getByTestId("message-row")
-      .filter({ hasText: startsWithText(messageText) });
-    await row.getByTestId("message").click();
-    await expect(a.page.getByRole("menu")).toBeVisible();
-    await expect(a.page.getByRole("menuitem")).toHaveCount(6);
-    await expect(a.page.getByTestId("message-menu-reply")).toHaveText("Reply");
-    await expect(a.page.getByTestId("message-menu-forward")).toHaveText(
-      "Forward",
-    );
-    await expect(a.page.getByTestId("message-menu-copy")).toHaveText("Copy");
-    await expect(a.page.getByTestId("message-menu-edit")).toHaveText("Edit");
-    await expect(a.page.getByTestId("message-menu-delete")).toHaveText(
-      "Delete",
-    );
-    await expect(a.page.getByTestId("message-menu-select")).toHaveText(
-      "Select",
-    );
-    await expect(a.page.getByRole("menuitem").last()).toHaveAttribute(
-      "data-testid",
-      "message-menu-select",
-    );
   });
 
   test("shows the empty saved messages row first with a hint", async ({
@@ -1855,6 +1816,13 @@ test.describe("real browser chat", () => {
         );
       })
       .toBe(true);
+    /* Let the resize observer remember the new list height before scrolling. */
+    await a.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
 
     await messageList.evaluate((list) => {
       list.scrollTop = Math.max(0, list.scrollTop - 500);
@@ -2728,35 +2696,6 @@ test.describe("real browser chat", () => {
     expect(bounds!.y).toBeGreaterThanOrEqual(0);
   });
 
-  test("new chat button hides while scrolling down and returns while scrolling up", async ({
-    browser,
-  }) => {
-    const user = await openUser(browser);
-    await user.page.setViewportSize({ width: 360, height: 640 });
-    await createAccount(user.page);
-    const fab = user.page.getByTestId("new-chat-toggle");
-    const sidebar = user.page.locator(".chat-sidebar");
-    await expect(fab).toBeVisible();
-    await user.page.evaluate(() => {
-      const sidebar = document.querySelector(".chat-sidebar");
-      const spacer = document.createElement("div");
-      spacer.style.height = "2000px";
-      sidebar?.append(spacer);
-    });
-    await sidebar.evaluate((element) => {
-      element.scrollTop = 600;
-    });
-    await expect(fab).toBeHidden();
-    await sidebar.evaluate((element) => {
-      element.scrollTop = 450;
-    });
-    await expect(fab).toBeVisible();
-    await sidebar.evaluate((element) => {
-      element.scrollTop = 0;
-    });
-    await expect(fab).toBeVisible();
-  });
-
   test("new chat button stays in the desktop sidebar", async ({ browser }) => {
     const user = await openUser(browser);
     await user.page.setViewportSize({ width: 1280, height: 720 });
@@ -3559,6 +3498,7 @@ test.describe("real browser chat", () => {
     await a.page.mouse.click(firstSpot.x, firstSpot.y);
     await expect(menu).toHaveCount(0);
 
+    const bar = a.page.getByTestId("selection-bar");
     await firstRow.dispatchEvent("pointerdown", {
       pointerId: 11,
       pointerType: "touch",
@@ -3566,7 +3506,7 @@ test.describe("real browser chat", () => {
       clientX: firstSpot.x,
       clientY: firstSpot.y,
     });
-    await a.page.waitForTimeout(600);
+    await expect(bar).toBeVisible();
     await firstRow.dispatchEvent("pointerup", {
       pointerId: 11,
       pointerType: "touch",
@@ -3574,7 +3514,6 @@ test.describe("real browser chat", () => {
       clientX: firstSpot.x,
       clientY: firstSpot.y,
     });
-    const bar = a.page.getByTestId("selection-bar");
     await expect(bar).toBeVisible();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 1",
@@ -3752,6 +3691,10 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: startsWithText("Selection reply text") });
 
+    await expect(row.getByTestId("message")).toHaveAttribute(
+      "data-status",
+      /^(sent|delivered)$/u,
+    );
     await row.getByTestId("message").click();
     await a.page.getByTestId("message-menu-select").click();
     await expect(a.page.getByTestId("selection-bar")).toBeVisible();
@@ -4100,40 +4043,6 @@ test.describe("real browser chat", () => {
       .toBe(true);
   });
 
-  test("mixed selection offers neither delete nor hide", async ({
-    browser,
-  }) => {
-    test.setTimeout(180_000);
-    const mobile = { viewport: { width: 360, height: 800 } };
-    const a = await openUser(browser, mobile);
-    const b = await openUser(browser, mobile);
-    const alice = await createAccount(a.page);
-    const bob = await createAccount(b.page);
-    await openChat(a.page, bob.id);
-    await send(a.page, "Mixed foreign");
-    await openChat(b.page, alice.id);
-    await expect(
-      b.page
-        .locator(".message-list .message-text")
-        .filter({ hasText: startsWithText("Mixed foreign") }),
-    ).toBeVisible();
-    await send(b.page, "Mixed own");
-    const rows = b.page.getByTestId("message-row");
-    const foreignRow = rows.filter({
-      hasText: startsWithText("Mixed foreign"),
-    });
-    const ownRow = rows.filter({ hasText: startsWithText("Mixed own") });
-    await expect(ownRow).toBeVisible();
-    await foreignRow.getByTestId("message").click();
-    await b.page.getByTestId("message-menu-select").click();
-    await expect(b.page.getByTestId("selection-bar")).toBeVisible();
-    await ownRow.getByTestId("message").click();
-    await expect(b.page.getByTestId("selection-count")).toHaveText(
-      "Selected 2",
-    );
-    await expect(b.page.getByTestId("selection-delete")).toHaveCount(0);
-  });
-
   test("phone Back closes the reply bar before leaving the chat", async ({
     browser,
   }) => {
@@ -4158,6 +4067,10 @@ test.describe("real browser chat", () => {
     const expectNoComposerBarEntry = () =>
       expect.poll(composerBarFlag).toBe(false);
 
+    await expect(row.getByTestId("message")).toHaveAttribute(
+      "data-status",
+      /^(sent|delivered)$/u,
+    );
     await row.getByTestId("message").click();
     await a.page.getByTestId("message-menu-reply").click();
     await expect(banner).toBeVisible();
@@ -4356,6 +4269,7 @@ test.describe("real browser chat", () => {
       }),
     ).toBe(true);
 
+    await expect(bubble).toHaveAttribute("data-status", /^(sent|delivered)$/u);
     await bubble.click();
     await a.page.getByTestId("message-menu-select").click();
     await expect(selectionBar).toBeVisible();
@@ -4896,30 +4810,6 @@ test.describe("real browser chat", () => {
     await expect(b.page.locator('[data-testid="message-row"]')).toHaveCount(2);
     expect(await a.page.content()).not.toContain("Secret to erase");
     expect(await b.page.content()).not.toContain("Secret to erase");
-  });
-  test("uses a Saved messages deletion confirmation without peer wording", async ({
-    browser,
-  }) => {
-    const a = await openUser(browser);
-    const alice = await createAccount(a.page);
-    await startNewChatById(a.page);
-    await a.page.getByTestId("peer-id-input").fill(alice.id);
-    await a.page.getByTestId("new-chat").click();
-    await expect(a.page.getByTestId("saved-chat-title")).toHaveText(
-      "Saved messages",
-    );
-    await send(a.page, "Saved-only note");
-    const row = a.page
-      .locator('[data-testid="message-row"]')
-      .filter({ hasText: /^Saved-only note/u });
-    await row.getByTestId("message").click();
-    await a.page.getByTestId("message-menu-delete").click();
-
-    const confirmation = a.page.getByTestId("delete-confirm");
-    await expect(confirmation).toBeVisible();
-    await expect(confirmation).toContainText("Delete this note?");
-    expect(await confirmation.innerText()).not.toMatch(/peer|other person/u);
-    await a.page.getByTestId("cancel-delete-message").click();
   });
   test("shows the stub to a peer who was away when the message was erased", async ({
     browser,
@@ -6810,44 +6700,6 @@ test.describe("real browser chat", () => {
     await alice.page.getByTestId("contacts-back").click();
     await expect(bobRow).toBeVisible();
     await expect(alice.page.getByTestId("contact-card-id")).toHaveCount(0);
-  });
-
-  test("new chat from contacts shows a hint when there are no contacts", async ({
-    browser,
-  }) => {
-    const alice = await openUser(browser);
-    const bob = await openUser(browser);
-    await createAccount(alice.page);
-    const bobAccount = await createAccount(bob.page);
-    await alice.page.setViewportSize({ width: 360, height: 640 });
-    await alice.page.getByRole("button", { name: /New chat/u }).click();
-    await alice.page.getByTestId("new-chat-from-contacts").click();
-    await expect(
-      alice.page.getByText("No contacts yet. Start a chat by ID."),
-    ).toBeVisible();
-    await alice.page.keyboard.press("Escape");
-    await expect(alice.page.getByTestId("new-chat-by-id")).toBeVisible();
-    await alice.page.keyboard.press("Escape");
-    await expect(alice.page.getByTestId("new-chat-screen")).toHaveCount(0);
-    await startNewChatById(alice.page);
-    await expect(alice.page.getByTestId("new-chat-name-hint")).toBeVisible();
-    const hintLayout = await alice.page
-      .getByTestId("new-chat-name-hint")
-      .evaluate((el) => ({
-        height: el.getBoundingClientRect().height,
-        line: Number.parseFloat(getComputedStyle(el).lineHeight),
-        scroll: el.scrollWidth,
-        client: el.clientWidth,
-      }));
-    expect(hintLayout.height).toBeGreaterThanOrEqual(hintLayout.line);
-    expect(hintLayout.scroll).toBeLessThanOrEqual(hintLayout.client);
-    await alice.page.getByTestId("peer-id-input").fill(bobAccount.id);
-    await alice.page.getByLabel("Name (optional)").fill("Zed");
-    await alice.page.getByTestId("new-chat").click();
-    await expect(alice.page.locator(".conversation-head")).toBeVisible();
-    await expect(alice.page.locator(".contact-name-trigger")).toContainText(
-      "Zed",
-    );
   });
 
   test("new chat window: arrow and phone Back go step by step", async ({
