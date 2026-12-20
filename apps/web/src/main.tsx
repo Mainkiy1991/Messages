@@ -2165,7 +2165,6 @@ function App() {
     if (!activePeer || !selectionActionState.hide) return;
     const ids = [...selectedIds];
     if (ids.length === 0) return;
-    closeSelection();
     setActiveEditId(null);
     setDeleteError("");
     setDeleteConfirm({ kind: "hide", peerId: activePeer, ids });
@@ -2176,6 +2175,7 @@ function App() {
     setDeleteConfirm(null);
     setDeleteBusy(false);
     setDeleteError("");
+    closeSelection();
   }
 
   async function confirmDeleteMessage() {
