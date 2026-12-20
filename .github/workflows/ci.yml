@@ -63,7 +63,8 @@ jobs:
           pnpm --filter @messages/server smoke
       - run: pnpm test
 
-  e2e:
+  e2e-shards:
+    name: "e2e shard ${{ matrix.shard }}"
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -116,3 +117,12 @@ jobs:
             apps/web/test-results/
           if-no-files-found: ignore
           retention-days: 14
+
+  e2e:
+    name: e2e
+    needs: e2e-shards
+    if: always() && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.e2e-shards.result }}" = "success"
