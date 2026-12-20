@@ -30,6 +30,7 @@ import {
 } from "./session.js";
 import { indexedDbOutbox } from "./lib/outbox.js";
 import { nextFabState } from "./lib/fab-visibility.js";
+import { closeNewChatIntoChat as closeNewChatEntryIntoChat } from "./lib/new-chat-history.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
 import { canForward, canReplyTo, makeReplyPreview } from "./lib/reply.js";
@@ -665,6 +666,15 @@ function App() {
     newChatWindow.close();
   }
 
+  function closeNewChatIntoChat(peerId: string) {
+    closeNewChatEntryIntoChat({
+      history: window.history,
+      href: window.location.href,
+      peerId,
+      newChatWindow,
+    });
+  }
+
   function onBackNewChat() {
     if (newChatViewRef.current !== "menu") {
       newChatViewRef.current = "menu";
@@ -692,7 +702,7 @@ function App() {
         }
         if (!saved) return t.contactSaveFailed;
       }
-      closeNewChat();
+      closeNewChatIntoChat(next.activePeer);
       return "";
     } catch {
       return errorText("server_unavailable");
@@ -706,7 +716,7 @@ function App() {
       await controller.openChat(peerId);
       const next = controller.getSnapshot();
       if (next.activePeer === peerId && !next.error) {
-        closeNewChat();
+        closeNewChatIntoChat(peerId);
         return "";
       }
       return next.error ? errorText(next.error) : t.badPeerKey;
