@@ -3506,37 +3506,71 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: startsWithText("Selection long press second") });
     const firstMessage = firstRow.getByTestId("message");
-    const secondMessage = secondRow.getByTestId("message");
-    const box = await firstMessage.boundingBox();
-    expect(box).not.toBeNull();
-    await firstMessage.dispatchEvent("pointerdown", {
+    const menu = a.page.getByTestId("message-menu");
+    const menuHistoryFlag = () =>
+      a.page.evaluate(() => history.state?.messageMenu === true);
+    const emptySpot = async (row: Locator, bubble: Locator) => {
+      const rowBox = await row.boundingBox();
+      const bubbleBox = await bubble.boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(bubbleBox).not.toBeNull();
+      const x = rowBox!.x + 10;
+      expect(x).toBeLessThan(bubbleBox!.x);
+      return { x, y: rowBox!.y + rowBox!.height / 2 };
+    };
+    const firstSpot = await emptySpot(firstRow, firstMessage);
+    await expect(firstRow).toHaveCSS("user-select", "none");
+    await expect(firstRow).toHaveCSS("-webkit-user-select", "none");
+
+    await a.page.touchscreen.tap(firstSpot.x, firstSpot.y);
+    await expect(menu).toBeVisible();
+    await a.page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect.poll(menuHistoryFlag).toBe(false);
+
+    await a.page.mouse.click(firstSpot.x, firstSpot.y);
+    await expect(menu).toHaveCount(0);
+
+    await firstRow.dispatchEvent("pointerdown", {
       pointerId: 11,
       pointerType: "touch",
       isPrimary: true,
-      clientX: box!.x + 20,
-      clientY: box!.y + 20,
+      clientX: firstSpot.x,
+      clientY: firstSpot.y,
     });
     await a.page.waitForTimeout(600);
-    await firstMessage.dispatchEvent("pointerup", {
+    await firstRow.dispatchEvent("pointerup", {
       pointerId: 11,
       pointerType: "touch",
       isPrimary: true,
-      clientX: box!.x + 20,
-      clientY: box!.y + 20,
+      clientX: firstSpot.x,
+      clientY: firstSpot.y,
     });
     const bar = a.page.getByTestId("selection-bar");
     await expect(bar).toBeVisible();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 1",
     );
-    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
     await expect(a.page.getByTestId("message-select-box")).toHaveCount(2);
     await expect(firstRow.getByRole("checkbox")).toHaveAttribute(
       "aria-checked",
       "true",
     );
 
-    await secondMessage.click();
+    const selectionSpot = async (row: Locator) => {
+      const rowBox = await row.boundingBox();
+      const checkBox = await row.getByRole("checkbox").boundingBox();
+      expect(rowBox).not.toBeNull();
+      expect(checkBox).not.toBeNull();
+      const x = (rowBox!.x + checkBox!.x) / 2;
+      expect(x).toBeGreaterThan(rowBox!.x);
+      expect(x).toBeLessThan(checkBox!.x);
+      return { x, y: rowBox!.y + rowBox!.height / 2 };
+    };
+    const firstSelectionSpot = await selectionSpot(firstRow);
+    const secondSelectionSpot = await selectionSpot(secondRow);
+    await a.page.touchscreen.tap(secondSelectionSpot.x, secondSelectionSpot.y);
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 2",
     );
@@ -3544,9 +3578,9 @@ test.describe("real browser chat", () => {
       "aria-checked",
       "true",
     );
-    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
 
-    await firstMessage.click();
+    await a.page.mouse.click(firstSelectionSpot.x, firstSelectionSpot.y);
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 1",
     );
@@ -3558,9 +3592,9 @@ test.describe("real browser chat", () => {
       "aria-checked",
       "true",
     );
-    await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
 
-    await secondMessage.click();
+    await secondRow.getByRole("checkbox").click();
     await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
     await expect
       .poll(() => a.page.evaluate(() => history.state?.selection === true))

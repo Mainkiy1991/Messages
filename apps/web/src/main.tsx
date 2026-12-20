@@ -2056,6 +2056,7 @@ function App() {
   function openMessageMenu(
     event: React.MouseEvent<HTMLElement>,
     message: ChatMessage,
+    anchor?: Element | null,
   ) {
     if (
       shouldSuppressMenuOpen(
@@ -2084,7 +2085,7 @@ function App() {
     });
     if (items.length === 0) return;
 
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = (anchor ?? event.currentTarget).getBoundingClientRect();
     const menuHeight = 44 * items.length;
     const position = computeMenuPosition({
       bubbleRect: rect,
@@ -3582,6 +3583,89 @@ function App() {
                                 : undefined) ||
                               undefined
                             }
+                            onPointerDown={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              messagePointerTypesRef.current.set(
+                                message.id,
+                                event.pointerType,
+                              );
+                              if (selectionMode) {
+                                messageLongPressHandlersFor(
+                                  message.id,
+                                ).consumeSuppressedClick();
+                                return;
+                              }
+                              messageLongPressHandlersFor(
+                                message.id,
+                              ).onPointerDown(event);
+                            }}
+                            onPointerMove={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              messageLongPressHandlersFor(
+                                message.id,
+                              ).onPointerMove(event);
+                            }}
+                            onPointerUp={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              messageLongPressHandlersFor(
+                                message.id,
+                              ).onPointerUp(event);
+                            }}
+                            onPointerCancel={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              messageLongPressHandlersFor(
+                                message.id,
+                              ).onPointerCancel(event);
+                            }}
+                            onContextMenu={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              if (selectionMode) return;
+                              const pointerType =
+                                messagePointerTypesRef.current.get(message.id);
+                              if (
+                                pointerType === "touch" ||
+                                pointerType === "pen"
+                              )
+                                event.preventDefault();
+                            }}
+                            onClick={(event) => {
+                              if (event.target !== event.currentTarget) return;
+                              if (!isSelectable(message)) return;
+                              if (
+                                messageLongPressHandlersFor(
+                                  message.id,
+                                ).consumeSuppressedClick()
+                              ) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                return;
+                              }
+                              if (selectionMode) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                toggleMessageSelection(message);
+                                return;
+                              }
+                              const pointerType =
+                                messagePointerTypesRef.current.get(message.id);
+                              if (
+                                pointerType !== "touch" &&
+                                pointerType !== "pen"
+                              )
+                                return;
+                              openMessageMenu(
+                                event,
+                                message,
+                                event.currentTarget.querySelector<HTMLElement>(
+                                  ".message",
+                                ),
+                              );
+                            }}
                           >
                             {selectionMode && isSelectable(message) && (
                               <button
