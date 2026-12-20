@@ -1337,7 +1337,7 @@ test.describe("real browser chat", () => {
       clientX: itemBox!.x + 20,
       clientY: itemBox!.y + 20,
     });
-    await a.page.waitForTimeout(600);
+    await expect(basket).toHaveCSS("opacity", "1");
     await item.dispatchEvent("pointerup", {
       pointerId: 7,
       pointerType: "touch",
@@ -1855,6 +1855,13 @@ test.describe("real browser chat", () => {
         );
       })
       .toBe(true);
+    /* Let the resize observer remember the new list height before scrolling. */
+    await a.page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
 
     await messageList.evaluate((list) => {
       list.scrollTop = Math.max(0, list.scrollTop - 500);
@@ -3559,6 +3566,7 @@ test.describe("real browser chat", () => {
     await a.page.mouse.click(firstSpot.x, firstSpot.y);
     await expect(menu).toHaveCount(0);
 
+    const bar = a.page.getByTestId("selection-bar");
     await firstRow.dispatchEvent("pointerdown", {
       pointerId: 11,
       pointerType: "touch",
@@ -3566,7 +3574,7 @@ test.describe("real browser chat", () => {
       clientX: firstSpot.x,
       clientY: firstSpot.y,
     });
-    await a.page.waitForTimeout(600);
+    await expect(bar).toBeVisible();
     await firstRow.dispatchEvent("pointerup", {
       pointerId: 11,
       pointerType: "touch",
@@ -3574,7 +3582,6 @@ test.describe("real browser chat", () => {
       clientX: firstSpot.x,
       clientY: firstSpot.y,
     });
-    const bar = a.page.getByTestId("selection-bar");
     await expect(bar).toBeVisible();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
       "Selected 1",
@@ -3752,6 +3759,10 @@ test.describe("real browser chat", () => {
       .getByTestId("message-row")
       .filter({ hasText: startsWithText("Selection reply text") });
 
+    await expect(row.getByTestId("message")).toHaveAttribute(
+      "data-status",
+      /^(sent|delivered)$/u,
+    );
     await row.getByTestId("message").click();
     await a.page.getByTestId("message-menu-select").click();
     await expect(a.page.getByTestId("selection-bar")).toBeVisible();
@@ -4158,6 +4169,10 @@ test.describe("real browser chat", () => {
     const expectNoComposerBarEntry = () =>
       expect.poll(composerBarFlag).toBe(false);
 
+    await expect(row.getByTestId("message")).toHaveAttribute(
+      "data-status",
+      /^(sent|delivered)$/u,
+    );
     await row.getByTestId("message").click();
     await a.page.getByTestId("message-menu-reply").click();
     await expect(banner).toBeVisible();
@@ -4356,6 +4371,7 @@ test.describe("real browser chat", () => {
       }),
     ).toBe(true);
 
+    await expect(bubble).toHaveAttribute("data-status", /^(sent|delivered)$/u);
     await bubble.click();
     await a.page.getByTestId("message-menu-select").click();
     await expect(selectionBar).toBeVisible();
