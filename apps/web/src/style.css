@@ -1486,6 +1486,13 @@ body:has(.call-window) {
 .day-separator[data-covered="true"] {
   visibility: hidden;
 }
+.day-separator,
+.floating-day-label,
+.floating-day-label > span {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .load-more {
   flex: 0 0 auto;
   align-self: center;

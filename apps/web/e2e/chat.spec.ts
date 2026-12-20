@@ -4230,6 +4230,35 @@ test.describe("real browser chat", () => {
     await expect(selectionBar).toHaveCount(0);
   });
 
+  test("touch disables text selection on the day label and floating date", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const a = await openUser(browser, {
+      viewport: { width: 360, height: 800 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(a.page, "Day label selection");
+    const daySeparator = a.page.getByTestId("day-separator");
+    const floatingDate = a.page.getByTestId("floating-day-label");
+    const floatingText = floatingDate.locator("span");
+    expect(
+      await a.page.evaluate(
+        () => window.matchMedia("(pointer: coarse)").matches,
+      ),
+    ).toBe(true);
+    await expect(daySeparator).toBeVisible();
+    for (const label of [daySeparator, floatingDate, floatingText]) {
+      await expect(label).toHaveCSS("user-select", "none");
+      await expect(label).toHaveCSS("-webkit-user-select", "none");
+    }
+  });
+
   test("mouse keeps message text selectable while the status is not", async ({
     browser,
   }) => {
