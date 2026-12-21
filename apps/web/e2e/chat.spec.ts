@@ -3740,51 +3740,80 @@ test.describe("real browser chat", () => {
       .toBe(false);
   });
 
-  test("deletes a single selected message from the selection bar", async ({
+  test("deletes two selected own messages in both chats", async ({
     browser,
   }) => {
     test.setTimeout(180_000);
     const a = await openUser(browser);
     const b = await openUser(browser);
-    await createAccount(a.page);
+    const alice = await createAccount(a.page);
     const bob = await createAccount(b.page);
     await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
     await send(a.page, "Selection delete keep");
-    await send(a.page, "Selection delete target");
+    await send(a.page, "Selection delete first");
+    await send(a.page, "Selection delete second");
+    const messageTexts = (page: Page) =>
+      page.locator(".message-list .message-text");
+    await expect(messageTexts(a.page)).toHaveText([
+      "Selection delete keep",
+      "Selection delete first",
+      "Selection delete second",
+    ]);
+    await expect(messageTexts(b.page)).toHaveText([
+      "Selection delete keep",
+      "Selection delete first",
+      "Selection delete second",
+    ]);
     const rows = a.page.getByTestId("message-row");
     const keepRow = rows.filter({
       hasText: startsWithText("Selection delete keep"),
     });
-    const targetRow = rows.filter({
-      hasText: startsWithText("Selection delete target"),
+    const firstRow = rows.filter({
+      hasText: startsWithText("Selection delete first"),
+    });
+    const secondRow = rows.filter({
+      hasText: startsWithText("Selection delete second"),
     });
 
     await keepRow.getByTestId("message").click();
     await a.page.getByTestId("message-menu-select").click();
-    await targetRow.getByTestId("message").click();
+    await firstRow.getByTestId("message").click();
+    await secondRow.getByTestId("message").click();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
-      "Selected 2",
+      "Selected 3",
     );
     await expect(a.page.getByTestId("selection-copy")).toBeVisible();
     await expect(a.page.getByTestId("selection-reply")).toHaveCount(0);
     await expect(a.page.getByTestId("selection-edit")).toHaveCount(0);
-    await expect(a.page.getByTestId("selection-delete")).toHaveCount(0);
 
     await keepRow.getByTestId("message").click();
     await expect(a.page.getByTestId("selection-count")).toHaveText(
-      "Selected 1",
+      "Selected 2",
     );
-    await expect(a.page.getByTestId("selection-delete")).toBeVisible();
-    await a.page.getByTestId("selection-delete").click();
-    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    const deleteButton = a.page.getByTestId("selection-delete");
+    await expect(deleteButton).toBeVisible();
+    await expect(deleteButton).toBeEnabled();
+    await deleteButton.click();
+    await expect(a.page.getByTestId("selection-bar")).toBeVisible();
     const confirmation = a.page.getByTestId("delete-confirm");
     await expect(confirmation).toBeVisible();
-    await expect(confirmation).toContainText("Delete this message?");
+    await expect(confirmation).toContainText("Delete the selected messages?");
+    await expect(a.page.getByTestId("selection-copy")).toBeDisabled();
     await a.page.getByTestId("confirm-delete-message").click();
-    await expect(a.page.getByTestId("message-deleted")).toHaveText(
-      "You deleted this message",
-    );
-    await expect(keepRow).toBeVisible();
+
+    await expect(messageTexts(a.page)).toHaveText([
+      "Selection delete keep",
+      "You deleted these messages",
+    ]);
+    await expect(messageTexts(b.page)).toHaveText([
+      "Selection delete keep",
+      "The other person deleted these messages",
+    ]);
+    await expect(a.page.getByTestId("delete-confirm")).toHaveCount(0);
+    await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
+    expect(await a.page.content()).not.toContain("Selection delete first");
+    expect(await b.page.content()).not.toContain("Selection delete second");
   });
 
   test("hides selected incoming messages for Bob only and on his second device", async ({

@@ -284,6 +284,12 @@ export const strings = {
       "Удалить это сообщение? Его текст будет стёрт на сервере и у собеседника. Гарантий нет: собеседник мог уже прочитать или сохранить сообщение.",
     savedDeleteConfirm:
       "Удалить эту заметку? Её текст будет стёрт на сервере. Гарантий нет: текст могли прочитать, скопировать или сфотографировать раньше; хостинг может ограниченное время хранить резервные копии; изменённый клиент мог сохранить текст.",
+    deleteManyConfirm:
+      "Удалить выбранные сообщения? Их текст будет стёрт на сервере и у собеседника. Гарантий нет: он мог уже прочитать или сохранить их.",
+    savedDeleteManyConfirm:
+      "Удалить выбранные заметки? Их текст будет стёрт на сервере. Гарантий нет: их могли прочитать или скопировать раньше.",
+    deleteManyLimit: "Не больше 30 своих сообщений за раз",
+    deleteManyFailed: "Удалены не все сообщения. Попробуйте ещё раз.",
     hideConfirm: "Удалить выбранные сообщения только у вас?",
     hideConfirmNote: "У собеседника они останутся.",
     hideFailed: "Не удалось удалить сообщения. Попробуйте ещё раз.",
@@ -640,6 +646,12 @@ export const strings = {
       "Delete this message? Its text will be erased on the server and for the other person. Nothing is guaranteed: they may have already read or saved the message.",
     savedDeleteConfirm:
       "Delete this note? Its text will be erased on the server. Nothing is guaranteed: the text may have been read, copied, or photographed earlier; the host may keep backups for a limited time; a modified client may have saved it.",
+    deleteManyConfirm:
+      "Delete the selected messages? Their text will be erased on the server and for the other person. No guarantees: they may already have read or saved them.",
+    savedDeleteManyConfirm:
+      "Delete the selected notes? Their text will be erased on the server. No guarantees: they may have been read or copied earlier.",
+    deleteManyLimit: "No more than 30 of your messages at a time",
+    deleteManyFailed: "Not all messages were deleted. Please try again.",
     hideConfirm: "Delete the selected messages only for you?",
     hideConfirmNote: "They will stay with the other person.",
     hideFailed: "Could not delete the messages. Please try again.",
@@ -998,6 +1010,12 @@ export const strings = {
       "Видалити це повідомлення? Його текст буде стерто на сервері та у співрозмовника. Гарантій немає: співрозмовник міг уже прочитати або зберегти повідомлення.",
     savedDeleteConfirm:
       "Видалити цю нотатку? Її текст буде стерто на сервері. Гарантій немає: текст могли прочитати, скопіювати або сфотографувати раніше; хостинг може обмежений час зберігати резервні копії; змінений клієнт міг зберегти текст.",
+    deleteManyConfirm:
+      "Видалити вибрані повідомлення? Їх текст буде стерто на сервері та у співрозмовника. Гарантій немає: він міг уже прочитати або зберегти їх.",
+    savedDeleteManyConfirm:
+      "Видалити вибрані нотатки? Їх текст буде стерто на сервері. Гарантій немає: їх могли прочитати або скопіювати раніше.",
+    deleteManyLimit: "Не більше 30 своїх повідомлень за раз",
+    deleteManyFailed: "Видалено не всі повідомлення. Спробуйте ще раз.",
     hideConfirm: "Видалити вибрані повідомлення лише у вас?",
     hideConfirmNote: "У співрозмовника вони залишаться.",
     hideFailed: "Не вдалося видалити повідомлення. Спробуйте ще раз.",

@@ -51,6 +51,7 @@ export function DeleteConfirmBar({
   sendLabel,
   cancelLabel,
   busy = false,
+  cancelDisabled = busy,
   onSend,
   onCancel,
 }: {
@@ -59,6 +60,7 @@ export function DeleteConfirmBar({
   sendLabel: string;
   cancelLabel: string;
   busy?: boolean;
+  cancelDisabled?: boolean;
   onSend: () => void;
   onCancel: () => void;
 }) {
@@ -87,7 +89,7 @@ export function DeleteConfirmBar({
           type="button"
           className="text-button edit-banner-cancel"
           data-testid="cancel-delete-message"
-          disabled={busy}
+          disabled={cancelDisabled}
           onClick={onCancel}
         >
           {cancelLabel}

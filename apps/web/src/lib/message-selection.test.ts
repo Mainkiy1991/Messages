@@ -113,6 +113,8 @@ describe("selectionActions", () => {
       reply: true,
       edit: true,
       delete: true,
+      deleteMany: false,
+      deleteOverLimit: false,
       hide: false,
       copy: true,
       forward: true,
@@ -131,6 +133,8 @@ describe("selectionActions", () => {
       reply: true,
       edit: false,
       delete: false,
+      deleteMany: false,
+      deleteOverLimit: false,
       hide: true,
       copy: true,
       forward: true,
@@ -149,6 +153,8 @@ describe("selectionActions", () => {
       reply: false,
       edit: false,
       delete: false,
+      deleteMany: true,
+      deleteOverLimit: false,
       hide: false,
       copy: true,
       forward: true,
@@ -167,6 +173,8 @@ describe("selectionActions", () => {
       reply: true,
       edit: false,
       delete: false,
+      deleteMany: false,
+      deleteOverLimit: false,
       hide: false,
       copy: true,
       forward: true,
@@ -204,6 +212,8 @@ describe("selectionActions", () => {
       editState: false,
     });
     expect(actions.delete).toBe(false);
+    expect(actions.deleteMany).toBe(false);
+    expect(actions.deleteOverLimit).toBe(false);
     expect(actions.hide).toBe(false);
   });
 
@@ -282,5 +292,90 @@ describe("selectionActions", () => {
         }).forward,
       ).toBe(false);
     }
+  });
+
+  describe("delete many selection rules", () => {
+    const own = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        actionMessage(`m${index}`, "out"),
+      );
+    const ids = (messages: readonly SelectionActionMessage[]) =>
+      messages.map((message) => message.id);
+
+    it("offers delete many for two own messages", () => {
+      const two = own(2);
+      const actions = selectionActions(two, ids(two), {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      });
+      expect(actions.delete).toBe(false);
+      expect(actions.deleteMany).toBe(true);
+      expect(actions.deleteOverLimit).toBe(false);
+      expect(actions.hide).toBe(false);
+    });
+
+    it("offers delete many for exactly thirty own messages", () => {
+      const thirty = own(30);
+      const actions = selectionActions(thirty, ids(thirty), {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      });
+      expect(actions.deleteMany).toBe(true);
+      expect(actions.deleteOverLimit).toBe(false);
+    });
+
+    it("shows the disabled limit for thirty one own messages", () => {
+      const thirtyOne = own(31);
+      const actions = selectionActions(thirtyOne, ids(thirtyOne), {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      });
+      expect(actions.delete).toBe(false);
+      expect(actions.deleteMany).toBe(false);
+      expect(actions.deleteOverLimit).toBe(true);
+      expect(actions.hide).toBe(false);
+    });
+
+    it("refuses delete many for a mix of own and foreign messages", () => {
+      const messages = [
+        actionMessage("a", "out"),
+        actionMessage("b", "out"),
+        actionMessage("c", "in"),
+      ];
+      const actions = selectionActions(messages, ids(messages), {
+        userId: "me",
+        peerId: "peer",
+        editState: false,
+      });
+      expect(actions.delete).toBe(false);
+      expect(actions.deleteMany).toBe(false);
+      expect(actions.deleteOverLimit).toBe(false);
+      expect(actions.hide).toBe(false);
+    });
+
+    it("works the same in the saved chat", () => {
+      const two = own(2);
+      const actions = selectionActions(two, ids(two), {
+        userId: "me",
+        peerId: "me",
+        editState: false,
+      });
+      expect(actions.deleteMany).toBe(true);
+      expect(actions.hide).toBe(false);
+    });
+
+    it("hides delete many while another edit is in progress", () => {
+      const two = own(2);
+      const actions = selectionActions(two, ids(two), {
+        userId: "me",
+        peerId: "peer",
+        editState: true,
+      });
+      expect(actions.deleteMany).toBe(false);
+      expect(actions.deleteOverLimit).toBe(false);
+    });
   });
 });
