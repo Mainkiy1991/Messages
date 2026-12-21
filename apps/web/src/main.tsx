@@ -48,6 +48,7 @@ import {
   selectionActions,
   toggleSelected,
 } from "./lib/message-selection.js";
+import { deleteManyInOrder } from "./lib/delete-many.js";
 import { phraseMatchesAccount } from "./lib/seed-check.js";
 import { shouldSubmitOnEnter } from "./composer-keys.js";
 import { computeStickScrollTop } from "./stick-to-bottom.js";
@@ -159,7 +160,8 @@ const logoutReasons = [
 const CHAT_ROW_DELETE_HOVER_DELAY_MS = 1000;
 type DeleteConfirmState =
   | { kind: "message"; id: string }
-  | { kind: "hide"; peerId: string; ids: string[] };
+  | { kind: "hide"; peerId: string; ids: string[] }
+  | { kind: "messages"; peerId: string; ids: string[] };
 function App() {
   const [language, setLanguage] = useState<Language>(() =>
     getInitialLanguage(
@@ -275,6 +277,8 @@ function App() {
      confirmation owns the composer bar instead. */
   const hideConfirmOpen = deleteConfirm?.kind === "hide";
   const messageDeleteConfirm = deleteConfirm?.kind === "message";
+  const manyDeleteConfirm = deleteConfirm?.kind === "messages";
+  const selectionConfirmOpen = hideConfirmOpen || manyDeleteConfirm;
   const [composerError, setComposerError] = useState("");
   const [chatError, setChatError] = useState("");
   const [floatingDayLabel, setFloatingDayLabel] = useState("");
@@ -538,7 +542,7 @@ function App() {
   }
 
   function toggleMessageSelection(message: ChatMessage) {
-    if (hideConfirmOpen) return;
+    if (selectionConfirmOpen) return;
     if (!isSelectable(message)) return;
     setSelectedIds((current) => toggleSelected(current, message.id));
   }
@@ -1517,10 +1521,10 @@ function App() {
     closeSelection();
   }, [activeChat, selectionMode]);
   useEffect(() => {
-    /* Leaving the selection mode takes its hide confirmation with it. */
-    if (selectionMode || !hideConfirmOpen) return;
+    /* Leaving the selection mode takes its confirmation with it. */
+    if (selectionMode || !selectionConfirmOpen) return;
     cancelDeleteMessage();
-  }, [hideConfirmOpen, selectionMode]);
+  }, [selectionConfirmOpen, selectionMode]);
   useEffect(() => {
     // The edit target belongs to one chat, so leaving the chat ends the mode.
     if (!editState || editState.peerId === activePeer) return;
@@ -1588,6 +1592,18 @@ function App() {
       cancelDeleteMessage();
       return;
     }
+    if (deleteConfirm.kind === "messages") {
+      /* The many-delete run trims the remaining rows itself. */
+      if (deleteBusy) return;
+      const remaining = deleteConfirm.ids.filter((id) => {
+        const message = activeChat?.messages.find((item) => item.id === id);
+        return message !== undefined && canDeleteMessage(message);
+      });
+      if (remaining.length === 0) cancelDeleteMessage();
+      else if (remaining.length !== deleteConfirm.ids.length)
+        setDeleteConfirm({ ...deleteConfirm, ids: remaining });
+      return;
+    }
     const remaining = deleteConfirm.ids.filter((id) =>
       activeChat?.messages.some(
         (message) =>
@@ -1597,7 +1613,7 @@ function App() {
     if (remaining.length === 0) cancelDeleteMessage();
     else if (remaining.length !== deleteConfirm.ids.length)
       setDeleteConfirm({ ...deleteConfirm, ids: remaining });
-  }, [activeChat, activePeer, deleteConfirm]);
+  }, [activeChat, activePeer, deleteConfirm, deleteBusy]);
   useEffect(() => {
     setActiveEditId(null);
     cancelDeleteMessage();
@@ -2187,6 +2203,21 @@ function App() {
     setDeleteConfirm({ kind: "hide", peerId: activePeer, ids });
   }
 
+  /** Opens one confirmation for every selected own row, in feed order. */
+  function beginDeleteSelection() {
+    if (!activePeer || !selectionActionState.deleteMany) return;
+    const selected = new Set(selectedIds);
+    const ids = activeMessages
+      .filter(
+        (message) => selected.has(message.id) && canDeleteMessage(message),
+      )
+      .map((message) => message.id);
+    if (ids.length === 0) return;
+    setActiveEditId(null);
+    setDeleteError("");
+    setDeleteConfirm({ kind: "messages", peerId: activePeer, ids });
+  }
+
   function cancelDeleteMessage() {
     deleteRequestRef.current += 1;
     setDeleteConfirm(null);
@@ -2214,6 +2245,35 @@ function App() {
     }
     setDeleteConfirm(null);
     setDeleteError("");
+  }
+
+  async function confirmDeleteMessages() {
+    if (!deleteConfirm || deleteConfirm.kind !== "messages" || !activePeer)
+      return;
+    if (deleteBusy) return;
+    if (deleteConfirm.peerId !== activePeer) return;
+    const { peerId, ids } = deleteConfirm;
+    const request = ++deleteRequestRef.current;
+    setDeleteBusy(true);
+    setDeleteError("");
+    const result = await deleteManyInOrder(ids, {
+      deleteMessage: (id) =>
+        controllerRef.current?.deleteMessage(peerId, id) ??
+        Promise.resolve({ ok: false, error: "server_unavailable" }),
+      isCancelled: () => request !== deleteRequestRef.current,
+    });
+    if (request !== deleteRequestRef.current) return;
+    setDeleteBusy(false);
+    if (result.status === "cancelled") return;
+    if (result.status === "failed") {
+      setSelectedIds(result.remainingIds);
+      setDeleteConfirm({ ...deleteConfirm, ids: result.remainingIds });
+      setDeleteError(t.deleteManyFailed);
+      return;
+    }
+    setDeleteConfirm(null);
+    setDeleteError("");
+    closeSelection();
   }
 
   async function confirmHideMessages() {
@@ -3196,7 +3256,7 @@ function App() {
                             data-testid="selection-copy"
                             aria-label={t.copy}
                             title={t.copy}
-                            disabled={hideConfirmOpen}
+                            disabled={selectionConfirmOpen}
                             onClick={() => void copySelection()}
                           >
                             <MessageMenuIcon item="copy" />
@@ -3208,7 +3268,7 @@ function App() {
                               data-testid="selection-reply"
                               aria-label={t.replyAction}
                               title={t.replyAction}
-                              disabled={hideConfirmOpen}
+                              disabled={selectionConfirmOpen}
                               onClick={() => runSelectionAction(beginReply)}
                             >
                               <MessageMenuIcon item="reply" />
@@ -3227,7 +3287,8 @@ function App() {
                                   : t.forwardLimit
                               }
                               disabled={
-                                !selectionActionState.forward || hideConfirmOpen
+                                !selectionActionState.forward ||
+                                selectionConfirmOpen
                               }
                               onClick={beginForwardSelection}
                             >
@@ -3241,13 +3302,15 @@ function App() {
                               data-testid="selection-edit"
                               aria-label={t.edit}
                               title={t.edit}
-                              disabled={hideConfirmOpen}
+                              disabled={selectionConfirmOpen}
                               onClick={() => runSelectionAction(beginEdit)}
                             >
                               <MessageMenuIcon item="edit" />
                             </button>
                           )}
                           {(selectionActionState.delete ||
+                            selectionActionState.deleteMany ||
+                            selectionActionState.deleteOverLimit ||
                             selectionActionState.hide ||
                             selectionOverHideLimit) && (
                             <button
@@ -3256,21 +3319,27 @@ function App() {
                               data-testid="selection-delete"
                               aria-label={t.delete}
                               title={
-                                selectionActionState.hide ||
-                                selectionActionState.delete
-                                  ? t.delete
-                                  : t.hideLimit
+                                selectionActionState.deleteOverLimit
+                                  ? t.deleteManyLimit
+                                  : selectionActionState.delete ||
+                                      selectionActionState.deleteMany ||
+                                      selectionActionState.hide
+                                    ? t.delete
+                                    : t.hideLimit
                               }
                               disabled={
-                                hideConfirmOpen ||
+                                selectionConfirmOpen ||
                                 !(
                                   selectionActionState.hide ||
-                                  selectionActionState.delete
+                                  selectionActionState.delete ||
+                                  selectionActionState.deleteMany
                                 )
                               }
                               onClick={() => {
                                 if (selectionActionState.hide)
                                   beginHideSelection();
+                                else if (selectionActionState.deleteMany)
+                                  beginDeleteSelection();
                                 else runSelectionAction(beginDeleteMessage);
                               }}
                             >
@@ -3939,9 +4008,13 @@ function App() {
                         text={
                           deleteConfirm.kind === "hide"
                             ? t.hideConfirm
-                            : isSavedChat
-                              ? t.savedDeleteConfirm
-                              : t.deleteConfirm
+                            : deleteConfirm.kind === "messages"
+                              ? isSavedChat
+                                ? t.savedDeleteManyConfirm
+                                : t.deleteManyConfirm
+                              : isSavedChat
+                                ? t.savedDeleteConfirm
+                                : t.deleteConfirm
                         }
                         note={
                           deleteConfirm.kind === "hide"
@@ -3951,10 +4024,15 @@ function App() {
                         sendLabel={t.delete}
                         cancelLabel={t.cancel}
                         busy={deleteBusy}
+                        cancelDisabled={
+                          deleteConfirm.kind === "messages" ? false : deleteBusy
+                        }
                         onSend={() =>
                           void (deleteConfirm.kind === "hide"
                             ? confirmHideMessages()
-                            : confirmDeleteMessage())
+                            : deleteConfirm.kind === "messages"
+                              ? confirmDeleteMessages()
+                              : confirmDeleteMessage())
                         }
                         onCancel={cancelDeleteMessage}
                       />

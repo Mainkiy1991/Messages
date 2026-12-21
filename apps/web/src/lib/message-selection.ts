@@ -21,6 +21,8 @@ export type SelectionActions = {
   reply: boolean;
   edit: boolean;
   delete: boolean;
+  deleteMany: boolean;
+  deleteOverLimit: boolean;
   hide: boolean;
   copy: boolean;
   forward: boolean;
@@ -28,6 +30,9 @@ export type SelectionActions = {
 
 /** Most incoming messages one hide request may carry. */
 export const HIDE_MAX_MESSAGES = 100;
+
+/** Most own messages one delete-many run may send (server: 60 per minute). */
+export const DELETE_MANY_MAX_MESSAGES = 30;
 
 type HideContext = { userId?: string; peerId?: string };
 
@@ -100,11 +105,28 @@ export function selectionActions(
   const selectedIds = new Set(ids);
   const selected = messages.filter((message) => selectedIds.has(message.id));
   const single = selected.length === 1 ? selected[0]! : null;
+  const ownDeletable =
+    selected.length > 0 &&
+    selected.every((message) => canDeleteMessage(message));
+  const deleteSingle =
+    single !== null && !ctx.editState && canDeleteMessage(single);
+  const deleteMany =
+    !ctx.editState &&
+    !deleteSingle &&
+    selected.length >= 2 &&
+    selected.length <= DELETE_MANY_MAX_MESSAGES &&
+    ownDeletable;
+  const deleteOverLimit =
+    !ctx.editState &&
+    selected.length > DELETE_MANY_MAX_MESSAGES &&
+    ownDeletable;
   return {
     reply: single !== null && canReplyTo(single),
     edit:
       single !== null && !ctx.editState && canEditMessage(single, ctx.userId),
-    delete: single !== null && !ctx.editState && canDeleteMessage(single),
+    delete: deleteSingle,
+    deleteMany,
+    deleteOverLimit,
     hide:
       selected.length <= HIDE_MAX_MESSAGES &&
       canHideSelection(messages, ids, ctx),
