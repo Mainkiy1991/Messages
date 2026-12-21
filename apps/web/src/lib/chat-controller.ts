@@ -625,6 +625,7 @@ export class ChatController {
       (chat) =>
         chat.peerId === this.userId ||
         serverPeers.has(chat.peerId) ||
+        chat.messages.some((message) => !message.seq) ||
         (this.sessionLocalPeers.has(chat.peerId) &&
           !this.serverConversationPeers.has(chat.peerId)),
     );
@@ -2207,7 +2208,7 @@ export class ChatController {
       BigInt(clearedBeforeSeq) > BigInt(previous) ? clearedBeforeSeq : previous;
     this.clearedBeforeSeqs.set(peerId, threshold);
     this.sessionLocalPeers.delete(peerId);
-    this.connection.clearPeer(peerId);
+    if (!fromList) this.connection.clearPeer(peerId);
     const selfChat = peerId === this.userId;
     let found = false;
     const chats = this.state.chats
@@ -2215,7 +2216,9 @@ export class ChatController {
         if (chat.peerId !== peerId) return chat;
         found = true;
         const messages = chat.messages.filter(
-          (message) => !!message.seq && BigInt(message.seq) > BigInt(threshold),
+          (message) =>
+            (fromList && !message.seq) ||
+            (!!message.seq && BigInt(message.seq) > BigInt(threshold)),
         );
         if (!fromList && hidden && !selfChat) return null;
         return {
@@ -2252,6 +2255,7 @@ export class ChatController {
     } else {
       this.update({ chats });
     }
+    if (fromList) return;
     const outbox = this.deps.outbox ?? indexedDbOutbox;
     try {
       if (outbox.removeForPeer) {

@@ -34,7 +34,7 @@ import {
   type ChatControllerDependencies,
   type ChatMessage,
 } from "./chat-controller.js";
-import type { IncomingFrame } from "./websocket.js";
+import type { IncomingFrame, OutgoingFrame } from "./websocket.js";
 import type { ServerSession } from "../session.js";
 
 const alice = deriveKeys(
@@ -266,6 +266,50 @@ function deliverFrame(controller: ChatController, frame: IncomingFrame) {
 
 function chatFor(controller: ChatController, peerId: string) {
   return controller.getSnapshot().chats.find((chat) => chat.peerId === peerId);
+}
+
+function queuedFrame(
+  peerId: string,
+  clientMsgId: string,
+  text: string,
+): OutgoingFrame {
+  return {
+    type: "send",
+    clientMsgId,
+    to: peerId,
+    ciphertext: "Y2lwaGVy",
+    senderCopy: encryptHistoryEntry({
+      historyKey: alice.historyKey,
+      senderId: aliceId,
+      clientMsgId,
+      peerId,
+      text,
+      sentAt: Date.now(),
+    }),
+  };
+}
+
+function makeOutbox(initial: OutgoingFrame[] = []) {
+  const queued = initial.slice();
+  const store: ChatControllerDependencies["outbox"] = {
+    list: async () => queued.slice(),
+    put: async (_userId, frame) => {
+      if (!queued.some((item) => item.clientMsgId === frame.clientMsgId))
+        queued.push(frame);
+    },
+    remove: async (_userId, id) => {
+      const index = queued.findIndex((frame) => frame.clientMsgId === id);
+      if (index >= 0) queued.splice(index, 1);
+    },
+    removeForPeer: async (_userId, peerId) => {
+      for (let index = queued.length - 1; index >= 0; index--)
+        if (queued[index]?.to === peerId) queued.splice(index, 1);
+    },
+    clear: async () => {
+      queued.length = 0;
+    },
+  };
+  return { queued, store };
 }
 
 describe("ChatController", () => {
@@ -1995,18 +2039,15 @@ describe("ChatController", () => {
     await waitFor(() => f.sockets.length === 1);
     f.sockets[0]!.open();
     f.sockets[0]!.frame({ type: "auth_ok", userId: aliceId });
-    await waitFor(
-      () =>
-        f.controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
-          ?.historyLoaded === true,
-    );
+    await waitFor(() => chatFor(f.controller, bobId) !== undefined);
+    await f.controller.openChat(bobId);
+    await waitFor(() => chatFor(f.controller, bobId)?.historyLoaded === true);
     expect(
-      f.controller
-        .getSnapshot()
-        .chats.find((chat) => chat.peerId === bobId)
-        ?.messages.map((message) => message.seq),
+      chatFor(f.controller, bobId)
+        ?.messages.map((message) => message.seq)
+        .filter((seq) => !!seq),
     ).toEqual(["100"]);
-    expect(queued.map((frame) => frame.to)).toEqual([charlieId]);
+    expect(queued.map((frame) => frame.to)).toEqual([bobId, charlieId]);
 
     f.sockets[0]!.frame({
       type: "conversation_cleared",
@@ -2014,6 +2055,8 @@ describe("ChatController", () => {
       clearedBeforeSeq: "100",
     });
     await waitFor(() => chatFor(f.controller, bobId)?.cleared === true);
+    await waitFor(() => queued.length === 1);
+    expect(queued.map((frame) => frame.to)).toEqual([charlieId]);
     const oldCiphertext = encryptTextMessage({
       senderEncryptionPrivateKey: bob.encryption.privateKey,
       recipientEncryptionPublicKey: alice.encryption.publicKey,
@@ -2243,6 +2286,164 @@ describe("ChatController", () => {
     ).loadConversations("token-hidden-summary");
     expect(chatFor(hidden.controller, bobId)).toBeUndefined();
     hidden.controller.stop();
+  });
+
+  it("keeps an unsent message when the cleared list reloads while offline", async () => {
+    vi.stubGlobal("window", {});
+    const outbox = makeOutbox();
+    let clearedBeforeSeq = "10";
+    const historyClientMsgId = "12".padStart(32, "0");
+    const historyRow = {
+      id: "history-12",
+      seq: "12",
+      direction: "out" as const,
+      clientMsgId: historyClientMsgId,
+      payload: encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        senderId: aliceId,
+        clientMsgId: historyClientMsgId,
+        peerId: bobId,
+        text: "history 12",
+        sentAt: Date.now(),
+      }),
+      createdAt: new Date().toISOString(),
+      deliveredAt: null,
+    };
+    const f = makeController({
+      initialSession: session("token-outbox-cleared"),
+      random: () => 0,
+      outbox: outbox.store,
+      getConversations: async () => ({
+        conversations: [
+          { peerId: bobId, lastSeq: "12", lastCreatedAt: future() },
+        ],
+        cleared: [{ peerId: bobId, clearedBeforeSeq }],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => ({ hasMore: false, messages: [historyRow] }),
+    });
+    f.controller.start();
+    await waitFor(() => f.sockets.length === 1);
+    await authenticate(f.sockets[0]!);
+    await f.controller.openChat(bobId);
+    await waitFor(() => chatFor(f.controller, bobId)?.historyLoaded === true);
+    expect(
+      chatFor(f.controller, bobId)?.messages.map((item) => item.seq),
+    ).toEqual(["12"]);
+
+    f.sockets[0]!.close(1006);
+    await waitFor(
+      () => f.controller.getSnapshot().connectionState === "offline",
+    );
+    await f.controller.sendText("offline message");
+    expect(outbox.queued).toHaveLength(1);
+    const clientMsgId = outbox.queued[0]!.clientMsgId;
+    expect(outbox.queued[0]!.to).toBe(bobId);
+
+    clearedBeforeSeq = "12";
+    await (
+      f.controller as unknown as {
+        loadConversations(token: string): Promise<void>;
+      }
+    ).loadConversations("token-outbox-cleared");
+
+    const chat = chatFor(f.controller, bobId);
+    expect(chat?.messages.map((message) => message.text)).toEqual([
+      "offline message",
+    ]);
+    expect(chat?.messages[0]?.seq).toBeUndefined();
+    expect(outbox.queued.map((frame) => frame.clientMsgId)).toEqual([
+      clientMsgId,
+    ]);
+
+    await waitFor(() => f.sockets.length === 2, 3000);
+    await authenticate(f.sockets[1]!);
+    await waitFor(() =>
+      f.sockets[1]!.decoded().some(
+        (frame) => frame.type === "send" && frame.clientMsgId === clientMsgId,
+      ),
+    );
+    f.controller.stop();
+  });
+
+  it("restores unsent messages of cleared chats from the outbox after reload", async () => {
+    vi.stubGlobal("window", {});
+    for (const hidden of [false, true]) {
+      const clientMsgId = (hidden ? "2" : "1").padStart(32, "0");
+      const text = hidden ? "hidden unsent" : "visible unsent";
+      const outbox = makeOutbox([queuedFrame(bobId, clientMsgId, text)]);
+      const f = makeController({
+        initialSession: session(`token-reload-${hidden}`),
+        outbox: outbox.store,
+        getConversations: async () => ({
+          conversations: hidden
+            ? []
+            : [{ peerId: bobId, lastSeq: "10", lastCreatedAt: future() }],
+          cleared: [{ peerId: bobId, clearedBeforeSeq: "10", hidden }],
+        }),
+        getContacts: async () => ({ version: "0", blob: null }),
+        getHistory: async () => ({ hasMore: false, messages: [] }),
+      });
+      f.controller.start();
+      await waitFor(() => f.sockets.length === 1);
+      await authenticate(f.sockets[0]!);
+      await waitFor(() =>
+        f.sockets[0]!.decoded().some(
+          (frame) => frame.type === "send" && frame.clientMsgId === clientMsgId,
+        ),
+      );
+      const chat = chatFor(f.controller, bobId);
+      expect(chat?.messages.map((message) => message.text)).toEqual([text]);
+      expect(chat?.messages[0]?.seq).toBeUndefined();
+      expect(outbox.queued.map((frame) => frame.clientMsgId)).toEqual([
+        clientMsgId,
+      ]);
+      f.controller.stop();
+    }
+  });
+
+  it("clears the queues when a live conversation_cleared frame arrives", async () => {
+    vi.stubGlobal("window", {});
+    const outbox = makeOutbox();
+    const f = makeController({
+      initialSession: session("token-live-clear-queue"),
+      random: () => 0,
+      outbox: outbox.store,
+      getConversations: async () => ({
+        conversations: [
+          { peerId: bobId, lastSeq: "1", lastCreatedAt: future() },
+        ],
+        cleared: [],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => ({ hasMore: false, messages: [] }),
+    });
+    f.controller.start();
+    await waitFor(() => f.sockets.length === 1);
+    await authenticate(f.sockets[0]!);
+    await f.controller.openChat(bobId);
+    await waitFor(() => chatFor(f.controller, bobId)?.historyLoaded === true);
+    f.sockets[0]!.close(1006);
+    await waitFor(
+      () => f.controller.getSnapshot().connectionState === "offline",
+    );
+    await f.controller.sendText("live clear");
+    const connection = (
+      f.controller as unknown as {
+        connection: { outbox: Map<string, unknown> };
+      }
+    ).connection;
+    expect(connection.outbox.size).toBe(1);
+
+    await deliverFrame(f.controller, {
+      type: "conversation_cleared",
+      peerId: bobId,
+      clearedBeforeSeq: "5",
+    });
+    expect(chatFor(f.controller, bobId)?.messages).toEqual([]);
+    expect(outbox.queued).toEqual([]);
+    expect(connection.outbox.size).toBe(0);
+    f.controller.stop();
   });
 
   it("loads valid server unread counts and defaults invalid or excluded chats to zero", async () => {
