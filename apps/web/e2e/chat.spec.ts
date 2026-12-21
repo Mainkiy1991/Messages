@@ -3802,8 +3802,14 @@ test.describe("real browser chat", () => {
     await expect(a.page.getByTestId("selection-copy")).toBeDisabled();
     await a.page.getByTestId("confirm-delete-message").click();
 
-    await expect(messageTexts(a.page)).toHaveText(["Selection delete keep"]);
-    await expect(messageTexts(b.page)).toHaveText(["Selection delete keep"]);
+    await expect(messageTexts(a.page)).toHaveText([
+      "Selection delete keep",
+      "You deleted these messages",
+    ]);
+    await expect(messageTexts(b.page)).toHaveText([
+      "Selection delete keep",
+      "The other person deleted these messages",
+    ]);
     await expect(a.page.getByTestId("delete-confirm")).toHaveCount(0);
     await expect(a.page.getByTestId("selection-bar")).toHaveCount(0);
     expect(await a.page.content()).not.toContain("Selection delete first");
