@@ -13,10 +13,27 @@ export interface OutboxStore {
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, 1);
+    const timer = globalThis.setTimeout(() => {
+      reject(new DOMException("IndexedDB open timed out", "TimeoutError"));
+    }, 5_000);
+    const clearTimer = () => globalThis.clearTimeout(timer);
     request.onupgradeneeded = () =>
       request.result.createObjectStore(STORE, { keyPath: "key" });
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      clearTimer();
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      clearTimer();
+      reject(request.error);
+    };
+    request.onblocked = () => {
+      clearTimer();
+      reject(
+        request.error ??
+          new DOMException("IndexedDB open blocked", "AbortError"),
+      );
+    };
   });
 }
 function transact<T>(
@@ -39,6 +56,13 @@ function transact<T>(
         tx.onerror = () => {
           db.close();
           reject(tx.error);
+        };
+        tx.onabort = () => {
+          db.close();
+          reject(
+            tx.error ??
+              new DOMException("IndexedDB transaction aborted", "AbortError"),
+          );
         };
       }),
   );

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { indexedDbOutbox } from "./outbox.js";
 
 describe("encrypted IndexedDB outbox", () => {
@@ -38,5 +38,38 @@ describe("encrypted IndexedDB outbox", () => {
     expect(await indexedDbOutbox.list("user-b")).toEqual([
       frame("msg-c", "peer-a"),
     ]);
+  });
+
+  it("rejects an IndexedDB open that never responds after five seconds", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("indexedDB", {
+      open: () => ({
+        set onupgradeneeded(_: unknown) {},
+        set onsuccess(_: unknown) {},
+        set onerror(_: unknown) {},
+        set onblocked(_: unknown) {},
+      }),
+    });
+    const pending = indexedDbOutbox.list("user-a");
+    const rejected = expect(pending).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await rejected;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects a blocked IndexedDB open immediately", async () => {
+    const open = vi.fn(() => {
+      const request: Record<string, unknown> = {};
+      queueMicrotask(() => (request.onblocked as (() => void) | undefined)?.());
+      return request;
+    });
+    vi.stubGlobal("indexedDB", { open });
+    await expect(indexedDbOutbox.list("user-a")).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    vi.unstubAllGlobals();
   });
 });

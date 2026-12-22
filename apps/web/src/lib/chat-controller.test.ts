@@ -8392,3 +8392,163 @@ describe("ChatController profiles", () => {
     expect(f.getLoginCount()).toBe(1);
   });
 });
+
+describe("account loading recovery", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("continues loading conversations when outbox listing stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const getConversations = vi.fn(async () => ({
+      conversations: [{ peerId: bobId }],
+    }));
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      outbox: {
+        list: () => new Promise(() => undefined),
+        put: async () => undefined,
+        remove: async () => undefined,
+        clear: async () => undefined,
+      },
+      getConversations,
+      getContacts: async () => ({ version: "0", blob: null }),
+    });
+    controller.start();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.runAllTicks();
+    expect(getConversations).toHaveBeenCalled();
+    expect(
+      controller.getSnapshot().chats.some((chat) => chat.peerId === bobId),
+    ).toBe(true);
+    controller.stop();
+  });
+
+  it("retries ensureSession errors that are not classified as retryable", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    let logins = 0;
+    const controller = new ChatController(alice, aliceId, null, {
+      login: async () => {
+        if (++logins === 1) throw new Error("temporary session failure");
+        return session("token");
+      },
+      getConversations: async () => ({ conversations: [{ peerId: bobId }] }),
+      getContacts: async () => ({ version: "0", blob: null }),
+    });
+    controller.start();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.runAllTicks();
+    expect(
+      controller.getSnapshot().chats.some((chat) => chat.peerId === bobId),
+    ).toBe(true);
+    controller.stop();
+  });
+});
+
+describe("account loading watchdog", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("retries stalled account loading after twenty seconds", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    let reads = 0;
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      outbox: {
+        list: async () => [],
+        put: async () => undefined,
+        remove: async () => undefined,
+        clear: async () => undefined,
+      },
+      getConversations: async () => {
+        if (++reads === 1) return new Promise(() => undefined);
+        return { conversations: [{ peerId: bobId }] };
+      },
+      getContacts: async () => ({ version: "0", blob: null }),
+    });
+    controller.start();
+    const internals = controller as unknown as {
+      connection: { handlers: { onState(state: "connected"): void } };
+    };
+    internals.connection.handlers.onState("connected");
+    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.runAllTicks();
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(
+      controller.getSnapshot().chats.some((chat) => chat.peerId === bobId),
+    ).toBe(true);
+    const stoppedReads = reads;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads).toBe(stoppedReads);
+    controller.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads).toBe(stoppedReads);
+  });
+});
+
+it("unpauses sending when flushing a stalled outbox times out", async () => {
+  vi.useFakeTimers();
+  const controller = new ChatController(alice, aliceId, session("token"), {
+    outbox: {
+      list: () => new Promise(() => undefined),
+      put: async () => undefined,
+      remove: async () => undefined,
+      clear: async () => undefined,
+    },
+  });
+  const internals = controller as unknown as {
+    flushOutbox(): Promise<void>;
+    connection: { setSendingPaused: (paused: boolean) => void };
+  };
+  const setSendingPaused = vi.spyOn(internals.connection, "setSendingPaused");
+  const flushing = internals.flushOutbox();
+  await vi.advanceTimersByTimeAsync(4_000);
+  await flushing;
+  expect(setSendingPaused).toHaveBeenCalledWith(false);
+  controller.stop();
+  vi.useRealTimers();
+});
+
+it("treats AbortError as a retryable account error", () => {
+  const controller = new ChatController(alice, aliceId, session("token"));
+  const isRetryable = (
+    controller as unknown as {
+      isRetryableAccountError(error: unknown): boolean;
+    }
+  ).isRetryableAccountError;
+  expect(
+    isRetryable.call(controller, new DOMException("aborted", "AbortError")),
+  ).toBe(true);
+  controller.stop();
+});
+
+it("clears the watchdog when stopped during stalled loading", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", {});
+  let reads = 0;
+  const controller = new ChatController(alice, aliceId, session("token"), {
+    outbox: {
+      list: async () => [],
+      put: async () => undefined,
+      remove: async () => undefined,
+      clear: async () => undefined,
+    },
+    getConversations: async () => {
+      reads++;
+      return new Promise(() => undefined);
+    },
+    getContacts: async () => ({ version: "0", blob: null }),
+  });
+  controller.start();
+  const internals = controller as unknown as {
+    connection: { handlers: { onState(state: "connected"): void } };
+  };
+  internals.connection.handlers.onState("connected");
+  controller.stop();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(reads).toBe(1);
+});
