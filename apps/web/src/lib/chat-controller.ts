@@ -329,6 +329,9 @@ export class ChatController {
   private profileSharing = new Set<string>();
   private outboxLoaded = false;
   private accountDataLoading: Promise<void> | null = null;
+  private accountDataLoadingStartedAt = 0;
+  private accountDataWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private accountDataWatchdogAttempt = 0;
   private readonly accountDataRetryTimers = new Map<
     "conversations" | "contacts",
     ReturnType<typeof setTimeout>
@@ -401,6 +404,8 @@ export class ChatController {
         onState: (connectionState) => {
           if (connectionState !== "connected") this.calls.connectionLost();
           if (connectionState === "connected") this.markServerResponded();
+          if (connectionState === "connected")
+            this.scheduleAccountDataWatchdog();
           else if (connectionState === "offline") this.beginWaking();
           if (connectionState !== "connected" && this.hasConnected)
             this.connection.setSendingPaused(true);
@@ -499,14 +504,28 @@ export class ChatController {
 
   private async loadAccountData(): Promise<void> {
     if (this.accountDataLoading) return this.accountDataLoading;
-    this.accountDataLoading = (async () => {
-      if (!this.outboxLoaded) await this.loadOutbox();
+    this.accountDataLoadingStartedAt = Date.now();
+    const loading = (async () => {
+      if (!this.outboxLoaded) {
+        let loaded: boolean | undefined;
+        try {
+          loaded = await this.withTimeout(this.loadOutbox(), 4_000);
+        } catch {
+          loaded = false;
+        }
+        if (loaded) this.outboxLoaded = true;
+      }
       if (this.conversationsLoaded && this.contactsLoaded && this.outboxLoaded)
         return;
       let session: ServerSession;
       try {
         session = await this.connection.ensureSession();
       } catch (error) {
+        if (
+          !(error instanceof DeviceRevokedError) &&
+          !this.isRetryableAccountError(error)
+        )
+          this.scheduleAccountRetry("conversations");
         if (this.isRetryableAccountError(error)) {
           if (!this.conversationsLoaded)
             this.scheduleAccountRetry("conversations");
@@ -517,23 +536,25 @@ export class ChatController {
       if (!this.conversationsLoaded)
         await this.loadConversations(session.token);
       if (!this.contactsLoaded) await this.loadContacts(session.token);
-      if (this.conversationsLoaded && this.contactsLoaded)
+      if (this.conversationsLoaded && this.contactsLoaded) {
+        this.clearAccountDataWatchdog();
         void this.loadProfiles();
+      }
       if (this.conversationsLoaded) {
         await this.flushOutbox();
-        this.connection.setSendingPaused(false);
       }
     })().finally(() => {
-      this.accountDataLoading = null;
+      if (this.accountDataLoading === loading) this.accountDataLoading = null;
       if (this.retryAccountDataAfterLoad && !this.stopped) {
         this.retryAccountDataAfterLoad = false;
         void this.loadAccountData();
       }
     });
-    return this.accountDataLoading;
+    this.accountDataLoading = loading;
+    return loading;
   }
 
-  private async loadOutbox(): Promise<void> {
+  private async loadOutbox(): Promise<boolean> {
     try {
       const queued = await (this.deps.outbox ?? indexedDbOutbox).list(
         this.userId,
@@ -601,21 +622,42 @@ export class ChatController {
           arrivalOrder: this.arrivalOrder++,
         });
       }
-      this.outboxLoaded = true;
+      return true;
     } catch {
       this.update({ error: "server_unavailable" });
+      throw new Error("Outbox load failed");
     }
   }
 
   private async flushOutbox(): Promise<void> {
     try {
-      const queued = await (this.deps.outbox ?? indexedDbOutbox).list(
-        this.userId,
+      const queued = await this.withTimeout(
+        (this.deps.outbox ?? indexedDbOutbox).list(this.userId),
+        4_000,
       );
-      for (const frame of queued) this.connection.send(frame);
+      if (queued) for (const frame of queued) this.connection.send(frame);
     } catch {
       this.update({ error: "server_unavailable" });
+    } finally {
+      this.connection.setSendingPaused(false);
     }
+  }
+
+  private withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+  ): Promise<T | undefined> {
+    const setTimer = this.deps.setTimer ?? globalThis.setTimeout;
+    const clearTimer = this.deps.clearTimer ?? globalThis.clearTimeout;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimer(() => resolve(undefined), timeoutMs);
+      }),
+    ]).finally(() => {
+      if (timer !== undefined) clearTimer(timer);
+    });
   }
 
   private reconcileConversations(summaries: Chat[]): Chat[] {
@@ -1234,6 +1276,11 @@ export class ChatController {
 
   private isRetryableAccountError(error: unknown): boolean {
     if (error instanceof DeviceRevokedError) return false;
+    if (
+      error instanceof DOMException &&
+      (error.name === "AbortError" || error.name === "TimeoutError")
+    )
+      return true;
     if (error instanceof ApiError)
       return error.status === 0 || error.status === 401 || error.status >= 500;
     return error instanceof TypeError;
@@ -1254,6 +1301,39 @@ export class ChatController {
       else void this.loadAccountData();
     }, delay);
     this.accountDataRetryTimers.set(resource, timer);
+  }
+
+  private scheduleAccountDataWatchdog(): void {
+    if (this.accountDataWatchdog !== null || this.stopped) return;
+    const delays = [20_000, 40_000, 60_000];
+    const delay = delays[Math.min(this.accountDataWatchdogAttempt, 2)]!;
+    this.accountDataWatchdogAttempt++;
+    const setTimer = this.deps.setTimer ?? globalThis.setTimeout;
+    this.accountDataWatchdog = setTimer(() => {
+      this.accountDataWatchdog = null;
+      if (this.stopped) return;
+      if (this.conversationsLoaded && this.contactsLoaded) {
+        this.accountDataWatchdogAttempt = 0;
+        return;
+      }
+      if (
+        !this.accountDataLoading ||
+        Date.now() - this.accountDataLoadingStartedAt >= 20_000
+      ) {
+        this.accountDataLoading = null;
+        void this.loadAccountData();
+      }
+      this.scheduleAccountDataWatchdog();
+    }, delay);
+  }
+
+  private clearAccountDataWatchdog(): void {
+    if (this.accountDataWatchdog !== null)
+      (this.deps.clearTimer ?? globalThis.clearTimeout)(
+        this.accountDataWatchdog,
+      );
+    this.accountDataWatchdog = null;
+    this.accountDataWatchdogAttempt = 0;
   }
 
   private resetAccountRetry(resource: "conversations" | "contacts"): void {
@@ -1992,6 +2072,7 @@ export class ChatController {
     if (this.wakingTimer)
       (this.deps.clearTimer ?? globalThis.clearTimeout)(this.wakingTimer);
     this.wakingTimer = null;
+    this.clearAccountDataWatchdog();
     for (const timer of this.accountDataRetryTimers.values())
       (this.deps.clearTimer ?? globalThis.clearTimeout)(timer);
     this.accountDataRetryTimers.clear();
