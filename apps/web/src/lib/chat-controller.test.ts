@@ -1222,6 +1222,137 @@ describe("ChatController", () => {
     }
   });
 
+  it("prefetches a selected peer key and queues a message while the socket is closed", async () => {
+    let rejectLaterFetch = false;
+    let resolveFetch!: (value: UserKeys) => void;
+    const fetchPeerKeys = vi.fn(async () => {
+      if (rejectLaterFetch) throw new TypeError("offline");
+      return new Promise<UserKeys>((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
+    const outbox = makeOutbox();
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      fetchPeerKeys,
+      outbox: outbox.store,
+    });
+    (controller as unknown as { profileShared: Set<string> }).profileShared.add(
+      bobId,
+    );
+    (controller as unknown as { update: (patch: object) => void }).update({
+      chats: [
+        { peerId: bobId, messages: [], unreadCount: 0, historyLoaded: true },
+      ],
+    });
+    controller.selectChat(bobId);
+    await waitFor(() => fetchPeerKeys.mock.calls.length === 1);
+    await waitFor(() => controller.getSnapshot().activePeer === bobId);
+    resolveFetch(userKeys(bob));
+    rejectLaterFetch = true;
+    await controller.sendText("queued offline");
+    expect(controller.getSnapshot().error).toBe("");
+    expect(chatFor(controller, bobId)?.messages[0]?.status).toBe("sending");
+    expect(outbox.queued).toHaveLength(1);
+    expect(fetchPeerKeys).toHaveBeenCalledTimes(1);
+    controller.stop();
+  });
+
+  it("does not show a failed selected peer-key prefetch as a chat error", async () => {
+    let requestFailed = false;
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      fetchPeerKeys: async () => {
+        requestFailed = true;
+        throw new TypeError("offline");
+      },
+    });
+    (controller as unknown as { profileShared: Set<string> }).profileShared.add(
+      bobId,
+    );
+    (controller as unknown as { update: (patch: object) => void }).update({
+      chats: [
+        { peerId: bobId, messages: [], unreadCount: 0, historyLoaded: true },
+      ],
+    });
+    controller.selectChat(bobId);
+    await waitFor(() => controller.getSnapshot().activePeer === bobId);
+    await waitFor(() => requestFailed);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(controller.getSnapshot().error).toBe("");
+    controller.stop();
+  });
+
+  it("blocks opening a missing peer from the new-chat form", async () => {
+    const f = makeController({
+      initialSession: session("token"),
+      userKeys: async () => {
+        throw new ApiError(404, "not_found");
+      },
+    });
+    await f.controller.openChat(bobId);
+    expect(f.controller.getSnapshot().error).toBe("user_not_found");
+    expect(f.controller.getSnapshot().activePeer).toBe("");
+    expect(chatFor(f.controller, bobId)).toBeUndefined();
+    f.controller.stop();
+  });
+
+  it("blocks opening a peer with an invalid key", async () => {
+    const f = makeController({
+      initialSession: session("token"),
+      userKeys: async () => {
+        throw new Error("key_binding_invalid");
+      },
+    });
+    await f.controller.openChat(bobId);
+    expect(f.controller.getSnapshot().error).toBe("bad_peer_key");
+    expect(f.controller.getSnapshot().activePeer).toBe("");
+    f.controller.stop();
+  });
+
+  it("blocks a new chat when the peer-key lookup is offline", async () => {
+    const f = makeController({
+      initialSession: session("token"),
+      userKeys: async () => {
+        throw new TypeError("offline");
+      },
+    });
+    await f.controller.openChat(bobId);
+    expect(f.controller.getSnapshot().error).toBe("server_unavailable");
+    expect(f.controller.getSnapshot().activePeer).toBe("");
+    expect(chatFor(f.controller, bobId)).toBeUndefined();
+    f.controller.stop();
+  });
+
+  it("opens an existing chat when the peer-key lookup is offline", async () => {
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      fetchPeerKeys: async () => {
+        throw new TypeError("offline");
+      },
+    });
+    (controller as unknown as { update: (patch: object) => void }).update({
+      chats: [
+        { peerId: bobId, messages: [], unreadCount: 0, historyLoaded: true },
+      ],
+    });
+    (controller as unknown as { profileShared: Set<string> }).profileShared.add(
+      bobId,
+    );
+    await controller.openChat(bobId);
+    expect(controller.getSnapshot().activePeer).toBe(bobId);
+    expect(controller.getSnapshot().error).toBe("");
+    controller.stop();
+  });
+
+  it("does not prefetch a key for the saved chat", async () => {
+    const fetchPeerKeys = vi.fn(async () => userKeys(bob));
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      fetchPeerKeys,
+    });
+    await controller.openChat(aliceId);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchPeerKeys).not.toHaveBeenCalled();
+    controller.stop();
+  });
+
   it("reports a synchronous socket send failure as unavailable and marks the message failed", async () => {
     const f = makeController({ initialSession: session("token-a") });
     f.controller.start();
