@@ -8403,7 +8403,7 @@ describe("account loading recovery", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
     const getConversations = vi.fn(async () => ({
-      conversations: [{ peerId: bobId }],
+      conversations: [{ peerId: bobId, lastSeq: "0", lastCreatedAt: future() }],
     }));
     const controller = new ChatController(alice, aliceId, session("token"), {
       outbox: {
@@ -8434,7 +8434,11 @@ describe("account loading recovery", () => {
         if (++logins === 1) throw new Error("temporary session failure");
         return session("token");
       },
-      getConversations: async () => ({ conversations: [{ peerId: bobId }] }),
+      getConversations: async () => ({
+        conversations: [
+          { peerId: bobId, lastSeq: "0", lastCreatedAt: future() },
+        ],
+      }),
       getContacts: async () => ({ version: "0", blob: null }),
     });
     controller.start();
@@ -8466,7 +8470,11 @@ describe("account loading watchdog", () => {
       },
       getConversations: async () => {
         if (++reads === 1) return new Promise(() => undefined);
-        return { conversations: [{ peerId: bobId }] };
+        return {
+          conversations: [
+            { peerId: bobId, lastSeq: "0", lastCreatedAt: future() },
+          ],
+        };
       },
       getContacts: async () => ({ version: "0", blob: null }),
     });
