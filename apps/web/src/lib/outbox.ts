@@ -29,10 +29,7 @@ function openDb(): Promise<IDBDatabase> {
     };
     request.onblocked = () => {
       clearTimer();
-      reject(
-        request.error ??
-          new DOMException("IndexedDB open blocked", "AbortError"),
-      );
+      reject(new DOMException("IndexedDB open blocked", "AbortError"));
     };
   });
 }

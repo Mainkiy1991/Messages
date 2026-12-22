@@ -63,6 +63,11 @@ describe("encrypted IndexedDB outbox", () => {
   it("rejects a blocked IndexedDB open immediately", async () => {
     const open = vi.fn(() => {
       const request: Record<string, unknown> = {};
+      Object.defineProperty(request, "error", {
+        get: () => {
+          throw new DOMException("pending", "InvalidStateError");
+        },
+      });
       queueMicrotask(() => (request.onblocked as (() => void) | undefined)?.());
       return request;
     });
