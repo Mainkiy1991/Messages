@@ -2030,8 +2030,14 @@ export class ChatController {
     try {
       await this.getVerifiedPeerKey(peerId);
     } catch (error) {
-      this.setError(this.peerKeyError(error));
-      return;
+      const peerKeyError = this.peerKeyError(error);
+      const existingChat =
+        this.serverConversationPeers.has(peerId) ||
+        this.state.chats.some((chat) => chat.peerId === peerId);
+      if (peerKeyError !== "server_unavailable" || !existingChat) {
+        this.setError(peerKeyError);
+        return;
+      }
     }
     const isNewChat =
       !this.serverConversationPeers.has(peerId) &&
@@ -2071,6 +2077,7 @@ export class ChatController {
       return;
     }
     if (!this.state.chats.some((chat) => chat.peerId === peerId)) return;
+    void this.getVerifiedPeerKey(peerId).catch(() => {});
     this.update({ activePeer: peerId, error: "" });
     this.resetUnread(peerId);
     const chat = this.state.chats.find((item) => item.peerId === peerId);
