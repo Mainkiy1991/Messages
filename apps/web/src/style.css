@@ -499,6 +499,17 @@ body:has(.contacts-overlay) {
   display: grid;
   gap: 8px;
 }
+.auto-lock-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.auto-lock-setting select {
+  width: min(58%, 180px);
+  min-width: 0;
+}
 .pin-input {
   -webkit-text-security: disc;
 }

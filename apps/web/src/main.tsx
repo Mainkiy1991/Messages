@@ -146,6 +146,11 @@ import {
   isCallBusy,
   lockDecision,
 } from "./lib/app-lock.js";
+import {
+  AUTO_LOCK_MINUTES,
+  createAutoLock,
+  readAutoLockMinutes,
+} from "./lib/auto-lock.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -199,10 +204,18 @@ function App({ onLock }: { onLock: () => void }) {
     "enable" | "change" | "disable" | "unlock" | null
   >(null);
   const [pinEnabled, setPinEnabled] = useState(false);
+  const [autoLockMinutes, setAutoLockMinutes] = useState(() => {
+    try {
+      return readAutoLockMinutes(window.localStorage);
+    } catch {
+      return 5;
+    }
+  });
   const screenRef = useRef<Screen>("loading");
   screenRef.current = screen;
   const callPhaseRef = useRef<CallState["phase"]>("idle");
   callPhaseRef.current = callPhase;
+  const autoLockRef = useRef<ReturnType<typeof createAutoLock> | null>(null);
   const deferredLockRef = useRef(false);
   const lockChannelRef = useRef<ReturnType<typeof createAppLockChannel> | null>(
     null,
@@ -852,6 +865,36 @@ function App({ onLock }: { onLock: () => void }) {
     if (decision !== "ignore") lockChannelRef.current?.broadcast();
     if (decision === "defer") deferredLockRef.current = true;
   };
+  const lockLocallyRef = useRef(lockLocally);
+  lockLocallyRef.current = lockLocally;
+  useEffect(() => {
+    if (screen !== "home" || !pinEnabled) {
+      autoLockRef.current?.stop();
+      autoLockRef.current = null;
+      return;
+    }
+    let autoLockStorage: Storage | { getItem(): null; setItem(): void };
+    try {
+      autoLockStorage = window.localStorage;
+    } catch {
+      autoLockStorage = { getItem: () => null, setItem: () => {} };
+    }
+    const autoLock = createAutoLock({
+      now: Date.now,
+      storage: autoLockStorage,
+      events: window,
+      setInterval: window.setInterval.bind(window),
+      clearInterval: (handle) => window.clearInterval(handle as number),
+      isCallBusy: () => isCallBusy(callPhaseRef.current),
+      onExpire: () => void lockLocallyRef.current(),
+    });
+    autoLockRef.current = autoLock;
+    autoLock.start();
+    return () => {
+      autoLock.stop();
+      if (autoLockRef.current === autoLock) autoLockRef.current = null;
+    };
+  }, [screen, pinEnabled]);
   function changeLanguage(next: Language) {
     setLanguage(next);
     saveLanguagePreference(next);
@@ -2915,6 +2958,36 @@ function App({ onLock }: { onLock: () => void }) {
                           </>
                         ) : (
                           <>
+                            <label className="auto-lock-setting">
+                              <span>{t.autoLock}</span>
+                              <select
+                                data-testid="auto-lock"
+                                aria-label={t.autoLock}
+                                value={String(autoLockMinutes)}
+                                onChange={(event) => {
+                                  const value = Number(event.target.value);
+                                  setAutoLockMinutes(value);
+                                  try {
+                                    window.localStorage.setItem(
+                                      "messages.autoLockMinutes",
+                                      String(value),
+                                    );
+                                  } catch {
+                                    /* Auto-lock uses its fallback. */
+                                  }
+                                }}
+                              >
+                                {AUTO_LOCK_MINUTES.map((minutes) => (
+                                  <option key={minutes} value={minutes}>
+                                    {minutes === 0
+                                      ? t.autoLockOff
+                                      : minutes < 60
+                                        ? t.autoLockMinutes(minutes)
+                                        : t.autoLockHours(minutes / 60)}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
                             <button
                               className="secondary profile-item"
                               aria-expanded={pinForm === "change"}
