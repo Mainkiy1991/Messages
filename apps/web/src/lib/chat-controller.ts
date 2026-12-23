@@ -1464,6 +1464,7 @@ export class ChatController {
           payload: entry.payload,
         });
       }
+      this.raiseKnownChangeSeq(peerId, next);
       if (!page.hasMore || next === cursor) break;
       cursor = next;
     }

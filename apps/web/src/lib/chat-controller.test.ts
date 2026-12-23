@@ -4069,6 +4069,12 @@ describe("ChatController edits in place", () => {
     socket.frame({ type: "auth_ok" });
     await vi.advanceTimersByTimeAsync(0);
   };
+  const emptyOutbox = {
+    list: async () => [],
+    put: async () => undefined,
+    remove: async () => undefined,
+    clear: async () => undefined,
+  };
 
   it("replaces the text of your own message with a PUT of the same row", async () => {
     const puts: Array<{
@@ -5073,6 +5079,519 @@ describe("ChatController edits in place", () => {
     /* Nothing is left to read: the next connection asks for nothing. */
     await reconnect(f);
     expect(requests).toEqual(["200"]);
+    f.controller.stop();
+  });
+
+  it("still catches up when an accepted live edit matches the delayed list number", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const requests: string[] = [];
+    const row1Target = newReplayMessageId();
+    const row2Target = newReplayMessageId();
+    const row1ClientId = "31".repeat(16);
+    const row2ClientId = "32".repeat(16);
+    let listNumber = "300";
+    type ListResult = {
+      conversations: Array<{
+        peerId: string;
+        lastSeq: string;
+        lastCreatedAt: string;
+        lastChangeSeq: string;
+      }>;
+    };
+    let resolveList!: (value: ListResult) => void;
+    let listStarted!: () => void;
+    const delayedListStarted = new Promise<void>((resolve) => {
+      listStarted = resolve;
+    });
+    const delayedList = new Promise<ListResult>((resolve) => {
+      resolveList = resolve;
+    });
+    const historyRow = (
+      id: string,
+      seq: string,
+      clientMsgId: string,
+      target: string,
+      text: string,
+      rev?: number,
+    ) => ({
+      id,
+      seq,
+      direction: "out" as const,
+      clientMsgId,
+      payload: encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        peerId: bobId,
+        senderId: aliceId,
+        messageId: target,
+        text,
+        sentAt,
+        ...(rev === undefined ? {} : { rev }),
+      }),
+      createdAt: rowTime(),
+      deliveredAt: null,
+    });
+    const f = makeController({
+      initialSession: session("token-a"),
+      outbox: emptyOutbox,
+      getConversations: async () => {
+        if (listNumber !== "300") {
+          listStarted();
+          return delayedList;
+        }
+        return {
+          conversations: [
+            {
+              peerId: bobId,
+              lastSeq: "2",
+              lastCreatedAt: future(),
+              lastChangeSeq: listNumber,
+            },
+          ],
+        };
+      },
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => ({
+        hasMore: false,
+        peerReadUpToSeq: null,
+        messages: [
+          historyRow("row-1", "1", row1ClientId, row1Target, "first"),
+          historyRow("row-2", "2", row2ClientId, row2Target, "second"),
+        ],
+      }),
+      getHistoryChangedAfter: async (_peerId, _token, after) => {
+        requests.push(after);
+        return {
+          hasMore: false,
+          peerReadUpToSeq: null,
+          messages: [
+            {
+              ...historyRow(
+                "row-1",
+                "1",
+                row1ClientId,
+                row1Target,
+                "offline edit",
+                1,
+              ),
+              changeSeq: "350",
+            },
+          ],
+        };
+      },
+    });
+    f.controller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.sockets[0]!.open();
+    f.sockets[0]!.frame({ type: "auth_ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    await f.controller.openChat(bobId);
+    await f.controller.loadHistory(bobId);
+    expect(chatOf(f, bobId)?.messages.map((message) => message.text)).toEqual([
+      "first",
+      "second",
+    ]);
+
+    listNumber = "350";
+    await reconnect(f);
+    await delayedListStarted;
+    f.sockets.at(-1)!.frame({
+      type: "message_updated",
+      id: "row-2",
+      from: aliceId,
+      to: bobId,
+      seq: "2",
+      changeSeq: "350",
+      payload: historyRow(
+        "row-2",
+        "2",
+        row2ClientId,
+        row2Target,
+        "live edit",
+        1,
+      ).payload,
+    });
+    await vi.waitFor(() =>
+      expect(chatOf(f, bobId)?.messages[1]?.text).toBe("live edit"),
+    );
+    resolveList({
+      conversations: [
+        {
+          peerId: bobId,
+          lastSeq: "2",
+          lastCreatedAt: future(),
+          lastChangeSeq: "350",
+        },
+      ],
+    });
+    await vi.waitFor(() => expect(requests).toEqual(["200"]));
+    expect(chatOf(f, bobId)?.messages[0]?.text).toBe("offline edit");
+    f.controller.stop();
+  });
+
+  it("retries a failed catch-up after a larger accepted live edit", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const requests: string[] = [];
+    const row1Target = newReplayMessageId();
+    const row2Target = newReplayMessageId();
+    const row1ClientId = "33".repeat(16);
+    const row2ClientId = "34".repeat(16);
+    let listNumber = "300";
+    let failures = 1;
+    const row = (
+      id: string,
+      seq: string,
+      clientMsgId: string,
+      target: string,
+      text: string,
+      rev?: number,
+    ) => ({
+      id,
+      seq,
+      direction: "out" as const,
+      clientMsgId,
+      payload: encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        peerId: bobId,
+        senderId: aliceId,
+        messageId: target,
+        text,
+        sentAt,
+        ...(rev === undefined ? {} : { rev }),
+      }),
+      createdAt: rowTime(),
+      deliveredAt: null,
+    });
+    const f = makeController({
+      initialSession: session("token-a"),
+      outbox: emptyOutbox,
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "2",
+            lastCreatedAt: future(),
+            lastChangeSeq: listNumber,
+          },
+        ],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => ({
+        hasMore: false,
+        peerReadUpToSeq: null,
+        messages: [
+          row("row-1", "1", row1ClientId, row1Target, "first"),
+          row("row-2", "2", row2ClientId, row2Target, "second"),
+        ],
+      }),
+      getHistoryChangedAfter: async (_peerId, _token, after) => {
+        requests.push(after);
+        if (failures-- > 0) throw new TypeError("Network unavailable");
+        return {
+          hasMore: false,
+          peerReadUpToSeq: null,
+          messages: [
+            {
+              ...row("row-1", "1", row1ClientId, row1Target, "offline edit", 1),
+              changeSeq: "400",
+            },
+          ],
+        };
+      },
+    });
+    f.controller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.sockets[0]!.open();
+    f.sockets[0]!.frame({ type: "auth_ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    await f.controller.openChat(bobId);
+    await f.controller.loadHistory(bobId);
+
+    listNumber = "350";
+    await reconnect(f);
+    await vi.waitFor(() => expect(requests).toEqual(["200"]));
+    f.sockets.at(-1)!.frame({
+      type: "message_updated",
+      id: "row-2",
+      from: aliceId,
+      to: bobId,
+      seq: "2",
+      changeSeq: "400",
+      payload: row("row-2", "2", row2ClientId, row2Target, "live edit", 1)
+        .payload,
+    });
+    await vi.waitFor(() =>
+      expect(chatOf(f, bobId)?.messages[1]?.text).toBe("live edit"),
+    );
+    listNumber = "400";
+    await reconnect(f);
+    await vi.waitFor(() => expect(requests).toEqual(["200", "200"]));
+    expect(chatOf(f, bobId)?.messages[0]?.text).toBe("offline edit");
+    f.controller.stop();
+  });
+
+  it("starts another catch-up pass when the list advances during changedAfter", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const requests: string[] = [];
+    const target = newReplayMessageId();
+    const clientMsgId = "35".repeat(16);
+    let listNumber = "300";
+    let resolveFirst!: (page: {
+      hasMore: boolean;
+      peerReadUpToSeq: null;
+      messages: Array<ReturnType<typeof changedRow>>;
+    }) => void;
+    let firstStarted!: () => void;
+    const firstRequestStarted = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    const changedRow = (changeSeq: string, rev = 1) => ({
+      id: "row-1",
+      seq: "1",
+      direction: "out" as const,
+      clientMsgId,
+      payload: encryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId,
+        peerId: bobId,
+        senderId: aliceId,
+        messageId: target,
+        text: `edit ${rev}`,
+        sentAt,
+        rev,
+      }),
+      createdAt: rowTime(),
+      deliveredAt: null,
+      changeSeq,
+    });
+    const f = makeController({
+      initialSession: session("token-a"),
+      outbox: emptyOutbox,
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "1",
+            lastCreatedAt: future(),
+            lastChangeSeq: listNumber,
+          },
+        ],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => ({
+        hasMore: false,
+        peerReadUpToSeq: null,
+        messages: [
+          historyRow({
+            rowId: "row-1",
+            seq: "1",
+            clientMsgId,
+            target,
+            text: "original",
+          }),
+        ],
+      }),
+      getHistoryChangedAfter: async (_peerId, _token, after) => {
+        requests.push(after);
+        if (requests.length === 1) {
+          firstStarted();
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return {
+          hasMore: false,
+          peerReadUpToSeq: null,
+          messages: [changedRow("400", 2)],
+        };
+      },
+    });
+    f.controller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.sockets[0]!.open();
+    f.sockets[0]!.frame({ type: "auth_ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    await f.controller.openChat(bobId);
+    await f.controller.loadHistory(bobId);
+    listNumber = "350";
+    await reconnect(f);
+    await firstRequestStarted;
+    listNumber = "400";
+    await reconnect(f);
+    resolveFirst({
+      hasMore: false,
+      peerReadUpToSeq: null,
+      messages: [changedRow("350")],
+    });
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests).toEqual(["200", "250"]);
+    expect(chatOf(f, bobId)?.messages[0]?.text).toBe("edit 2");
+    f.controller.stop();
+  });
+
+  it("uses the list number captured before the first history page request", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const requests: string[] = [];
+    const target = newReplayMessageId();
+    const clientMsgId = "36".repeat(16);
+    let listNumber = "300";
+    let resolveHistory!: (page: {
+      hasMore: boolean;
+      peerReadUpToSeq: null;
+      messages: ReturnType<typeof historyRow>[];
+    }) => void;
+    let historyStarted!: () => void;
+    const firstHistoryStarted = new Promise<void>((resolve) => {
+      historyStarted = resolve;
+    });
+    const f = makeController({
+      initialSession: session("token-a"),
+      outbox: emptyOutbox,
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "1",
+            lastCreatedAt: future(),
+            lastChangeSeq: listNumber,
+          },
+        ],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => {
+        historyStarted();
+        return new Promise((resolve) => {
+          resolveHistory = resolve;
+        });
+      },
+      getHistoryChangedAfter: async (_peerId, _token, after) => {
+        requests.push(after);
+        return { hasMore: false, peerReadUpToSeq: null, messages: [] };
+      },
+    });
+    f.controller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.sockets[0]!.open();
+    f.sockets[0]!.frame({ type: "auth_ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    await f.controller.openChat(bobId);
+    const loading = f.controller.loadHistory(bobId);
+    await firstHistoryStarted;
+    listNumber = "350";
+    await reconnect(f);
+    resolveHistory({
+      hasMore: false,
+      peerReadUpToSeq: null,
+      messages: [
+        historyRow({
+          rowId: "row-1",
+          seq: "1",
+          clientMsgId,
+          target,
+          text: "original",
+        }),
+      ],
+    });
+    await loading;
+    await vi.waitFor(() => expect(requests).toEqual(["200"]));
+    f.controller.stop();
+  });
+
+  it("shows an offline edit after opening history for a live row", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    const historyText = "original";
+    let listNumber = "300";
+    let resolveHistory!: (page: {
+      hasMore: boolean;
+      peerReadUpToSeq: null;
+      messages: Array<{
+        id: string;
+        seq: string;
+        direction: "in";
+        clientMsgId: string;
+        payload: string;
+        createdAt: string;
+        deliveredAt: null;
+      }>;
+    }) => void;
+    let historyStarted!: () => void;
+    const firstHistoryStarted = new Promise<void>((resolve) => {
+      historyStarted = resolve;
+    });
+    const target = newReplayMessageId();
+    const clientMsgId = "37".repeat(16);
+    const incomingRow = (text: string, rev?: number) => ({
+      id: "row-1",
+      seq: "1",
+      direction: "in" as const,
+      clientMsgId,
+      payload: peerText(target, text, rev),
+      createdAt: rowTime(),
+      deliveredAt: null,
+    });
+    const f = makeController({
+      initialSession: session("token-a"),
+      outbox: emptyOutbox,
+      getConversations: async () => ({
+        conversations: [
+          {
+            peerId: bobId,
+            lastSeq: "1",
+            lastCreatedAt: future(),
+            lastChangeSeq: listNumber,
+          },
+        ],
+      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async () => {
+        historyStarted();
+        return new Promise((resolve) => {
+          resolveHistory = resolve;
+        });
+      },
+      getHistoryChangedAfter: async () => ({
+        hasMore: false,
+        peerReadUpToSeq: null,
+        messages: [
+          { ...incomingRow("edited while offline", 1), changeSeq: "400" },
+        ],
+      }),
+    });
+    f.controller.start();
+    await vi.advanceTimersByTimeAsync(0);
+    f.sockets[0]!.open();
+    f.sockets[0]!.frame({ type: "auth_ok" });
+    await vi.advanceTimersByTimeAsync(0);
+    deliver(f, {
+      id: "row-1",
+      seq: "1",
+      ciphertext: peerText(target, "original"),
+    });
+    await vi.waitFor(() =>
+      expect(chatOf(f, bobId)?.messages[0]?.text).toBe("original"),
+    );
+    expect(chatOf(f, bobId)?.historyLoaded).toBeUndefined();
+
+    listNumber = "350";
+    await reconnect(f);
+    await f.controller.openChat(bobId);
+    await firstHistoryStarted;
+    listNumber = "400";
+    await reconnect(f);
+    resolveHistory({
+      hasMore: false,
+      peerReadUpToSeq: null,
+      messages: [incomingRow(historyText)],
+    });
+    await vi.waitFor(() =>
+      expect(chatOf(f, bobId)?.messages[0]?.text).toBe("edited while offline"),
+    );
     f.controller.stop();
   });
 
