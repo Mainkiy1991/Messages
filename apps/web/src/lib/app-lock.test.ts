@@ -22,20 +22,22 @@ describe("lockDecision", () => {
 
 describe("createAppLockChannel", () => {
   it("sends and receives lock messages and closes its listener", () => {
-    let instance: FakeChannel | undefined;
+    let listener: ((event: MessageEvent<unknown>) => void) | undefined;
+    const postMessage = vi.fn();
+    const removeEventListener = vi.fn();
+    const close = vi.fn();
     class FakeChannel {
-      listener?: (event: MessageEvent<unknown>) => void;
-      postMessage = vi.fn();
+      postMessage = postMessage;
       addEventListener = (
         _type: "message",
-        listener: (event: MessageEvent<unknown>) => void,
+        nextListener: (event: MessageEvent<unknown>) => void,
       ) => {
-        this.listener = listener;
+        listener = nextListener;
       };
-      removeEventListener = vi.fn();
-      close = vi.fn();
-      constructor(_name: string) {
-        instance = this;
+      removeEventListener = removeEventListener;
+      close = close;
+      constructor(name: string) {
+        expect(name).toBe("messages-lock");
       }
     }
     const onLock = vi.fn();
@@ -44,15 +46,16 @@ describe("createAppLockChannel", () => {
       FakeChannel as unknown as typeof BroadcastChannel,
     );
     channel.broadcast();
-    expect(instance?.postMessage).toHaveBeenCalledWith({ type: "lock" });
-    instance?.listener?.({ data: { type: "lock" } } as MessageEvent<unknown>);
+    expect(postMessage).toHaveBeenCalledWith({ type: "lock" });
+    listener?.({ data: { type: "lock" } } as MessageEvent<unknown>);
     expect(onLock).toHaveBeenCalledOnce();
-    instance?.listener?.({
+    listener?.({
       data: { type: "secret", pin: "123" },
     } as MessageEvent<unknown>);
     expect(onLock).toHaveBeenCalledOnce();
     channel.close();
-    expect(instance?.close).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(removeEventListener).toHaveBeenCalledOnce();
   });
   it("works when BroadcastChannel is unavailable", () => {
     const onLock = vi.fn();

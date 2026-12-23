@@ -118,6 +118,9 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await page.getByTestId("profile-back").click();
   const second = await context.newPage();
   await second.goto("/");
+  await expect(second.getByLabel("PIN")).toBeVisible();
+  await second.getByLabel("PIN").fill("secure123");
+  await second.getByRole("button", { name: "Unlock" }).click();
   await expect(second.getByTestId("profile")).toBeVisible();
   const composer = page.getByPlaceholder("Message");
   await composer.fill("unsent draft");
