@@ -141,6 +141,11 @@ import {
   createFloatingDayHideTimer,
   shouldShowFloatingDay,
 } from "./floating-day.js";
+import {
+  createAppLockChannel,
+  isCallBusy,
+  lockDecision,
+} from "./lib/app-lock.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -162,7 +167,7 @@ type DeleteConfirmState =
   | { kind: "message"; id: string }
   | { kind: "hide"; peerId: string; ids: string[] }
   | { kind: "messages"; peerId: string; ids: string[] };
-function App() {
+function App({ onLock }: { onLock: () => void }) {
   const [language, setLanguage] = useState<Language>(() =>
     getInitialLanguage(
       typeof navigator === "undefined" ? [] : navigator.languages,
@@ -194,6 +199,14 @@ function App() {
     "enable" | "change" | "disable" | "unlock" | null
   >(null);
   const [pinEnabled, setPinEnabled] = useState(false);
+  const screenRef = useRef<Screen>("loading");
+  screenRef.current = screen;
+  const callPhaseRef = useRef<CallState["phase"]>("idle");
+  callPhaseRef.current = callPhase;
+  const deferredLockRef = useRef(false);
+  const lockChannelRef = useRef<ReturnType<typeof createAppLockChannel> | null>(
+    null,
+  );
   const [pinNextAttemptAt, setPinNextAttemptAt] = useState(0);
   const [pinCountdown, setPinCountdown] = useState(0);
   const [positions, setPositions] = useState<number[]>([]);
@@ -796,6 +809,49 @@ function App() {
       })
       .catch(() => showAuthScreen("welcome"));
   }, []);
+  useEffect(() => {
+    const channel = createAppLockChannel(() => {
+      void getPinState().then((pinState) => {
+        const decision = lockDecision({
+          screen: screenRef.current,
+          pinEnabled: Boolean(pinState),
+          callPhase: callPhaseRef.current,
+        });
+        if (decision === "lock") onLock();
+        else if (decision === "defer") deferredLockRef.current = true;
+      });
+    });
+    lockChannelRef.current = channel;
+    return () => {
+      channel.close();
+      lockChannelRef.current = null;
+    };
+  }, [onLock]);
+  useEffect(() => {
+    if (!deferredLockRef.current || isCallBusy(callPhase)) return;
+    deferredLockRef.current = false;
+    void getPinState().then((pinState) => {
+      if (
+        lockDecision({
+          screen: screenRef.current,
+          pinEnabled: Boolean(pinState),
+          callPhase: "idle",
+        }) === "lock"
+      )
+        onLock();
+    });
+  }, [callPhase, onLock]);
+  const lockLocally = async () => {
+    const pinState = await getPinState();
+    const decision = lockDecision({
+      screen: screenRef.current,
+      pinEnabled: Boolean(pinState),
+      callPhase: callPhaseRef.current,
+    });
+    if (decision === "lock") onLock();
+    if (decision !== "ignore") lockChannelRef.current?.broadcast();
+    if (decision === "defer") deferredLockRef.current = true;
+  };
   function changeLanguage(next: Language) {
     setLanguage(next);
     saveLanguagePreference(next);
@@ -913,6 +969,10 @@ function App() {
   }
   async function submitPin() {
     if (pinOperation) return;
+    if (Array.from(pin).length < 6) {
+      showPinButtonError("tooShort");
+      return;
+    }
     try {
       if (!(await refreshPinCooldown())) return;
     } catch {
@@ -2376,6 +2436,31 @@ function App() {
           />
         )}
         <div className="header-actions">
+          {screen === "home" && pinEnabled && !isCallBusy(callPhase) && (
+            <button
+              data-testid="lock"
+              className="profile-button lock-button"
+              aria-label={t.lockNow}
+              title={t.lockNow}
+              onClick={() => void lockLocally()}
+            >
+              <svg
+                aria-hidden="true"
+                focusable="false"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="4" y="10" width="16" height="11" rx="2" />
+                <path d="M8 10V7a4 4 0 1 1 8 0v3" />
+              </svg>
+            </button>
+          )}
           {screen === "home" && (
             <div className="profile-wrap">
               <button
@@ -4439,9 +4524,18 @@ function withSavedChat(chats: Chat[], userId: string): Chat[] {
   ];
 }
 
+function Root() {
+  const [generation, setGeneration] = useState(0);
+  const onLock = React.useCallback(
+    () => setGeneration((value) => value + 1),
+    [],
+  );
+  return <App key={generation} onLock={onLock} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <Root />
   </React.StrictMode>,
 );
 registerServiceWorker();
