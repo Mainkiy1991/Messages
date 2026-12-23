@@ -134,7 +134,7 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await expect(second.getByTestId("profile")).toBeVisible();
   const composer = page.getByPlaceholder("Message");
   await composer.fill("unsent draft");
-  await page.setOffline(true);
+  await context.setOffline(true);
   await expect(page.getByTestId("lock")).toBeVisible();
   await page.getByTestId("lock").click();
   await expect(page.getByLabel("PIN")).toBeVisible();
