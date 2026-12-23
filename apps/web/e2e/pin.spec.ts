@@ -139,7 +139,8 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await page.getByTestId("lock").click();
   await expect(page.getByLabel("PIN")).toBeVisible();
   await expect(page.getByTestId("profile")).toHaveCount(0);
-  await expect(page.locator("textarea")).toHaveCount(0);
+  await expect(page.getByTestId("saved-chat-title")).toHaveCount(0);
+  await expect(page.getByTestId("message-input")).toHaveCount(0);
   await expect(second.getByLabel("PIN")).toBeVisible();
   await page.getByLabel("PIN").fill("123");
   await page.getByRole("button", { name: "Unlock" }).click();
