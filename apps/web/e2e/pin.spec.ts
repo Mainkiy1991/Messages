@@ -107,6 +107,39 @@ test("PIN locks the page on reload and unlocks after a wrong attempt", async ({
   await expect(page.getByTestId("profile")).toBeVisible();
 });
 
+test("manual lock clears the current tab and synchronizes other tabs offline", async ({
+  page,
+  context,
+}) => {
+  await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
+  await createAccount(page);
+  await expect(page.getByTestId("lock")).toHaveCount(0);
+  await enablePin(page);
+  await page.getByTestId("profile-back").click();
+  const second = await context.newPage();
+  await second.goto("/");
+  await expect(second.getByTestId("profile")).toBeVisible();
+  const composer = page.getByPlaceholder("Message");
+  await composer.fill("unsent draft");
+  await page.setOffline(true);
+  await expect(page.getByTestId("lock")).toBeVisible();
+  await page.getByTestId("lock").click();
+  await expect(page.getByLabel("PIN")).toBeVisible();
+  await expect(page.getByTestId("profile")).toHaveCount(0);
+  await expect(page.locator("textarea")).toHaveCount(0);
+  await expect(second.getByLabel("PIN")).toBeVisible();
+  await page.getByLabel("PIN").fill("123");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(
+    page.getByRole("button", { name: /shorter than 6/ }),
+  ).toBeVisible();
+  await page.getByLabel("PIN").fill("secure123");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByTestId("profile")).toBeVisible();
+  await expect(composer).toHaveValue("");
+  await second.close();
+});
+
 test("phone keyboard line break unlocks with the current PIN", async ({
   page,
 }) => {

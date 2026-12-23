@@ -87,6 +87,15 @@ header {
   gap: 12px;
   margin-left: auto;
 }
+@media (max-width: 400px) {
+  .app-header {
+    padding-inline: 10px;
+    gap: 8px;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+}
 .welcome-language,
 .profile-language {
   display: flex;
