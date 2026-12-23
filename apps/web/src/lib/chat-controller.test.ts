@@ -5505,63 +5505,56 @@ describe("ChatController edits in place", () => {
   it("shows an offline edit after opening history for a live row", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});
-    const historyText = "original";
-    let listNumber = "300";
-    let resolveHistory!: (page: {
-      hasMore: boolean;
-      peerReadUpToSeq: null;
-      messages: Array<{
-        id: string;
-        seq: string;
-        direction: "in";
-        clientMsgId: string;
-        payload: string;
-        createdAt: string;
-        deliveredAt: null;
-      }>;
-    }) => void;
-    let historyStarted!: () => void;
-    const firstHistoryStarted = new Promise<void>((resolve) => {
-      historyStarted = resolve;
-    });
+    let conversationCalls = 0;
+    let historyCalls = 0;
+    let historyBefore: string | undefined;
+    const changedAfter: string[] = [];
     const target = newReplayMessageId();
     const clientMsgId = "37".repeat(16);
-    const incomingRow = (text: string, rev?: number) => ({
-      id: "row-1",
-      seq: "1",
-      direction: "in" as const,
-      clientMsgId,
-      payload: peerText(target, text, rev),
-      createdAt: rowTime(),
-      deliveredAt: null,
-    });
     const f = makeController({
       initialSession: session("token-a"),
       outbox: emptyOutbox,
-      getConversations: async () => ({
-        conversations: [
-          {
-            peerId: bobId,
-            lastSeq: "1",
-            lastCreatedAt: future(),
-            lastChangeSeq: listNumber,
-          },
-        ],
-      }),
-      getContacts: async () => ({ version: "0", blob: null }),
-      getHistory: async () => {
-        historyStarted();
-        return new Promise((resolve) => {
-          resolveHistory = resolve;
-        });
+      getConversations: async () => {
+        conversationCalls++;
+        return {
+          conversations:
+            conversationCalls === 1
+              ? []
+              : [
+                  {
+                    peerId: bobId,
+                    lastSeq: "1",
+                    lastCreatedAt: future(),
+                    lastChangeSeq: "350",
+                  },
+                ],
+        };
       },
-      getHistoryChangedAfter: async () => ({
-        hasMore: false,
-        peerReadUpToSeq: null,
-        messages: [
-          { ...incomingRow("edited while offline", 1), changeSeq: "400" },
-        ],
-      }),
+      getContacts: async () => ({ version: "0", blob: null }),
+      getHistory: async (_peerId, _token, before) => {
+        historyCalls++;
+        historyBefore = before;
+        return { hasMore: false, peerReadUpToSeq: null, messages: [] };
+      },
+      getHistoryChangedAfter: async (_peerId, _token, after) => {
+        changedAfter.push(after);
+        return {
+          hasMore: false,
+          peerReadUpToSeq: null,
+          messages: [
+            {
+              id: "row-1",
+              seq: "1",
+              direction: "in" as const,
+              clientMsgId,
+              payload: peerText(target, "edited while offline", 1),
+              createdAt: rowTime(),
+              deliveredAt: null,
+              changeSeq: "350",
+            },
+          ],
+        };
+      },
     });
     f.controller.start();
     await vi.advanceTimersByTimeAsync(0);
@@ -5577,21 +5570,21 @@ describe("ChatController edits in place", () => {
       expect(chatOf(f, bobId)?.messages[0]?.text).toBe("original"),
     );
     expect(chatOf(f, bobId)?.historyLoaded).toBeUndefined();
+    expect(conversationCalls).toBe(1);
+    expect(historyCalls).toBe(0);
 
-    listNumber = "350";
     await reconnect(f);
+    await vi.waitFor(() => expect(conversationCalls).toBe(2));
+    expect(historyCalls).toBe(0);
+    expect(chatOf(f, bobId)?.historyLoaded).toBeUndefined();
+
     await f.controller.openChat(bobId);
-    await firstHistoryStarted;
-    listNumber = "400";
-    await reconnect(f);
-    resolveHistory({
-      hasMore: false,
-      peerReadUpToSeq: null,
-      messages: [incomingRow(historyText)],
-    });
     await vi.waitFor(() =>
       expect(chatOf(f, bobId)?.messages[0]?.text).toBe("edited while offline"),
     );
+    expect(historyCalls).toBe(1);
+    expect(historyBefore).toBe("1");
+    expect(changedAfter).toEqual(["0"]);
     f.controller.stop();
   });
 
