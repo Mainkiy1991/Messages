@@ -1412,6 +1412,7 @@ export class ChatController {
 
   private async fetchChangedHistory(peerId: string): Promise<void> {
     if (!this.hasPendingChanges(peerId)) return;
+    const target = this.serverChangeSeqs.get(peerId);
     const known = BigInt(this.knownChangeSeq(peerId));
     let cursor =
       known > CHANGE_CATCHUP_RESERVE
@@ -1463,12 +1464,12 @@ export class ChatController {
           payload: entry.payload,
         });
       }
-      this.raiseKnownChangeSeq(peerId, next);
       if (!page.hasMore || next === cursor) break;
       cursor = next;
     }
     if (this.stopped) return;
-    this.raiseKnownChangeSeq(peerId, this.serverChangeSeqs.get(peerId));
+    this.raiseKnownChangeSeq(peerId, target);
+    if (this.hasPendingChanges(peerId)) await this.fetchChangedHistory(peerId);
   }
 
   private async refreshHistoryHeads(): Promise<void> {
@@ -1595,6 +1596,8 @@ export class ChatController {
         .map((message) => message.seq)
         .filter((seq): seq is string => !!seq)
         .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1))[0];
+      const firstPageChangeSeq =
+        !after && !oldest ? this.serverChangeSeqs.get(peerId) : undefined;
       const session = await this.connection.ensureSession();
       const page = after
         ? await (
@@ -1797,9 +1800,10 @@ export class ChatController {
           }),
       );
       if (this.state.activePeer === peerId) this.scheduleRead(peerId);
-      /* The first page of a chat accepts the change number of the list. */
-      if (!after && !oldest)
-        this.raiseKnownChangeSeq(peerId, this.serverChangeSeqs.get(peerId));
+      /* The first page accepts only the list number captured before its request. */
+      this.raiseKnownChangeSeq(peerId, firstPageChangeSeq);
+      if (!after && this.hasPendingChanges(peerId))
+        void this.loadChangedHistory(peerId);
       return true;
     } catch {
       this.update({
@@ -2654,14 +2658,13 @@ export class ChatController {
     if (rows.some((row) => this.pendingHides.has(row.id)))
       return { ok: false, error: "hide_pending" };
     for (const row of rows) this.pendingHides.add(row.id);
-    let response: { hidden: number; changeSeq: string | null };
     try {
       const session = await this.connection.ensureSession();
       const hide =
         this.deps.hideMessages ??
         ((ids: string[], token: string) =>
           hideMessageRows(ids, token, this.deps.fetcher));
-      response = await this.withFreshSession(session.token, (token) =>
+      await this.withFreshSession(session.token, (token) =>
         hide([...rowIds], token),
       );
     } catch (error) {
@@ -2670,7 +2673,6 @@ export class ChatController {
       for (const row of rows) this.pendingHides.delete(row.id);
     }
     this.removeHidden(rowIds);
-    this.raiseKnownChangeSeq(peerId, response.changeSeq);
     this.update({ error: "" });
     return { ok: true };
   }
@@ -3082,9 +3084,7 @@ export class ChatController {
       typeof frame.changeSeq === "string" &&
       /^\d+$/u.test(frame.changeSeq)
     ) {
-      const affected = this.removeHidden(frame.ids as string[]);
-      for (const peerId of affected)
-        this.raiseKnownChangeSeq(peerId, frame.changeSeq);
+      this.removeHidden(frame.ids as string[]);
       return;
     }
     if (
@@ -3102,7 +3102,6 @@ export class ChatController {
       const chat = this.state.chats.find((item) => item.peerId === peerId);
       if (!chat) return;
       const threshold = BigInt(frame.upToSeq);
-      let changed = false;
       for (const message of chat.messages) {
         if (
           message.direction === "in" &&
@@ -3111,10 +3110,9 @@ export class ChatController {
           /^\d{1,19}$/u.test(message.seq) &&
           BigInt(message.seq) <= threshold
         ) {
-          changed = this.applyDeleted(peerId, message.id, "in") || changed;
+          this.applyDeleted(peerId, message.id, "in");
         }
       }
-      if (changed) this.raiseKnownChangeSeq(peerId, frame.changeSeq);
       return;
     }
     if (
@@ -3173,13 +3171,12 @@ export class ChatController {
         BigInt(frame.seq) <= BigInt(clearedBeforeSeq)
       )
         return;
-      const accepted = await this.acceptUpdatedRow({
+      await this.acceptUpdatedRow({
         peerId,
         direction,
         rowId: frame.id,
         payload: frame.payload,
       });
-      if (accepted) this.raiseKnownChangeSeq(peerId, frame.changeSeq);
       return;
     }
     if (
@@ -3206,8 +3203,7 @@ export class ChatController {
       )
         return;
       /* An unknown row, a repeat and a foreign direction change nothing. */
-      if (this.applyDeleted(peerId, frame.id, direction))
-        this.raiseKnownChangeSeq(peerId, frame.changeSeq);
+      this.applyDeleted(peerId, frame.id, direction);
       return;
     }
     if (
