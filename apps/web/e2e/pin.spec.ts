@@ -116,6 +116,15 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await expect(page.getByTestId("lock")).toHaveCount(0);
   await enablePin(page);
   await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile").click();
+  await page.getByTestId("profile-me").click();
+  const userId = await page.getByTestId("user-id").innerText();
+  await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile-back").click();
+  await page
+    .locator(`[data-testid="chat-item"][data-peer-id="${userId}"]`)
+    .click();
+  await expect(page.getByTestId("saved-chat-title")).toBeVisible();
   const second = await context.newPage();
   await second.goto("/");
   await expect(second.getByLabel("PIN")).toBeVisible();
