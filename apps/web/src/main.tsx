@@ -148,6 +148,7 @@ import {
 } from "./lib/app-lock.js";
 import {
   AUTO_LOCK_MINUTES,
+  AUTO_LOCK_KEY,
   createAutoLock,
   readAutoLockMinutes,
 } from "./lib/auto-lock.js";
@@ -2969,7 +2970,7 @@ function App({ onLock }: { onLock: () => void }) {
                                   setAutoLockMinutes(value);
                                   try {
                                     window.localStorage.setItem(
-                                      "messages.autoLockMinutes",
+                                      AUTO_LOCK_KEY,
                                       String(value),
                                     );
                                   } catch {

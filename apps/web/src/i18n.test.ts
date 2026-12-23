@@ -57,6 +57,35 @@ describe("localization", () => {
       Object.keys(strings.en).sort(),
     );
   });
+  it.each([
+    ["ru", "1 минута", "2 минуты", "5 минут", "1 час", "2 часа", "5 часов"],
+    [
+      "en",
+      "1 minute",
+      "2 minutes",
+      "5 minutes",
+      "1 hour",
+      "2 hours",
+      "5 hours",
+    ],
+    [
+      "uk",
+      "1 хвилина",
+      "2 хвилини",
+      "5 хвилин",
+      "1 година",
+      "2 години",
+      "5 годин",
+    ],
+  ] as const)("formats auto-lock durations in %s", (language, ...expected) => {
+    const [minute1, minute2, minute5, hour1, hour2, hour5] = expected;
+    expect(strings[language].autoLockMinutes(1)).toBe(minute1);
+    expect(strings[language].autoLockMinutes(2)).toBe(minute2);
+    expect(strings[language].autoLockMinutes(5)).toBe(minute5);
+    expect(strings[language].autoLockHours(1)).toBe(hour1);
+    expect(strings[language].autoLockHours(2)).toBe(hour2);
+    expect(strings[language].autoLockHours(5)).toBe(hour5);
+  });
   it("uses consistent Ukrainian PIN and unsent-message wording", () => {
     const ukText = (Object.values(strings.uk) as unknown[])
       .filter((value): value is string => typeof value === "string")

@@ -184,6 +184,28 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await page.clock.fastForward(61_000);
   await expect(page.getByLabel("PIN")).toBeVisible();
   await expect(second.getByLabel("PIN")).toBeVisible();
+  await page.getByLabel("PIN").fill("secure123");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByTestId("profile")).toBeVisible();
+  await second.getByLabel("PIN").fill("secure123");
+  await second.getByRole("button", { name: "Unlock" }).click();
+  await expect(second.getByTestId("profile")).toBeVisible();
+  await page.clock.fastForward(40_000);
+  await page.getByTestId("profile").click();
+  await page.clock.fastForward(40_000);
+  await page.getByTestId("profile-pin").click();
+  await expect(autoLock).toBeVisible();
+  await expect(page.getByLabel("PIN")).toHaveCount(0);
+  await autoLock.selectOption("0");
+  await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile-pin").click();
+  await expect(autoLock).toHaveValue("0");
+  await page.clock.fastForward(3 * 60 * 60_000);
+  await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile-pin").click();
+  await expect(autoLock).toBeVisible();
+  await expect(autoLock).toHaveValue("0");
+  await expect(page.getByLabel("PIN")).toHaveCount(0);
   await second.close();
 });
 

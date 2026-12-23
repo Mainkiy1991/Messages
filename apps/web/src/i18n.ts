@@ -697,8 +697,10 @@ export const strings = {
     pinTitle: "PIN",
     autoLock: "Auto-lock",
     autoLockOff: "Off",
-    autoLockMinutes: (count: number) => `${count} minutes`,
-    autoLockHours: (count: number) => `${count} hours`,
+    autoLockMinutes: (count: number) =>
+      `${count} ${count === 1 ? "minute" : "minutes"}`,
+    autoLockHours: (count: number) =>
+      `${count} ${count === 1 ? "hour" : "hours"}`,
     devicesTitle: "Devices",
     devicesHint:
       "Devices where you are signed in to your account. A signed-out device will no longer be able to sign in; to sign in again, use the seed phrase.",
