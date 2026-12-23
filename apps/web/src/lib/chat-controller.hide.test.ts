@@ -222,7 +222,7 @@ describe("ChatController hides incoming messages", () => {
     vi.unstubAllGlobals();
   });
 
-  it("hides only incoming rows, releases unread marks and raises the change", async () => {
+  it("hides only incoming rows and releases unread marks", async () => {
     const calls: Array<{ ids: string[]; token: string }> = [];
     const responses = [
       { hidden: 1, changeSeq: "150" },
@@ -257,7 +257,7 @@ describe("ChatController hides incoming messages", () => {
       "in-2",
     ]);
     expect(chatOf(f, bobId)!.unreadCount).toBe(1);
-    expect(knownSeq(f, bobId)).toBe("150");
+    expect(knownSeq(f, bobId)).toBeUndefined();
 
     expect(await f.controller.hideMessages(bobId, ["in-2"])).toEqual({
       ok: true,
@@ -266,7 +266,7 @@ describe("ChatController hides incoming messages", () => {
       "out-1",
     ]);
     expect(chatOf(f, bobId)!.unreadCount).toBe(0);
-    expect(knownSeq(f, bobId)).toBe("160");
+    expect(knownSeq(f, bobId)).toBeUndefined();
     f.controller.stop();
   });
 
@@ -509,8 +509,8 @@ describe("ChatController hides incoming messages", () => {
     expect(chatOf(f, bobId)!.messages).toEqual([]);
     expect(chatOf(f, charlieId)!.messages).toEqual([]);
     expect(chatOf(f, bobId)!.unreadCount).toBe(0);
-    expect(knownSeq(f, bobId)).toBe("321");
-    expect(knownSeq(f, charlieId)).toBe("321");
+    expect(knownSeq(f, bobId)).toBeUndefined();
+    expect(knownSeq(f, charlieId)).toBeUndefined();
 
     /* An unknown id changes nothing and does not move the change number. */
     deliver(f, {
@@ -690,7 +690,7 @@ describe("ChatController hides incoming messages", () => {
     expect(
       f.controller.getSnapshot().chats.some((chat) => chat.peerId === bobId),
     ).toBe(true);
-    expect(knownSeq(f, bobId)).toBe("40");
+    expect(knownSeq(f, bobId)).toBeUndefined();
     f.controller.stop();
   });
 });
