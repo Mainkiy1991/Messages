@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createAppLockChannel, lockDecision } from "./app-lock.js";
+import { createAppLockChannel, isCallBusy, lockDecision } from "./app-lock.js";
 
 describe("lockDecision", () => {
   it("ignores screens outside home and disabled PIN", () => {
@@ -10,13 +10,30 @@ describe("lockDecision", () => {
       lockDecision({ screen: "home", pinEnabled: false, callPhase: "idle" }),
     ).toBe("ignore");
   });
-  it("locks at home when idle and defers during a call", () => {
-    expect(
-      lockDecision({ screen: "home", pinEnabled: true, callPhase: "idle" }),
-    ).toBe("lock");
-    expect(
-      lockDecision({ screen: "home", pinEnabled: true, callPhase: "active" }),
-    ).toBe("defer");
+  it("locks for idle and ended phases and defers for every busy call phase", () => {
+    for (const callPhase of ["idle", "ended"] as const) {
+      expect(
+        lockDecision({ screen: "home", pinEnabled: true, callPhase }),
+      ).toBe("lock");
+    }
+    for (const callPhase of [
+      "outgoing",
+      "incoming",
+      "connecting",
+      "active",
+    ] as const) {
+      expect(
+        lockDecision({ screen: "home", pinEnabled: true, callPhase }),
+      ).toBe("defer");
+    }
+  });
+  it("marks only active call phases as busy", () => {
+    expect(isCallBusy("idle")).toBe(false);
+    expect(isCallBusy("ended")).toBe(false);
+    expect(isCallBusy("outgoing")).toBe(true);
+    expect(isCallBusy("incoming")).toBe(true);
+    expect(isCallBusy("connecting")).toBe(true);
+    expect(isCallBusy("active")).toBe(true);
   });
 });
 

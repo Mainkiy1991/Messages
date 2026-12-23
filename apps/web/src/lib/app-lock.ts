@@ -1,8 +1,10 @@
+import type { CallState } from "./call-machine.js";
+
 export type LockDecision = "lock" | "defer" | "ignore";
 export type LockContext = {
   screen: string;
   pinEnabled: boolean;
-  callPhase: string;
+  callPhase: CallState["phase"];
 };
 export type LockMessage = { type: "lock" };
 export type LockChannel = {
@@ -20,7 +22,16 @@ export type LockChannel = {
 
 export function lockDecision(context: LockContext): LockDecision {
   if (context.screen !== "home" || !context.pinEnabled) return "ignore";
-  return context.callPhase === "idle" ? "lock" : "defer";
+  return isCallBusy(context.callPhase) ? "defer" : "lock";
+}
+
+export function isCallBusy(phase: CallState["phase"]): boolean {
+  return (
+    phase === "outgoing" ||
+    phase === "incoming" ||
+    phase === "connecting" ||
+    phase === "active"
+  );
 }
 
 export function createAppLockChannel(

@@ -111,6 +111,8 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   page,
   context,
 }) => {
+  const sockets: import("@playwright/test").WebSocket[] = [];
+  page.on("websocket", (socket) => sockets.push(socket));
   await page.addInitScript(() => localStorage.setItem("messages-lang", "en"));
   await createAccount(page);
   await expect(page.getByTestId("lock")).toHaveCount(0);
@@ -126,22 +128,22 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
     .locator(`[data-testid="chat-item"][data-peer-id="${userId}"]`)
     .click();
   await expect(page.getByTestId("saved-chat-title")).toBeVisible();
-  const second = await context.newPage();
-  await second.goto("/");
-  await expect(second.getByLabel("PIN")).toBeVisible();
-  await second.getByLabel("PIN").fill("secure123");
-  await second.getByRole("button", { name: "Unlock" }).click();
-  await expect(second.getByTestId("profile")).toBeVisible();
   const composer = page.getByPlaceholder("Message");
   await composer.fill("unsent draft");
-  await context.setOffline(true);
   await expect(page.getByTestId("lock")).toBeVisible();
+  await expect
+    .poll(() => sockets.some((socket) => !socket.isClosed()))
+    .toBe(true);
   await page.getByTestId("lock").click();
+  await expect
+    .poll(
+      () => sockets.length > 0 && sockets.every((socket) => socket.isClosed()),
+    )
+    .toBe(true);
   await expect(page.getByLabel("PIN")).toBeVisible();
   await expect(page.getByTestId("profile")).toHaveCount(0);
   await expect(page.getByTestId("saved-chat-title")).toHaveCount(0);
   await expect(page.getByTestId("message-input")).toHaveCount(0);
-  await expect(second.getByLabel("PIN")).toBeVisible();
   await page.getByLabel("PIN").fill("123");
   await page.getByRole("button", { name: "Unlock" }).click();
   await expect(
@@ -151,6 +153,24 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await page.getByRole("button", { name: "Unlock" }).click();
   await expect(page.getByTestId("profile")).toBeVisible();
   await expect(composer).toHaveValue("");
+  await expect(page.getByTestId("lock")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByTestId("lock").click();
+  await expect(page.getByLabel("PIN")).toBeVisible();
+  await page.getByLabel("PIN").fill("secure123");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByTestId("profile")).toBeVisible();
+  await expect(page.getByTestId("lock")).toBeVisible();
+  await context.setOffline(false);
+  const second = await context.newPage();
+  await second.goto("/");
+  await expect(second.getByLabel("PIN")).toBeVisible();
+  await second.getByLabel("PIN").fill("secure123");
+  await second.getByRole("button", { name: "Unlock" }).click();
+  await expect(second.getByTestId("profile")).toBeVisible();
+  await page.getByTestId("lock").click();
+  await expect(page.getByLabel("PIN")).toBeVisible();
+  await expect(second.getByLabel("PIN")).toBeVisible();
   await second.close();
 });
 

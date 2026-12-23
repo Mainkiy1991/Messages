@@ -141,7 +141,11 @@ import {
   createFloatingDayHideTimer,
   shouldShowFloatingDay,
 } from "./floating-day.js";
-import { createAppLockChannel, lockDecision } from "./lib/app-lock.js";
+import {
+  createAppLockChannel,
+  isCallBusy,
+  lockDecision,
+} from "./lib/app-lock.js";
 
 type Screen =
   "loading" | "locked" | "welcome" | "create" | "verify" | "login" | "home";
@@ -824,7 +828,7 @@ function App({ onLock }: { onLock: () => void }) {
     };
   }, [onLock]);
   useEffect(() => {
-    if (!deferredLockRef.current || callPhase !== "idle") return;
+    if (!deferredLockRef.current || isCallBusy(callPhase)) return;
     deferredLockRef.current = false;
     void getPinState().then((pinState) => {
       if (
@@ -2432,7 +2436,7 @@ function App({ onLock }: { onLock: () => void }) {
           />
         )}
         <div className="header-actions">
-          {screen === "home" && pinEnabled && callPhase === "idle" && (
+          {screen === "home" && pinEnabled && !isCallBusy(callPhase) && (
             <button
               data-testid="lock"
               className="profile-button lock-button"
