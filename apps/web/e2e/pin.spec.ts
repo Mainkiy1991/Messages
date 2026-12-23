@@ -116,6 +116,7 @@ test("manual lock clears the current tab and synchronizes other tabs offline", a
   await expect(page.getByTestId("lock")).toHaveCount(0);
   await enablePin(page);
   await page.getByTestId("profile-back").click();
+  await page.getByTestId("profile-back").click();
   await page.getByTestId("profile").click();
   await page.getByTestId("profile-me").click();
   const userId = await page.getByTestId("user-id").innerText();
