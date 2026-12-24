@@ -56,40 +56,6 @@ export function startMessageEdit(input: {
 }
 
 /**
- * Touch screens have no hover, so the actions of an own bubble are revealed by
- * tapping the bubble. Only one message can be active: tapping the same bubble
- * again hides the actions, tapping another own bubble moves them there and
- * tapping a message without actions hides them. A tap that finishes a text
- * selection changes nothing, so selecting text never flashes the actions.
- *
- * `actionable` lets the caller decide on the set of actions: the bubble is
- * active when at least one of its actions is allowed, so a message that cannot
- * be edited but can be asked to be deleted still shows its basket.
- */
-export function toggleEditAction(input: {
-  current: string | null;
-  message: Pick<
-    ChatMessage,
-    | "id"
-    | "direction"
-    | "status"
-    | "replayId"
-    | "decryptFailed"
-    | "replayAuthor"
-    | "deleted"
-  >;
-  userId?: string;
-  hasSelection: boolean;
-  actionable?: boolean;
-}): string | null {
-  if (input.hasSelection) return input.current;
-  const actionable =
-    input.actionable ?? canEditMessage(input.message, input.userId);
-  if (!actionable) return null;
-  return input.current === input.message.id ? null : input.message.id;
-}
-
-/**
  * The outline marks only the message that is being edited right now. Messages
  * of the old v1 format have no `replayId` and can never be a target: comparing
  * two missing IDs would otherwise outline all of them while the mode is off.

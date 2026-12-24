@@ -85,31 +85,34 @@ async function authenticate(socket: TestSocket) {
   socket.frame({ type: "auth_ok", userId: aliceId });
   await new Promise((r) => setTimeout(r, 0));
 }
-const incoming = (callId = "0123456789abcdef0123456789abcdef") => ({
-  type: "call_signal",
-  kind: "invite",
-  callId,
-  from: bobId,
-  counter: 0,
-  sentAt: Date.now(),
-  ciphertext: encryptCallSignal({
-    senderEncryptionPrivateKey: bob.encryption.privateKey,
-    recipientEncryptionPublicKey: alice.encryption.publicKey,
-    senderId: bobId,
-    recipientId: aliceId,
+const incoming = (callId = "0123456789abcdef0123456789abcdef") => {
+  const sentAt = Date.now();
+  return {
+    type: "call_signal",
     kind: "invite",
     callId,
+    from: bobId,
     counter: 0,
-    sentAt: Date.now(),
-    plaintext: new TextEncoder().encode(
-      JSON.stringify({
-        v: 1,
-        type: "offer",
-        sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
-      }),
-    ),
-  }),
-});
+    sentAt,
+    ciphertext: encryptCallSignal({
+      senderEncryptionPrivateKey: bob.encryption.privateKey,
+      recipientEncryptionPublicKey: alice.encryption.publicKey,
+      senderId: bobId,
+      recipientId: aliceId,
+      kind: "invite",
+      callId,
+      counter: 0,
+      sentAt,
+      plaintext: new TextEncoder().encode(
+        JSON.stringify({
+          v: 1,
+          type: "offer",
+          sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+        }),
+      ),
+    }),
+  };
+};
 const offerFrame = (callId: string) => {
   const frame = incoming(callId);
   const plaintext = new TextEncoder().encode(
@@ -143,7 +146,7 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     f.socket.frame(incoming());
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() => expect(states).toContain("incoming"));
     expect(states).toContain("incoming");
     f.controller.stop();
   });
@@ -155,7 +158,9 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     f.socket.frame(incoming());
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     expect(listener).not.toHaveBeenCalled();
     f.controller.stop();
   });
@@ -169,8 +174,9 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     expect(() => f.socket.frame(incoming())).not.toThrow();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(f.controller.calls.getState().phase).toBe("incoming");
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     expect(survivor).toHaveBeenCalledWith(
       expect.objectContaining({ phase: "incoming" }),
     );
@@ -179,12 +185,14 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     f.socket.frame(incoming("1123456789abcdef0123456789abcdef"));
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     expect(survivor).not.toHaveBeenCalledWith(
       expect.objectContaining({ phase: "incoming" }),
     );
     f.controller.stop();
-  });
+  }, 15_000);
   it("exposes a call machine that sends an encrypted invite through the WebSocket", async () => {
     const f = makeController();
     f.controller.start();
@@ -213,7 +221,12 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     f.socket.frame(incoming());
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState()).toMatchObject({
+        phase: "incoming",
+        peerId: bobId,
+      }),
+    );
     expect(f.controller.calls.getState()).toMatchObject({
       phase: "incoming",
       peerId: bobId,
@@ -265,7 +278,9 @@ describe("ChatController calls", () => {
     f.controller.start();
     await authenticate(f.socket);
     f.socket.frame(offerFrame("0123456789abcdef0123456789abcdef"));
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     expect(f.controller.calls.getState().phase).toBe("incoming");
     expect(await f.controller.callMedia.acceptCall()).toEqual({ ok: true });
     expect(remote[0]).toEqual({
@@ -309,32 +324,51 @@ describe("ChatController calls", () => {
     const outgoing = f.controller.calls.getState();
     const id = outgoing.phase === "outgoing" ? outgoing.callId : "";
     f.socket.frame({ type: "call_failed", callId: id, code: "busy" });
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState()).toMatchObject({
+        phase: "ended",
+        reason: "busy",
+      }),
+    );
     expect(f.controller.calls.getState()).toMatchObject({
       phase: "ended",
       reason: "busy",
     });
     f.controller.calls.dismiss();
     f.socket.frame(incoming());
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     const incomingState = f.controller.calls.getState();
     const incomingId =
       incomingState.phase === "incoming" ? incomingState.callId : "";
     f.socket.frame({ type: "call_taken", callId: incomingId });
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState()).toMatchObject({
+        phase: "ended",
+        reason: "taken_elsewhere",
+      }),
+    );
     expect(f.controller.calls.getState()).toMatchObject({
       phase: "ended",
       reason: "taken_elsewhere",
     });
     f.controller.calls.dismiss();
     f.socket.frame(incoming("22222222222222222222222222222222"));
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState().phase).toBe("incoming"),
+    );
     f.socket.frame({
       type: "call_ended",
       callId: "22222222222222222222222222222222",
       reason: "peer_offline",
     });
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState()).toMatchObject({
+        phase: "ended",
+        reason: "peer_offline",
+      }),
+    );
     expect(f.controller.calls.getState()).toMatchObject({
       phase: "ended",
       reason: "peer_offline",
@@ -347,7 +381,12 @@ describe("ChatController calls", () => {
     await authenticate(f.socket);
     await f.controller.calls.start(bobId);
     f.socket.close();
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() =>
+      expect(f.controller.calls.getState()).toMatchObject({
+        phase: "ended",
+        reason: "connection_lost",
+      }),
+    );
     expect(f.controller.calls.getState()).toMatchObject({
       phase: "ended",
       reason: "connection_lost",

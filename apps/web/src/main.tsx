@@ -343,7 +343,6 @@ function App({ onLock }: { onLock: () => void }) {
   const idCopyRequestRef = useRef(0);
   const idCopyPendingRef = useRef(false);
   const hoverRevealTimerRef = useRef<number | null>(null);
-  const pinInputRef = useRef<HTMLTextAreaElement | null>(null);
   const controllerRef = useRef<ChatController | null>(null);
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
@@ -2546,7 +2545,6 @@ function App({ onLock }: { onLock: () => void }) {
             <h1>{t.pinUnlockTitle}</h1>
             <label>
               <SingleLineField
-                ref={pinInputRef}
                 aria-label={t.pinTitle}
                 className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
                 inputMode="text"
@@ -3001,7 +2999,6 @@ function App({ onLock }: { onLock: () => void }) {
                               <>
                                 <SingleLineField
                                   aria-label={t.pinCurrent}
-                                  ref={pinInputRef}
                                   className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
                                   inputMode="text"
                                   autoComplete="off"
@@ -3058,7 +3055,6 @@ function App({ onLock }: { onLock: () => void }) {
                               <>
                                 <SingleLineField
                                   aria-label={t.pinCurrent}
-                                  ref={pinInputRef}
                                   className={`pin-input${pinInputIncorrect ? " pin-input-incorrect" : ""}`}
                                   inputMode="text"
                                   autoComplete="off"
