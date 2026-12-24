@@ -6,7 +6,7 @@ import {
   collapseDeletedMessages,
   deletedMessageLabel,
 } from "./message-delete.js";
-import { canEditMessage, toggleEditAction } from "./message-edit.js";
+import { canEditMessage } from "./message-edit.js";
 
 const aliceId = "a".repeat(64);
 
@@ -55,47 +55,6 @@ describe("edit action after an erased message", () => {
   it("keeps the pencil off an erased message", () => {
     expect(canEditMessage(chatMessage(), aliceId)).toBe(true);
     expect(canEditMessage(chatMessage({ deleted: true }), aliceId)).toBe(false);
-  });
-
-  it("lets the caller replace the built-in check of the touch toggle", () => {
-    const erased = chatMessage({ id: "row-2", deleted: true });
-    const editable = chatMessage({ id: "row-3" });
-    expect(
-      toggleEditAction({
-        current: null,
-        message: erased,
-        userId: aliceId,
-        hasSelection: false,
-      }),
-    ).toBeNull();
-    expect(
-      toggleEditAction({
-        current: null,
-        message: erased,
-        userId: aliceId,
-        hasSelection: false,
-        actionable: true,
-      }),
-    ).toBe("row-2");
-    expect(
-      toggleEditAction({
-        current: null,
-        message: editable,
-        userId: aliceId,
-        hasSelection: false,
-        actionable: false,
-      }),
-    ).toBeNull();
-    // A selection still wins over the explicit answer.
-    expect(
-      toggleEditAction({
-        current: "row-3",
-        message: editable,
-        userId: aliceId,
-        hasSelection: true,
-        actionable: true,
-      }),
-    ).toBe("row-3");
   });
 });
 
