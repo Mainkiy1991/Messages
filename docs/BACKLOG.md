@@ -53,7 +53,7 @@
 ## ПОЛЯ ВВОДА, ИНСТРУМЕНТЫ, ПЕРЕД ПУБЛИКАЦИЕЙ
 - ПОЛЯ ВВОДА: убрать неиспользуемый pinInputRef; любое новое текстовое поле только SingleLineField; маскировку поля PIN включить в аудит интерфейса.
 - ПЕРЕД ПУБЛИКАЦИЕЙ: экран «Защита обновлена» для браузеров старого формата ("derivedKeys"): сообщение и кнопка «Стереть данные и войти заново» (стирать только по нажатию, RU/EN/UK, юнит-тест и один e2e).
-- После 22 декабря 2026 (старые сессии без устройства живут до 30 дней): убрать из POST /devices/revoke-others обработку сессий с device_id NULL и поле endedLegacySessions, тест insertLegacySession и тест «marks directly inserted legacy sessions…»; при желании убрать маршрут POST /auth/login (410).
+- [выдано ТЗ №88, 24.12] После 22 декабря 2026 (старые сессии без устройства живут до 30 дней): убрать из POST /devices/revoke-others обработку сессий с device_id NULL и поле endedLegacySessions, тест insertLegacySession и тест «marks directly inserted legacy sessions…»; при желании убрать маршрут POST /auth/login (410).
 - Инструменты: ESLint 9.39.x больше не поддерживается (обновить отдельным ТЗ до публикации, осторожно с правилами); доступен pnpm 12 (низкий приоритет, в CI 11.25.0); предупреждение о крупном чанке libsodium (~186 КБ gzip, грузится лениво, только для PIN).
 - Тесты e2e: нестабильный старый «syncs own messages instantly across devices and keeps reply order» (таймаут, прошёл на повторе): разобрать при случае.
 
