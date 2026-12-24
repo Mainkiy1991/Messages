@@ -13,7 +13,6 @@ describe("devices panel", () => {
           revokeOtherDevices: async () => ({
             ok: true,
             revoked: 0,
-            endedLegacySessions: 0,
           }),
         }}
         language="ru"

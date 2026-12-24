@@ -650,7 +650,7 @@ describe("devices API", () => {
     const fetcher: typeof fetch = async (input, init) => {
       calls.push({ url: String(input), init });
       if (String(input).endsWith("/devices/revoke-others"))
-        return Response.json({ revoked: 2, endedLegacySessions: 1 });
+        return Response.json({ revoked: 2 });
       if (String(input).includes("/devices/device-a"))
         return new Response(null, { status: 204 });
       return Response.json({ devices: [] });

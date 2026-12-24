@@ -232,7 +232,7 @@ suite("server authentication (PostgreSQL)", () => {
     };
   }
 
-  async function insertLegacySession(userId: string) {
+  async function insertDevicelessSession(userId: string) {
     const token = randomBytes(32).toString("base64url");
     const tokenHash = createHash("sha256").update(token).digest("hex");
     await pool!.query(
@@ -599,6 +599,33 @@ suite("server authentication (PostgreSQL)", () => {
     socket.close();
   });
 
+  it("rejects a deviceless session during WebSocket authentication", async () => {
+    const account = await createAccount();
+    const token = await insertDevicelessSession(account.userId);
+    const socket = connect(await listen());
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const closed = new Promise<number>((resolve) =>
+      socket.once("close", (code) => resolve(code)),
+    );
+    socket.send(JSON.stringify({ type: "auth", token }));
+    expect(await closed).toBe(4401);
+  });
+
+  it("rejects a deviceless session on authenticated HTTP routes", async () => {
+    const account = await createAccount();
+    const token = await insertDevicelessSession(account.userId);
+    const response = await app.inject({
+      method: "GET",
+      url: "/me",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toEqual({ error: "unauthorized" });
+  });
+
   it("closes only the revoked device WebSocket", async () => {
     const account = await createAccount();
     const deviceA = await registerDevice(account.keys);
@@ -722,7 +749,6 @@ suite("server authentication (PostgreSQL)", () => {
     expect(revoked.statusCode).toBe(200);
     expect(revoked.json()).toMatchObject({
       revoked: 2,
-      endedLegacySessions: 0,
     });
     expect(await closedA).toBe(4401);
     expect(await closedB).toBe(4401);
@@ -1915,40 +1941,6 @@ suite("server authentication (PostgreSQL)", () => {
       });
       expect(me.statusCode).toBe(401);
     }
-  });
-
-  it("logout of a session without a device only deletes the session", async () => {
-    const deviceSession = await registerDevice(keys);
-    const before = await app.inject({
-      method: "GET",
-      url: "/devices",
-      headers: {
-        authorization: `Bearer ${deviceSession.response.json().token}`,
-      },
-    });
-    const legacyToken = await insertLegacySession(
-      deviceSession.response.json().userId,
-    );
-    const response = await app.inject({
-      method: "POST",
-      url: "/auth/logout",
-      headers: { authorization: `Bearer ${legacyToken}` },
-    });
-    expect(response.statusCode).toBe(204);
-    const me = await app.inject({
-      method: "GET",
-      url: "/me",
-      headers: { authorization: `Bearer ${legacyToken}` },
-    });
-    expect(me.statusCode).toBe(401);
-    const after = await app.inject({
-      method: "GET",
-      url: "/devices",
-      headers: {
-        authorization: `Bearer ${deviceSession.response.json().token}`,
-      },
-    });
-    expect(after.json().devices).toHaveLength(before.json().devices.length);
   });
 
   it("sends session_ended to a logged-out session before closing it", async () => {
@@ -6801,12 +6793,11 @@ suite("server authentication (PostgreSQL)", () => {
     expect(uppercase.statusCode).toBe(400);
   });
 
-  it("revokes other devices and legacy sessions while preserving the current session", async () => {
+  it("revokes other devices while preserving the current session", async () => {
     const deviceA = await createAccount();
     const account1 = deviceA;
     const deviceB = await registerDevice(account1.keys);
     const deviceC = await registerDevice(account1.keys);
-    const legacyToken = await insertLegacySession(account1.userId);
     const deviceD = await createAccount();
     const account2 = deviceD;
     const revoke = await app.inject({
@@ -6816,12 +6807,11 @@ suite("server authentication (PostgreSQL)", () => {
       payload: {},
     });
     expect(revoke.statusCode).toBe(200);
-    expect(revoke.json()).toEqual({ revoked: 2, endedLegacySessions: 1 });
+    expect(revoke.json()).toEqual({ revoked: 2 });
 
     for (const token of [
       deviceA.response.json().token,
       deviceB.response.json().token,
-      legacyToken,
     ]) {
       expect(
         (
@@ -6955,18 +6945,6 @@ suite("server authentication (PostgreSQL)", () => {
       [account.userId, oldestDeviceId],
     );
     expect(oldest.rowCount).toBe(0);
-  });
-
-  it("marks directly inserted legacy sessions without a device", async () => {
-    const account = await createAccount();
-    const legacyToken = await insertLegacySession(account.userId);
-    const tokenHash = createHash("sha256").update(legacyToken).digest("hex");
-    const actual = await pool!.query<{ device_id: string | null }>(
-      "SELECT device_id FROM sessions WHERE user_id=$1 AND token_hash=$2",
-      [account.userId, tokenHash],
-    );
-    expect(actual.rows.length).toBeGreaterThan(0);
-    expect(actual.rows[0]!.device_id).toBeNull();
   });
 
   async function callPair() {
@@ -7553,10 +7531,10 @@ suite("server authentication (PostgreSQL)", () => {
     });
     it("rejects subscriptions from a session without a device", async () => {
       const a = await createAccount(),
-        token = await insertLegacySession(a.userId);
+        token = await insertDevicelessSession(a.userId);
       const response = await save(pushApp, token, payload());
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({ error: "device_required" });
+      expect(response.statusCode).toBe(401);
+      expect(response.json()).toEqual({ error: "unauthorized" });
     });
     it("refuses a subscription from a revoked device", async () => {
       const a = await createAccount();

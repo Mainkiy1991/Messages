@@ -81,7 +81,6 @@ export type DeviceRow = {
 export type DevicesResponse = { devices: DeviceRow[] };
 export type RevokeOthersResponse = {
   revoked: number;
-  endedLegacySessions: number;
 };
 export function resolveApiUrl(
   value?: string,

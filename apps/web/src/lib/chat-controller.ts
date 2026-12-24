@@ -189,8 +189,7 @@ export type ListDevicesResult =
 export type RevokeDeviceResult =
   { ok: true } | { ok: false; error: DevicesError };
 export type RevokeOtherDevicesResult =
-  | { ok: true; revoked: number; endedLegacySessions: number }
-  | { ok: false; error: DevicesError };
+  { ok: true; revoked: number } | { ok: false; error: DevicesError };
 
 export type ChatControllerDependencies = {
   fetcher?: FetchLike;
@@ -2772,7 +2771,6 @@ export class ChatController {
       return {
         ok: true,
         revoked: result.revoked,
-        endedLegacySessions: result.endedLegacySessions,
       };
     } catch (error) {
       return { ok: false, error: this.deviceRequestError(error) };

@@ -613,7 +613,7 @@ export async function registerWebSocket(
               user_id: string;
               device_id: string | null;
             }>(
-              "SELECT user_id, device_id FROM sessions WHERE token_hash=$1 AND expires_at > now()",
+              "SELECT user_id, device_id FROM sessions WHERE token_hash=$1 AND device_id IS NOT NULL AND expires_at > now()",
               [hash],
             );
             if (closed || socket.readyState !== WebSocket.OPEN) return;
