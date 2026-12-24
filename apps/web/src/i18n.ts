@@ -326,6 +326,12 @@ export const strings = {
     loading: "Загрузка…",
     presenceOnline: "в сети",
     pinTitle: "PIN",
+    autoLock: "Автоблокировка",
+    autoLockOff: "Выключено",
+    autoLockMinutes: (count: number) =>
+      `${count} ${count % 10 === 1 && count % 100 !== 11 ? "минута" : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? "минуты" : "минут"}`,
+    autoLockHours: (count: number) =>
+      `${count} ${count % 10 === 1 && count % 100 !== 11 ? "час" : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? "часа" : "часов"}`,
     devicesTitle: "Устройства",
     devicesHint:
       "Устройства, на которых выполнен вход в ваш аккаунт. Завершённое устройство больше не сможет входить: чтобы войти снова, нужна сид-фраза.",
@@ -689,6 +695,12 @@ export const strings = {
     loading: "Loading…",
     presenceOnline: "online",
     pinTitle: "PIN",
+    autoLock: "Auto-lock",
+    autoLockOff: "Off",
+    autoLockMinutes: (count: number) =>
+      `${count} ${count === 1 ? "minute" : "minutes"}`,
+    autoLockHours: (count: number) =>
+      `${count} ${count === 1 ? "hour" : "hours"}`,
     devicesTitle: "Devices",
     devicesHint:
       "Devices where you are signed in to your account. A signed-out device will no longer be able to sign in; to sign in again, use the seed phrase.",
@@ -1055,6 +1067,12 @@ export const strings = {
     loading: "Завантаження…",
     presenceOnline: "у мережі",
     pinTitle: "PIN",
+    autoLock: "Автоблокування",
+    autoLockOff: "Вимкнено",
+    autoLockMinutes: (count: number) =>
+      `${count} ${count % 10 === 1 && count % 100 !== 11 ? "хвилина" : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? "хвилини" : "хвилин"}`,
+    autoLockHours: (count: number) =>
+      `${count} ${count % 10 === 1 && count % 100 !== 11 ? "година" : count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14) ? "години" : "годин"}`,
     devicesTitle: "Пристрої",
     devicesHint:
       "Пристрої, на яких виконано вхід до вашого облікового запису. Завершений пристрій більше не зможе увійти: щоб увійти знову, потрібна seed-фраза.",
