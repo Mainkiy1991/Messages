@@ -21,6 +21,7 @@ import {
   sanitizeReplyPreview,
   newClientMsgId,
   newReplayMessageId,
+  validateCallRecord,
   MAX_EDIT_REV,
   validateForwarded,
   type ReplyRef,
@@ -1348,5 +1349,98 @@ describe("forwarded messages", () => {
     expect(validateForwarded(true)).toBe(true);
     for (const value of [false, "true", 1, null, {}, [], undefined])
       expect(() => validateForwarded(value)).toThrow(TypeError);
+  });
+
+  describe("call records", () => {
+    const done = { kind: "audio", outcome: "done", durationSec: 42 } as const;
+    const missed = { kind: "audio", outcome: "missed" } as const;
+    const video = { kind: "video", outcome: "declined" } as const;
+    const encryptCall = (call: unknown, history = false, extra = {}) =>
+      history
+        ? encryptHistoryEntry({
+            historyKey: alice.historyKey,
+            clientMsgId,
+            senderId: aliceId,
+            peerId: bobId,
+            text: "call",
+            sentAt,
+            call: call as never,
+            ...extra,
+          })
+        : encryptTextMessage({
+            senderEncryptionPrivateKey: alice.encryption.privateKey,
+            recipientEncryptionPublicKey: bob.encryption.publicKey,
+            senderId: aliceId,
+            recipientId: bobId,
+            text: "call",
+            sentAt,
+            call: call as never,
+            ...extra,
+          });
+    const decodeCall = (entry: string, history = false) =>
+      history ? decryptCopy(entry) : decrypt(entry);
+
+    it("validates and round-trips done, missed and video records", () => {
+      expect(validateCallRecord({ ...done, ignored: true })).toEqual(done);
+      for (const record of [done, missed, video]) {
+        expect(decodeCall(encryptCall(record))).toMatchObject({ call: record });
+        expect(decodeCall(encryptCall(record, true), true)).toMatchObject({
+          call: record,
+        });
+      }
+    });
+
+    it.each([
+      { kind: "fax", outcome: "done", durationSec: 1 },
+      { kind: "audio", outcome: "other" },
+      { kind: "audio", outcome: "done" },
+      { kind: "audio", outcome: "done", durationSec: 1.5 },
+      { kind: "audio", outcome: "done", durationSec: -1 },
+      { kind: "audio", outcome: "done", durationSec: 86401 },
+      { kind: "audio", outcome: "missed", durationSec: 1 },
+    ])("rejects invalid call record %#", (record) => {
+      expect(() => encryptCall(record)).toThrow(TypeError);
+      expect(() => encryptCall(record, true)).toThrow(TypeError);
+    });
+
+    it("rejects call with replyTo, forwarded or rev", () => {
+      const replyTo = {
+        id: newReplayMessageId(),
+        author: "other",
+        preview: "quote",
+      };
+      for (const extra of [{ replyTo }, { forwarded: true }, { rev: 1 }]) {
+        expect(() => encryptCall(done, false, extra)).toThrow(TypeError);
+        expect(() => encryptCall(done, true, extra)).toThrow(TypeError);
+      }
+    });
+
+    it("drops invalid or conflicting call values and omits absent calls", () => {
+      for (const value of [
+        { kind: "audio", outcome: "done" },
+        { kind: "audio", outcome: "missed", durationSec: 1 },
+        { kind: "fax", outcome: "failed" },
+      ]) {
+        expect(decrypt(rawMessage({ call: value }))).not.toHaveProperty("call");
+        expect(decryptCopy(rawHistory({ call: value }))).not.toHaveProperty(
+          "call",
+        );
+      }
+      const replyTo = {
+        id: newReplayMessageId(),
+        author: "other",
+        preview: "quote",
+      };
+      for (const extra of [{ forwarded: true }, { replyTo }, { rev: 1 }]) {
+        expect(
+          decrypt(rawMessage({ call: done, ...extra })),
+        ).not.toHaveProperty("call");
+        expect(
+          decryptCopy(rawHistory({ call: done, ...extra })),
+        ).not.toHaveProperty("call");
+      }
+      expect(decrypt(encrypt())).not.toHaveProperty("call");
+      expect(decryptCopy(encryptCopy())).not.toHaveProperty("call");
+    });
   });
 });

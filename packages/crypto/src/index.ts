@@ -371,6 +371,52 @@ export type ReplyRef = {
   preview: string;
 };
 
+export type CallRecord = {
+  kind: "audio" | "video";
+  outcome: "done" | "missed" | "declined" | "failed";
+  durationSec?: number;
+};
+
+export function validateCallRecord(value: unknown): CallRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new TypeError("Invalid call record");
+  const candidate = value as Record<string, unknown>;
+  if (
+    (candidate.kind !== "audio" && candidate.kind !== "video") ||
+    !["done", "missed", "declined", "failed"].includes(
+      candidate.outcome as string,
+    )
+  )
+    throw new TypeError("Invalid call record");
+  if (candidate.outcome === "done") {
+    if (
+      !Number.isInteger(candidate.durationSec) ||
+      (candidate.durationSec as number) < 0 ||
+      (candidate.durationSec as number) > 86400
+    )
+      throw new TypeError("Invalid call record");
+    return {
+      kind: candidate.kind,
+      outcome: candidate.outcome,
+      durationSec: candidate.durationSec as number,
+    };
+  }
+  if (Object.hasOwn(candidate, "durationSec"))
+    throw new TypeError("Invalid call record");
+  return {
+    kind: candidate.kind,
+    outcome: candidate.outcome as CallRecord["outcome"],
+  };
+}
+
+function readCallRecord(value: unknown): CallRecord | undefined {
+  try {
+    return validateCallRecord(value);
+  } catch {
+    return undefined;
+  }
+}
+
 export function sanitizeReplyPreview(text: string): string {
   return text
     .replace(/\s+/gu, " ")
@@ -429,6 +475,7 @@ export type DecryptedMessage = {
   rev?: number;
   replyTo?: ReplyRef;
   forwarded?: true;
+  call?: CallRecord;
 };
 
 type MessageBodyBuilder = (
@@ -496,6 +543,7 @@ export function encryptTextMessage(input: {
   rev?: number;
   replyTo?: ReplyRef;
   forwarded?: boolean;
+  call?: CallRecord;
 }): string {
   checkKey(input.senderEncryptionPrivateKey);
   checkKey(input.recipientEncryptionPublicKey);
@@ -510,6 +558,15 @@ export function encryptTextMessage(input: {
     throw new TypeError("Forwarded message cannot have a reply reference");
   const replyTo =
     input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
+  const call =
+    input.call === undefined ? undefined : validateCallRecord(input.call);
+  if (
+    call &&
+    (input.replyTo !== undefined ||
+      forwarded === true ||
+      input.rev !== undefined)
+  )
+    throw new TypeError("Call record cannot have message metadata");
   return encryptMessageEnvelope({
     ...input,
     buildBody: (id, sentAt) => ({
@@ -521,6 +578,7 @@ export function encryptTextMessage(input: {
       ...(input.rev === undefined ? {} : { rev: input.rev }),
       ...(forwarded === true ? { forwarded: true } : {}),
       ...(replyTo === undefined ? {} : { replyTo }),
+      ...(call === undefined ? {} : { call }),
     }),
   });
 }
@@ -590,6 +648,12 @@ export function decryptTextMessage(input: {
       checkText(value.text);
       const forwarded = readForwarded(value.forwarded);
       const replyTo = forwarded ? undefined : readReplyTo(value.replyTo);
+      const call =
+        !Object.hasOwn(value, "forwarded") &&
+        !Object.hasOwn(value, "replyTo") &&
+        !Object.hasOwn(value, "rev")
+          ? readCallRecord(value.call)
+          : undefined;
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -602,6 +666,7 @@ export function decryptTextMessage(input: {
           rev,
           ...(forwarded === true ? { forwarded: true } : {}),
           ...(replyTo === undefined ? {} : { replyTo }),
+          ...(call === undefined ? {} : { call }),
         };
       }
       return {
@@ -612,6 +677,7 @@ export function decryptTextMessage(input: {
         sentAt: value.sentAt,
         ...(forwarded === true ? { forwarded: true } : {}),
         ...(replyTo === undefined ? {} : { replyTo }),
+        ...(call === undefined ? {} : { call }),
       };
     }
     const aad = encoder.encode(
@@ -666,6 +732,7 @@ export function encryptHistoryEntry(input: {
   rev?: number;
   replyTo?: ReplyRef;
   forwarded?: boolean;
+  call?: CallRecord;
 }): string {
   checkKey(input.historyKey);
   checkId(input.clientMsgId, 32, /^[0-9a-f]{32}$/u);
@@ -682,6 +749,15 @@ export function encryptHistoryEntry(input: {
     throw new TypeError("Forwarded message cannot have a reply reference");
   const replyTo =
     input.replyTo === undefined ? undefined : validateReplyTo(input.replyTo);
+  const call =
+    input.call === undefined ? undefined : validateCallRecord(input.call);
+  if (
+    call &&
+    (input.replyTo !== undefined ||
+      forwarded === true ||
+      input.rev !== undefined)
+  )
+    throw new TypeError("Call record cannot have message metadata");
   return encryptHistoryEnvelope({
     ...input,
     buildBody: (id, sentAt) => ({
@@ -693,6 +769,7 @@ export function encryptHistoryEntry(input: {
       ...(input.rev === undefined ? {} : { rev: input.rev }),
       ...(forwarded === true ? { forwarded: true } : {}),
       ...(replyTo === undefined ? {} : { replyTo }),
+      ...(call === undefined ? {} : { call }),
     }),
   });
 }
@@ -744,6 +821,12 @@ export function decryptHistoryEntry(input: {
       checkText(value.text);
       const forwarded = readForwarded(value.forwarded);
       const replyTo = forwarded ? undefined : readReplyTo(value.replyTo);
+      const call =
+        !Object.hasOwn(value, "forwarded") &&
+        !Object.hasOwn(value, "replyTo") &&
+        !Object.hasOwn(value, "rev")
+          ? readCallRecord(value.call)
+          : undefined;
       if (value.rev !== undefined) {
         const rev = value.rev as number;
         checkEditRev(rev);
@@ -756,6 +839,7 @@ export function decryptHistoryEntry(input: {
           rev,
           ...(forwarded === true ? { forwarded: true } : {}),
           ...(replyTo === undefined ? {} : { replyTo }),
+          ...(call === undefined ? {} : { call }),
         };
       }
       return {
@@ -766,6 +850,7 @@ export function decryptHistoryEntry(input: {
         sentAt: value.sentAt,
         ...(forwarded === true ? { forwarded: true } : {}),
         ...(replyTo === undefined ? {} : { replyTo }),
+        ...(call === undefined ? {} : { call }),
       } as {
         v: 2;
         id: string;
