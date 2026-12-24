@@ -89,6 +89,47 @@ describe("CallRecorder", () => {
     });
   });
 
+  it.each(["failed", "gone", "rate_limited", "clock"] as const)(
+    "records active calls as done when ended with %s",
+    (reason) => {
+      const recorder = new CallRecorder();
+      recorder.transition(outgoing(), 0);
+      recorder.transition(
+        { phase: "active", callId: "call-1", peerId: "peer-1" },
+        1_000,
+      );
+      expect(
+        recorder.transition(
+          { phase: "ended", callId: "call-1", peerId: "peer-1", reason },
+          4_999,
+        ),
+      ).toEqual({
+        peerId: "peer-1",
+        call: { kind: "audio", outcome: "done", durationSec: 3 },
+      });
+    },
+  );
+
+  it("records a connecting call ended with failed as failed", () => {
+    const recorder = new CallRecorder();
+    recorder.transition(outgoing(), 0);
+    recorder.transition(
+      { phase: "connecting", callId: "call-1", peerId: "peer-1" },
+      1,
+    );
+    expect(
+      recorder.transition(
+        {
+          phase: "ended",
+          callId: "call-1",
+          peerId: "peer-1",
+          reason: "failed",
+        },
+        2,
+      ),
+    ).toEqual({ peerId: "peer-1", call: { kind: "audio", outcome: "failed" } });
+  });
+
   it("ignores incoming calls", () => {
     const recorder = new CallRecorder();
     expect(

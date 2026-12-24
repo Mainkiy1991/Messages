@@ -36,17 +36,6 @@ export class CallRecorder {
     if (state.phase !== "ended" && state.phase !== "idle") return;
     this.call = null;
     const reason = state.phase === "ended" ? state.reason : undefined;
-    if (
-      ["not_allowed", "rate_limited", "clock", "gone", "failed"].includes(
-        reason ?? "",
-      )
-    )
-      return;
-    if (reason === "rejected")
-      return {
-        peerId: call.peerId,
-        call: { kind: call.kind, outcome: "declined" },
-      };
     if (call.activeAt !== undefined)
       return {
         peerId: call.peerId,
@@ -59,9 +48,25 @@ export class CallRecorder {
           ),
         },
       };
+    if (call.accepted)
+      return {
+        peerId: call.peerId,
+        call: { kind: call.kind, outcome: "failed" },
+      };
+    if (
+      ["not_allowed", "rate_limited", "clock", "gone", "failed"].includes(
+        reason ?? "",
+      )
+    )
+      return;
+    if (reason === "rejected")
+      return {
+        peerId: call.peerId,
+        call: { kind: call.kind, outcome: "declined" },
+      };
     return {
       peerId: call.peerId,
-      call: { kind: call.kind, outcome: call.accepted ? "failed" : "missed" },
+      call: { kind: call.kind, outcome: "missed" },
     };
   }
 }
