@@ -7035,7 +7035,6 @@ describe("device management", () => {
       revokeDevice: async () => {},
       revokeOtherDevices: async () => ({
         revoked: 0,
-        endedLegacySessions: 0,
       }),
     });
 
@@ -7081,13 +7080,11 @@ describe("device management", () => {
       initialSession: session("device-token"),
       revokeOtherDevices: async () => ({
         revoked: 3,
-        endedLegacySessions: 2,
       }),
     });
     await expect(success.controller.revokeOtherDevices()).resolves.toEqual({
       ok: true,
       revoked: 3,
-      endedLegacySessions: 2,
     });
 
     const limited = makeController({

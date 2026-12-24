@@ -335,7 +335,7 @@ export async function buildApp(options: {
       user_id: string;
       device_id: string | null;
     }>(
-      "SELECT user_id, device_id FROM sessions WHERE token_hash=$1 AND expires_at > now()",
+      "SELECT user_id, device_id FROM sessions WHERE token_hash=$1 AND device_id IS NOT NULL AND expires_at > now()",
       [hashToken(token)],
     );
     if (!result.rowCount) {
@@ -640,35 +640,27 @@ export async function buildApp(options: {
     async (request, reply) => {
       const token = bearerToken(request);
       if (!token) return reply.code(401).send({ error: "unauthorized" });
-      if (request.deviceId !== null) {
-        const client = await pool.connect();
-        const closedHashes: string[] = [];
-        try {
-          await client.query("BEGIN");
-          await client.query(
-            "UPDATE devices SET revoked_at=now() WHERE device_id=$1 AND revoked_at IS NULL",
-            [request.deviceId],
-          );
-          const removed = await client.query<{ token_hash: string }>(
-            "DELETE FROM sessions WHERE device_id=$1 RETURNING token_hash",
-            [request.deviceId],
-          );
-          for (const row of removed.rows) closedHashes.push(row.token_hash);
-          await client.query("COMMIT");
-        } catch (error) {
-          await client.query("ROLLBACK").catch(() => undefined);
-          throw error;
-        } finally {
-          client.release();
-        }
-        for (const tokenHash of closedHashes) {
-          closeWebSocketsForToken(app, tokenHash);
-        }
-      } else {
-        const tokenHash = hashToken(token);
-        await pool.query("DELETE FROM sessions WHERE token_hash=$1", [
-          tokenHash,
-        ]);
+      const client = await pool.connect();
+      const closedHashes: string[] = [];
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          "UPDATE devices SET revoked_at=now() WHERE device_id=$1 AND revoked_at IS NULL",
+          [request.deviceId],
+        );
+        const removed = await client.query<{ token_hash: string }>(
+          "DELETE FROM sessions WHERE device_id=$1 RETURNING token_hash",
+          [request.deviceId],
+        );
+        for (const row of removed.rows) closedHashes.push(row.token_hash);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+      for (const tokenHash of closedHashes) {
         closeWebSocketsForToken(app, tokenHash);
       }
       return reply.code(204).send();
@@ -701,8 +693,6 @@ export async function buildApp(options: {
     },
     async (request, reply) => {
       if (!vapid) return reply.code(503).send({ error: "push_unavailable" });
-      if (request.deviceId === null)
-        return reply.code(400).send({ error: "device_required" });
       const parsed = pushSubscriptionSchema.safeParse(request.body);
       if (!parsed.success || !isAllowedPushEndpoint(parsed.data.endpoint))
         return reply.code(400).send({ error: "invalid_request" });
@@ -748,10 +738,9 @@ export async function buildApp(options: {
       config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
     },
     async (request, reply) => {
-      if (request.deviceId !== null)
-        await pool.query("DELETE FROM push_subscriptions WHERE device_id=$1", [
-          request.deviceId,
-        ]);
+      await pool.query("DELETE FROM push_subscriptions WHERE device_id=$1", [
+        request.deviceId,
+      ]);
       return reply.code(204).send();
     },
   );
@@ -850,18 +839,15 @@ export async function buildApp(options: {
       if (!emptyBodySchema.safeParse(request.body ?? {}).success) {
         return reply.code(400).send({ error: "invalid_request" });
       }
-      const currentToken = bearerToken(request);
-      const currentHash = currentToken ? hashToken(currentToken) : null;
       const client = await pool.connect();
       const closedHashes: string[] = [];
       let revoked = 0;
-      let endedLegacySessions = 0;
       try {
         await client.query("BEGIN");
         const devices = await client.query<{ device_id: string }>(
           `SELECT device_id FROM devices
            WHERE user_id=$1 AND revoked_at IS NULL
-             AND ($2::text IS NULL OR device_id<>$2)`,
+             AND device_id<>$2`,
           [request.userId, request.deviceId],
         );
         for (const row of devices.rows) {
@@ -878,15 +864,6 @@ export async function buildApp(options: {
           }
           revoked++;
         }
-        const legacy = await client.query<{ token_hash: string }>(
-          `DELETE FROM sessions
-           WHERE user_id=$1 AND device_id IS NULL
-             AND ($2::text IS NULL OR token_hash<>$2)
-           RETURNING token_hash`,
-          [request.userId, currentHash],
-        );
-        endedLegacySessions = legacy.rowCount ?? 0;
-        for (const row of legacy.rows) closedHashes.push(row.token_hash);
         await client.query("COMMIT");
       } catch (error) {
         await client.query("ROLLBACK").catch(() => undefined);
@@ -897,7 +874,7 @@ export async function buildApp(options: {
       for (const tokenHash of closedHashes) {
         closeWebSocketsForToken(app, tokenHash);
       }
-      return { revoked, endedLegacySessions };
+      return { revoked };
     },
   );
   app.get("/conversations", { preHandler: authenticate }, async (request) => {
