@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bytesToHex,
   decryptCallSignal,
+  decryptHistoryEntry,
+  decryptTextMessage,
   deriveKeys,
   encryptCallSignal,
+  encryptTextMessage,
   signKeyBinding,
 } from "@messages/crypto";
 import { ApiError, type UserKeys } from "./api.js";
@@ -215,6 +218,96 @@ describe("ChatController calls", () => {
       }),
     ).toEqual(value);
     f.controller.stop();
+  });
+  it("sends one call record to the call peer even when another chat is selected", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    await f.controller.openChat(aliceId);
+    // The call recipient is independent of the currently selected chat.
+    expect(await f.controller.calls.start(bobId)).toEqual({ ok: true });
+    expect(f.controller.calls.hangUp()).toBe(true);
+    await vi.waitFor(() =>
+      expect(
+        f.controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+          ?.messages,
+      ).toHaveLength(1),
+    );
+    const message = f.controller
+      .getSnapshot()
+      .chats.find((chat) => chat.peerId === bobId)!.messages[0]!;
+    expect(message).toMatchObject({
+      text: "📞",
+      call: { kind: "audio", outcome: "missed" },
+    });
+    expect(
+      f.socket.decoded().filter((frame) => frame.type === "send"),
+    ).toHaveLength(1);
+    const frame = message.frame!;
+    expect(
+      decryptTextMessage({
+        recipientEncryptionPrivateKey: bob.encryption.privateKey,
+        senderEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: aliceId,
+        recipientId: bobId,
+        ciphertext: frame.ciphertext,
+      }),
+    ).toMatchObject({ call: { kind: "audio", outcome: "missed" }, text: "📞" });
+    expect(
+      decryptHistoryEntry({
+        historyKey: alice.historyKey,
+        clientMsgId: frame.clientMsgId,
+        peerId: bobId,
+        senderId: aliceId,
+        entry: frame.senderCopy,
+      }),
+    ).toMatchObject({ call: { kind: "audio", outcome: "missed" }, text: "📞" });
+    expect(f.controller.getSnapshot().activePeer).toBe(aliceId);
+    f.controller.stop();
+  });
+  it("keeps a call record from a live incoming message", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    const call = { kind: "video" as const, outcome: "missed" as const };
+    f.socket.frame({
+      type: "message",
+      id: "message-call-1",
+      from: bobId,
+      seq: "1",
+      createdAt: new Date().toISOString(),
+      ciphertext: encryptTextMessage({
+        senderEncryptionPrivateKey: bob.encryption.privateKey,
+        recipientEncryptionPublicKey: alice.encryption.publicKey,
+        senderId: bobId,
+        recipientId: aliceId,
+        text: "📹",
+        call,
+      }),
+    });
+    await vi.waitFor(() =>
+      expect(
+        f.controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+          ?.messages[0]?.call,
+      ).toEqual(call),
+    );
+    f.controller.stop();
+  });
+  it("does not send a call record after stop", async () => {
+    const f = makeController();
+    f.controller.start();
+    await authenticate(f.socket);
+    expect(await f.controller.calls.start(bobId)).toEqual({ ok: true });
+    expect(f.controller.calls.hangUp()).toBe(true);
+    f.controller.stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      f.socket.decoded().filter((frame) => frame.type === "send"),
+    ).toHaveLength(0);
+    expect(
+      f.controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+        ?.messages,
+    ).toBeUndefined();
   });
   it("turns an incoming call_signal invite into an incoming call", async () => {
     const f = makeController();

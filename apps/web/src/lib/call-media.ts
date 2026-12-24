@@ -506,7 +506,11 @@ export class CallMedia {
         this.closeSession(s);
         return { ok: false, error: "too_large" };
       }
-      const result = await this.deps.calls.start(peerId, new Uint8Array(bytes));
+      const result = await this.deps.calls.start(
+        peerId,
+        new Uint8Array(bytes),
+        options?.video ? "video" : "audio",
+      );
       if (!result.ok) {
         this.closeSession(s);
         return result;

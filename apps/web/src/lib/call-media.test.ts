@@ -382,7 +382,11 @@ describe("CallMedia", () => {
   it("starts audio only and queues local ICE until connecting", async () => {
     const { media, calls, pc, frames, setState, getUserMedia } = setup();
     expect(await media.startCall("bob")).toEqual({ ok: true });
-    expect(calls.start).toHaveBeenCalledWith("bob", expect.any(Uint8Array));
+    expect(calls.start).toHaveBeenCalledWith(
+      "bob",
+      expect.any(Uint8Array),
+      "audio",
+    );
     expect(env(frames[0]!.bytes, "offer")).toEqual({
       v: 1,
       type: "offer",

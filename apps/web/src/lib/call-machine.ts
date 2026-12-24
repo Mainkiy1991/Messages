@@ -46,6 +46,7 @@ export type CallState =
       phase: "outgoing" | "incoming" | "connecting" | "active";
       callId: string;
       peerId: string;
+      kind?: "audio" | "video";
     }
   | { phase: "ended"; callId: string; peerId: string; reason: CallEndReason };
 export type CallError =
@@ -102,6 +103,7 @@ export class CallMachine {
   async start(
     peerId: string,
     plaintext = new Uint8Array(),
+    kind: "audio" | "video" = "audio",
   ): Promise<CallResult> {
     if (
       this.starting ||
@@ -136,7 +138,7 @@ export class CallMachine {
         return { ok: false, error: "not_connected" };
       this.remember(callId);
       this.call = call;
-      this.change({ phase: "outgoing", callId, peerId });
+      this.change({ phase: "outgoing", callId, peerId, kind });
       this.armRing();
       return { ok: true };
     } finally {
