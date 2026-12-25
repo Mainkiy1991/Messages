@@ -401,14 +401,18 @@ suite("server authentication (PostgreSQL)", () => {
     });
   }
 
-  async function connectAuth(token: string, url: string) {
+  async function connectAuth(
+    token: string,
+    url: string,
+    extraAuth: Record<string, unknown> = {},
+  ) {
     const socket = connect(url, { origin: "http://localhost:5173" });
     await new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
       socket.once("error", reject);
     });
     const authFrame = nextFrame(socket, (frame) => frame.type === "auth_ok");
-    socket.send(JSON.stringify({ type: "auth", token }));
+    socket.send(JSON.stringify({ type: "auth", token, ...extraAuth }));
     return { socket, auth: await authFrame };
   }
 
@@ -7352,6 +7356,107 @@ suite("server authentication (PostgreSQL)", () => {
     });
     expect(await ended).toMatchObject({ reason: "peer_offline" });
     b2.close();
+  });
+  async function resumeSockets(pair: Awaited<ReturnType<typeof callPair>>) {
+    const url = await listen();
+    return {
+      url,
+      a: (await connectAuth(pair.a.token, url)).socket,
+      b: (await connectAuth(pair.b.token, url, { callResume: true })).socket,
+    };
+  }
+  async function ringingToActive(
+    pair: Awaited<ReturnType<typeof callPair>>,
+    a: WebSocket,
+    b: WebSocket,
+    id: string,
+  ) {
+    const inv = nextFrame(b, (f) => f.type === "call_signal");
+    sendFrame(a, callFrame("invite", id, pair.b.userId, 0));
+    await inv;
+    const acc = nextFrame(a, (f) => f.type === "call_signal");
+    sendFrame(b, callFrame("accept", id, pair.a.userId, 0));
+    await acc;
+  }
+  it("lets the accepting device resume an active call after reconnecting", async () => {
+    const pair = await callPair();
+    const { url, a, b: b1 } = await resumeSockets(pair);
+    const id = randomId();
+    await ringingToActive(pair, a, b1, id);
+    b1.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const b2 = (await connectAuth(pair.b.token, url, { callResume: true }))
+      .socket;
+    const resumed = nextFrame(b2, (f) => f.type === "call_resumed");
+    const peerResumed = nextFrame(a, (f) => f.type === "call_peer_resumed");
+    sendFrame(b2, { type: "call_resume", callId: id });
+    expect(await resumed).toMatchObject({ callId: id });
+    expect(await peerResumed).toMatchObject({ callId: id });
+    await barrier(a);
+    expect(callFramesLeft(a)).toEqual([]);
+    const ice = nextFrame(b2, (f) => f.type === "call_signal");
+    sendFrame(a, callFrame("ice", id, pair.b.userId, 1));
+    expect(await ice).toMatchObject({ kind: "ice", callId: id });
+    const reverseIce = nextFrame(a, (f) => f.type === "call_signal");
+    sendFrame(b2, callFrame("ice", id, pair.a.userId, 1));
+    expect(await reverseIce).toMatchObject({
+      kind: "ice",
+      from: pair.b.userId,
+    });
+    await barrier(b2);
+    expect(callFramesLeft(b2)).toEqual([]);
+  });
+  it("answers unknown_call when another device of the same user resumes the call", async () => {
+    const pair = await callPair();
+    const { url, a, b: b1 } = await resumeSockets(pair);
+    const id = randomId();
+    await ringingToActive(pair, a, b1, id);
+    b1.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const other = await registerDevice(pair.b.keys);
+    const b2 = (
+      await connectAuth(other.response.json().token, url, { callResume: true })
+    ).socket;
+    const failed = nextFrame(b2, (f) => f.type === "call_failed");
+    sendFrame(b2, { type: "call_resume", callId: id });
+    expect(await failed).toMatchObject({ callId: id, code: "unknown_call" });
+    await barrier(a);
+    expect(callFramesLeft(a)).toEqual([]);
+    b2.close();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const b3 = (await connectAuth(pair.b.token, url, { callResume: true }))
+      .socket;
+    const resumed = nextFrame(b3, (f) => f.type === "call_resumed");
+    sendFrame(b3, { type: "call_resume", callId: id });
+    expect(await resumed).toMatchObject({ callId: id });
+  });
+  it("ends the call at once when the device with callResume is revoked", async () => {
+    const pair = await callPair();
+    const { a, b } = await resumeSockets(pair);
+    const other = await registerDevice(pair.b.keys);
+    const id = randomId();
+    await ringingToActive(pair, a, b, id);
+    const ended = nextFrame(a, (f) => f.type === "call_ended");
+    await app.inject({
+      method: "DELETE",
+      url: `/devices/${pair.b.deviceId}`,
+      headers: { authorization: `Bearer ${other.response.json().token}` },
+    });
+    expect(await ended).toMatchObject({ callId: id, reason: "peer_offline" });
+  });
+  it("ends the call for the peer when a participant sends call_leave", async () => {
+    const pair = await callPair();
+    const { a, b } = await resumeSockets(pair);
+    const id = randomId();
+    await ringingToActive(pair, a, b, id);
+    const invalid = nextFrame(b, (f) => f.type === "error");
+    sendFrame(b, { type: "call_leave", callId: "not-a-call" });
+    expect(await invalid).toMatchObject({ code: "invalid_frame" });
+    const ended = nextFrame(a, (f) => f.type === "call_ended");
+    sendFrame(b, { type: "call_leave", callId: id });
+    expect(await ended).toMatchObject({ callId: id, reason: "peer_offline" });
+    await barrier(b);
+    expect(callFramesLeft(b)).toEqual([]);
   });
   describe("push subscriptions", () => {
     const vapid = {

@@ -533,3 +533,388 @@ describe("call registry", () => {
     ]);
   });
 });
+
+describe("call resume", () => {
+  let time = 2_000_000;
+  const registry = (options: CallRegistryOptions = {}) =>
+    createCallRegistry({ now: () => time, ...options });
+  const ok = (deliveries: CallDelivery[]) => ({ ok: true, deliveries });
+  const fail = (code: string) => ({ ok: false, code });
+  const forward = (userId: string): CallDelivery => ({
+    userId,
+    message: { type: "forward" },
+  });
+  const ended = (
+    userId: string,
+    callId: string,
+    reason: "rejected" | "timeout" | "peer_offline",
+    endpoint?: string,
+  ): CallDelivery => ({
+    userId,
+    ...(endpoint === undefined ? {} : { endpoint }),
+    message: { type: "call_ended", callId, reason },
+  });
+  const invite = (
+    r: ReturnType<typeof registry>,
+    resumeKey?: string,
+    callId = "call-1",
+    from = "alice",
+    to = "bob",
+  ) =>
+    r.invite({
+      callId,
+      from,
+      to,
+      endpoint: "a1",
+      counter: 1,
+      sentAt: time,
+      calleeOnline: true,
+      resumeKey,
+    });
+  const accept = (
+    r: ReturnType<typeof registry>,
+    resumeKey?: string,
+    callId = "call-1",
+  ) =>
+    r.signal({
+      kind: "accept",
+      callId,
+      from: "bob",
+      endpoint: "b1",
+      counter: 1,
+      sentAt: time,
+      resumeKey,
+    });
+  const signal = (
+    r: ReturnType<typeof registry>,
+    kind: "ice" | "end" | "cancel",
+    from: string,
+    endpoint: string,
+    counter: number,
+    callId = "call-1",
+  ) => r.signal({ kind, callId, from, endpoint, counter, sentAt: time });
+  const startActive = (
+    r: ReturnType<typeof registry>,
+    callerKey?: string,
+    calleeKey?: string,
+  ) => {
+    invite(r, callerKey);
+    accept(r, calleeKey);
+  };
+
+  it("keeps an active call when the accepting side with a resume key disconnects", () => {
+    const r = registry();
+    startActive(r, undefined, "device-b");
+    expect(
+      r.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(invite(r, undefined, "call-2", "alice", "carol")).toEqual(
+      fail("already_in_call"),
+    );
+    expect(invite(r, "device-c", "call-3", "carol", "bob")).toEqual(
+      fail("busy"),
+    );
+  });
+
+  it("keeps an active call when the caller with a resume key loses its last endpoint", () => {
+    const r = registry();
+    startActive(r, "device-a", "device-b");
+    expect(
+      r.endpointClosed({
+        endpoint: "a1",
+        userId: "alice",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(invite(r, "device-a", "call-2", "alice", "carol")).toEqual(
+      fail("already_in_call"),
+    );
+    expect(invite(r, "device-c", "call-3", "carol", "bob")).toEqual(
+      fail("busy"),
+    );
+  });
+
+  it("ends the call on disconnect without a resume key as before", () => {
+    const callee = registry();
+    startActive(callee);
+    expect(
+      callee.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: true,
+      }),
+    ).toEqual([ended("alice", "call-1", "peer_offline")]);
+    const caller = registry();
+    startActive(caller);
+    expect(
+      caller.endpointClosed({
+        endpoint: "a1",
+        userId: "alice",
+        userHasOtherEndpoints: true,
+      }),
+    ).toEqual([ended("bob", "call-1", "peer_offline", "b1")]);
+  });
+
+  it("accepts ice and end from the resumed endpoint only", () => {
+    const r = registry();
+    startActive(r, "device-a", "device-b");
+    r.endpointClosed({
+      endpoint: "b1",
+      userId: "bob",
+      userHasOtherEndpoints: false,
+    });
+    expect(
+      r.resume({
+        callId: "call-1",
+        userId: "bob",
+        endpoint: "b2",
+        resumeKey: "device-b",
+      }),
+    ).toEqual(
+      ok([
+        {
+          userId: "bob",
+          endpoint: "b2",
+          message: { type: "call_resumed", callId: "call-1" },
+        },
+        {
+          userId: "alice",
+          endpoint: "a1",
+          message: { type: "call_peer_resumed", callId: "call-1" },
+        },
+      ]),
+    );
+    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(fail("invalid_state"));
+    expect(signal(r, "ice", "bob", "b2", 2)).toEqual(ok([forward("alice")]));
+    expect(signal(r, "ice", "alice", "a1", 2)).toEqual(
+      ok([{ userId: "bob", endpoint: "b2", message: { type: "forward" } }]),
+    );
+    expect(signal(r, "end", "bob", "b1", 3)).toEqual(fail("invalid_state"));
+    expect(signal(r, "end", "bob", "b2", 3)).toEqual(ok([forward("alice")]));
+    expect(signal(r, "ice", "bob", "b2", 4)).toEqual(fail("unknown_call"));
+  });
+
+  it("resumes while the old endpoint is still open and survives its closing", () => {
+    const r = registry();
+    startActive(r, "device-a", "device-b");
+    expect(
+      r.resume({
+        callId: "call-1",
+        userId: "bob",
+        endpoint: "b2",
+        resumeKey: "device-b",
+      }),
+    ).toEqual(
+      ok([
+        {
+          userId: "bob",
+          endpoint: "b2",
+          message: { type: "call_resumed", callId: "call-1" },
+        },
+        {
+          userId: "alice",
+          endpoint: "a1",
+          message: { type: "call_peer_resumed", callId: "call-1" },
+        },
+      ]),
+    );
+    expect(
+      r.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: true,
+      }),
+    ).toEqual([]);
+    expect(signal(r, "ice", "bob", "b2", 2)).toEqual(ok([forward("alice")]));
+    expect(r.sweep()).toEqual([]);
+  });
+
+  it("answers unknown_call to a foreign key, a stranger, a ringing call and a missing key", () => {
+    const r = registry();
+    startActive(r, "device-a", "device-b");
+    expect(
+      r.resume({
+        callId: "call-1",
+        userId: "bob",
+        endpoint: "b2",
+        resumeKey: "device-a",
+      }),
+    ).toEqual(fail("unknown_call"));
+    expect(
+      r.resume({ callId: "call-1", userId: "bob", endpoint: "b2" }),
+    ).toEqual(fail("unknown_call"));
+    expect(
+      r.resume({
+        callId: "call-1",
+        userId: "carol",
+        endpoint: "c1",
+        resumeKey: "device-b",
+      }),
+    ).toEqual(fail("unknown_call"));
+    expect(
+      r.resume({
+        callId: "call-9",
+        userId: "bob",
+        endpoint: "b2",
+        resumeKey: "device-b",
+      }),
+    ).toEqual(fail("unknown_call"));
+    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(ok([forward("alice")]));
+    expect(signal(r, "ice", "alice", "a1", 2)).toEqual(
+      ok([{ userId: "bob", endpoint: "b1", message: { type: "forward" } }]),
+    );
+    const ringing = registry();
+    invite(ringing, "device-a");
+    expect(
+      ringing.resume({
+        callId: "call-1",
+        userId: "alice",
+        endpoint: "a2",
+        resumeKey: "device-a",
+      }),
+    ).toEqual(fail("unknown_call"));
+  });
+
+  it("sweeps a waiting side only after strictly more than resumeTimeoutMs", () => {
+    const r = registry({ resumeTimeoutMs: 100 });
+    startActive(r, "device-a", "device-b");
+    expect(
+      r.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    time += 100;
+    expect(r.sweep()).toEqual([]);
+    time += 1;
+    expect(r.sweep()).toEqual([ended("alice", "call-1", "peer_offline")]);
+
+    const resumed = registry({ resumeTimeoutMs: 100 });
+    startActive(resumed, "device-a", "device-b");
+    resumed.endpointClosed({
+      endpoint: "b1",
+      userId: "bob",
+      userHasOtherEndpoints: false,
+    });
+    time += 100;
+    expect(
+      resumed.resume({
+        callId: "call-1",
+        userId: "bob",
+        endpoint: "b2",
+        resumeKey: "device-b",
+      }).ok,
+    ).toBe(true);
+    time += 1;
+    expect(resumed.sweep()).toEqual([]);
+    expect(signal(resumed, "ice", "bob", "b2", 2)).toEqual(
+      ok([forward("alice")]),
+    );
+  });
+
+  it("ends the call immediately when the waiting endpoint is revoked", () => {
+    const callee = registry();
+    startActive(callee, "device-a", "device-b");
+    expect(
+      callee.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: true,
+        revoked: true,
+      }),
+    ).toEqual([ended("alice", "call-1", "peer_offline")]);
+    const caller = registry();
+    startActive(caller, "device-a", "device-b");
+    expect(
+      caller.endpointClosed({
+        endpoint: "a1",
+        userId: "alice",
+        userHasOtherEndpoints: true,
+        revoked: true,
+      }),
+    ).toEqual([ended("bob", "call-1", "peer_offline", "b1")]);
+  });
+
+  it("ignores other endpoints closing while a side waits for a resume", () => {
+    const callee = registry();
+    startActive(callee, "device-a", "device-b");
+    expect(
+      callee.endpointClosed({
+        endpoint: "b1",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(
+      callee.endpointClosed({
+        endpoint: "b-other",
+        userId: "bob",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(signal(callee, "ice", "alice", "a1", 2)).toEqual(
+      ok([{ userId: "bob", endpoint: "b1", message: { type: "forward" } }]),
+    );
+    const caller = registry();
+    startActive(caller, "device-a", "device-b");
+    expect(
+      caller.endpointClosed({
+        endpoint: "a1",
+        userId: "alice",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(
+      caller.endpointClosed({
+        endpoint: "a-other",
+        userId: "alice",
+        userHasOtherEndpoints: false,
+      }),
+    ).toEqual([]);
+    expect(signal(caller, "ice", "alice", "a-other", 2)).toEqual(
+      ok([{ userId: "bob", endpoint: "b1", message: { type: "forward" } }]),
+    );
+  });
+
+  it("leaves an active call only from its current endpoint", () => {
+    const r = registry();
+    startActive(r, "device-a", "device-b");
+    expect(
+      r.leave({ callId: "call-1", userId: "bob", endpoint: "b2" }),
+    ).toEqual([]);
+    expect(
+      r.leave({ callId: "call-1", userId: "carol", endpoint: "b1" }),
+    ).toEqual([]);
+    expect(
+      r.leave({ callId: "call-2", userId: "bob", endpoint: "b1" }),
+    ).toEqual([]);
+    expect(
+      r.leave({ callId: "call-1", userId: "bob", endpoint: "b1" }),
+    ).toEqual([ended("alice", "call-1", "peer_offline")]);
+    expect(signal(r, "ice", "bob", "b1", 2)).toEqual(fail("unknown_call"));
+    const caller = registry();
+    startActive(caller, "device-a", "device-b");
+    expect(
+      caller.leave({ callId: "call-1", userId: "alice", endpoint: "a2" }),
+    ).toEqual([]);
+    expect(
+      caller.leave({ callId: "call-1", userId: "alice", endpoint: "a1" }),
+    ).toEqual([ended("bob", "call-1", "peer_offline", "b1")]);
+    const ringing = registry();
+    invite(ringing, "device-a");
+    expect(
+      ringing.leave({ callId: "call-1", userId: "alice", endpoint: "a1" }),
+    ).toEqual([]);
+    expect(
+      ringing.leave({ callId: "call-1", userId: "bob", endpoint: "b1" }),
+    ).toEqual([]);
+    expect(signal(ringing, "cancel", "alice", "a1", 2)).toEqual(
+      ok([forward("bob")]),
+    );
+  });
+});

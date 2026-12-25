@@ -13,6 +13,8 @@ export type CallFailureCode =
 export type CallMessage =
   | { type: "forward" }
   | { type: "call_taken"; callId: string }
+  | { type: "call_resumed"; callId: string }
+  | { type: "call_peer_resumed"; callId: string }
   | {
       type: "call_ended";
       callId: string;
@@ -41,6 +43,7 @@ export type CallRegistryOptions = {
   now?: () => number;
   ringingTimeoutMs?: number;
   maxActiveMs?: number;
+  resumeTimeoutMs?: number;
   maxInvitesPerMinute?: number;
   timeWindowMs?: number;
   onRingingEnd?: (event: {
@@ -68,12 +71,17 @@ type Call = {
   acceptedAt?: number;
   callerCounter?: number;
   calleeCounter?: number;
+  callerResumeKey?: string;
+  calleeResumeKey?: string;
+  callerDisconnectedAt?: number;
+  calleeDisconnectedAt?: number;
 };
 
 export function createCallRegistry(options: CallRegistryOptions = {}) {
   const now = options.now ?? Date.now;
   const ringingTimeoutMs = options.ringingTimeoutMs ?? 60_000;
   const maxActiveMs = options.maxActiveMs ?? 3 * 60 * 60 * 1000;
+  const resumeTimeoutMs = options.resumeTimeoutMs ?? 60_000;
   const maxInvitesPerMinute =
     options.maxInvitesPerMinute ?? CALL_MAX_INVITES_PER_MINUTE;
   const timeWindowMs = options.timeWindowMs ?? 60_000;
@@ -158,6 +166,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       sentAt: number;
       calleeOnline: boolean;
       calleePushable?: boolean;
+      resumeKey?: string;
       frame?: CallFrame;
     }): CallResult {
       const current = now();
@@ -191,6 +200,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
         pendingCiphertextLength: 0,
         createdAt: current,
         callerCounter: input.counter,
+        callerResumeKey: input.resumeKey,
       };
       addFrame(call, input.frame);
       calls.set(call.callId, call);
@@ -206,6 +216,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       endpoint: string;
       counter: number;
       sentAt: number;
+      resumeKey?: string;
       frame?: CallFrame;
     }): CallResult {
       if (input.kind === "invite") return { ok: false, code: "invalid_state" };
@@ -251,6 +262,7 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
           call.pendingFrames.length = 0;
           call.pendingCiphertextLength = 0;
           call.calleeEndpoint = input.endpoint;
+          call.calleeResumeKey = input.resumeKey;
           call.acceptedAt = current;
           deliveries = [
             forward(call.caller),
@@ -323,11 +335,31 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       endpoint: string;
       userId: string;
       userHasOtherEndpoints: boolean;
+      revoked?: boolean;
     }): CallDelivery[] {
       const callId = userCalls.get(input.userId);
       const call = callId === undefined ? undefined : calls.get(callId);
       if (!call) return [];
       const isCaller = input.userId === call.caller;
+      if (call.state === "active") {
+        const sideEndpoint = isCaller
+          ? call.callerEndpoint
+          : call.calleeEndpoint;
+        const sideResumeKey = isCaller
+          ? call.callerResumeKey
+          : call.calleeResumeKey;
+        const waiting =
+          (isCaller ? call.callerDisconnectedAt : call.calleeDisconnectedAt) !==
+          undefined;
+        if (input.endpoint === sideEndpoint) {
+          if (sideResumeKey !== undefined && input.revoked !== true) {
+            const disconnectedAt = now();
+            if (isCaller) call.callerDisconnectedAt ??= disconnectedAt;
+            else call.calleeDisconnectedAt ??= disconnectedAt;
+            return [];
+          }
+        } else if (waiting) return [];
+      }
       if (
         !isCaller &&
         call.state === "ringing" &&
@@ -358,6 +390,70 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
       return deliveries;
     },
 
+    resume(input: {
+      callId: string;
+      userId: string;
+      endpoint: string;
+      resumeKey?: string;
+    }): CallResult {
+      const call = calls.get(input.callId);
+      if (
+        !call ||
+        call.state !== "active" ||
+        (input.userId !== call.caller && input.userId !== call.callee) ||
+        input.resumeKey === undefined
+      )
+        return { ok: false, code: "unknown_call" };
+      const isCaller = input.userId === call.caller;
+      const savedResumeKey = isCaller
+        ? call.callerResumeKey
+        : call.calleeResumeKey;
+      if (savedResumeKey === undefined || input.resumeKey !== savedResumeKey)
+        return { ok: false, code: "unknown_call" };
+      if (isCaller) {
+        call.callerEndpoint = input.endpoint;
+        call.callerDisconnectedAt = undefined;
+      } else {
+        call.calleeEndpoint = input.endpoint;
+        call.calleeDisconnectedAt = undefined;
+      }
+      return result([
+        {
+          userId: input.userId,
+          endpoint: input.endpoint,
+          message: { type: "call_resumed", callId: call.callId },
+        },
+        {
+          userId: isCaller ? call.callee : call.caller,
+          endpoint: isCaller ? call.calleeEndpoint : call.callerEndpoint,
+          message: { type: "call_peer_resumed", callId: call.callId },
+        },
+      ]);
+    },
+
+    leave(input: {
+      callId: string;
+      userId: string;
+      endpoint: string;
+    }): CallDelivery[] {
+      const call = calls.get(input.callId);
+      if (!call || call.state !== "active") return [];
+      const isCaller = input.userId === call.caller;
+      if (!isCaller && input.userId !== call.callee) return [];
+      const sideEndpoint = isCaller ? call.callerEndpoint : call.calleeEndpoint;
+      if (input.endpoint !== sideEndpoint) return [];
+      const deliveries = [
+        ended(
+          isCaller ? call.callee : call.caller,
+          call.callId,
+          "peer_offline",
+          isCaller ? call.calleeEndpoint : undefined,
+        ),
+      ];
+      remove(call, now());
+      return deliveries;
+    },
+
     sweep(): CallDelivery[] {
       const current = now();
       const deliveries: CallDelivery[] = [];
@@ -366,7 +462,31 @@ export function createCallRegistry(options: CallRegistryOptions = {}) {
           call.state === "ringing"
             ? current - call.createdAt > ringingTimeoutMs
             : current - (call.acceptedAt ?? current) > maxActiveMs;
-        if (!expired) continue;
+        if (!expired) {
+          const callerGoneTooLong =
+            call.state === "active" &&
+            call.callerDisconnectedAt !== undefined &&
+            current - call.callerDisconnectedAt > resumeTimeoutMs;
+          const calleeGoneTooLong =
+            call.state === "active" &&
+            call.calleeDisconnectedAt !== undefined &&
+            current - call.calleeDisconnectedAt > resumeTimeoutMs;
+          if (callerGoneTooLong) {
+            deliveries.push(
+              ended(
+                call.callee,
+                call.callId,
+                "peer_offline",
+                call.calleeEndpoint,
+              ),
+            );
+            remove(call, current);
+          } else if (calleeGoneTooLong) {
+            deliveries.push(ended(call.caller, call.callId, "peer_offline"));
+            remove(call, current);
+          }
+          continue;
+        }
         deliveries.push(ended(call.caller, call.callId, "timeout"));
         deliveries.push(
           ended(
