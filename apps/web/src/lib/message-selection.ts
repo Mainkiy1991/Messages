@@ -1,4 +1,6 @@
+import type { CallRecord } from "@messages/crypto";
 import type { ChatMessage } from "./chat-controller.js";
+import { isCallRecord } from "./call-view.js";
 import { FORWARD_MAX_MESSAGES } from "./forward.js";
 import { canDeleteMessage } from "./message-delete.js";
 import { canEditMessage } from "./message-edit.js";
@@ -9,6 +11,7 @@ export type SelectionMessage = {
   text: string;
   deleted?: boolean;
   decryptFailed?: boolean;
+  call?: CallRecord;
 };
 
 export type SelectionActionMessage = SelectionMessage &
@@ -65,9 +68,9 @@ export function canHideSelection(
 }
 
 export function isSelectable(message: SelectionMessage): boolean {
-  return (
-    !message.deleted && !message.decryptFailed && message.text.trim().length > 0
-  );
+  if (message.deleted || message.decryptFailed) return false;
+  if (isCallRecord(message)) return true;
+  return message.text.trim().length > 0;
 }
 
 export function toggleSelected(ids: readonly string[], id: string): string[] {
@@ -92,7 +95,12 @@ export function joinSelectedTexts(
 ): string {
   const selected = new Set(ids);
   return messages
-    .filter((message) => selected.has(message.id) && isSelectable(message))
+    .filter(
+      (message) =>
+        selected.has(message.id) &&
+        isSelectable(message) &&
+        !isCallRecord(message),
+    )
     .map((message) => message.text)
     .join("\n");
 }
@@ -105,6 +113,8 @@ export function selectionActions(
   const selectedIds = new Set(ids);
   const selected = messages.filter((message) => selectedIds.has(message.id));
   const single = selected.length === 1 ? selected[0]! : null;
+  /* Copy and forward skip call records; only-record selections get neither. */
+  const plainSelected = selected.filter((message) => !isCallRecord(message));
   const ownDeletable =
     selected.length > 0 &&
     selected.every((message) => canDeleteMessage(message));
@@ -130,10 +140,10 @@ export function selectionActions(
     hide:
       selected.length <= HIDE_MAX_MESSAGES &&
       canHideSelection(messages, ids, ctx),
-    copy: true,
+    copy: plainSelected.length > 0,
     forward:
-      selected.length > 0 &&
-      selected.length <= FORWARD_MAX_MESSAGES &&
-      selected.every((message) => canForward(message)),
+      plainSelected.length > 0 &&
+      plainSelected.length <= FORWARD_MAX_MESSAGES &&
+      plainSelected.every((message) => canForward(message)),
   };
 }

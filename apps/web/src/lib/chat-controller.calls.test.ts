@@ -294,6 +294,50 @@ describe("ChatController calls", () => {
     );
     f.controller.stop();
   });
+  it("refuses to edit a call record even after it is confirmed", async () => {
+    const socket = new TestSocket();
+    const controller = new ChatController(alice, aliceId, session, {
+      login: async () => session,
+      fetchPeerKeys: async (id) => {
+        if (id === bobId) return userKeys(bob);
+        throw new ApiError(404, "not_found");
+      },
+      socketFactory: () => socket,
+      updateMessage: async () => {
+        throw new Error("a call record must not be edited");
+      },
+    });
+    controller.start();
+    await authenticate(socket);
+    expect(await controller.calls.start(bobId)).toEqual({ ok: true });
+    expect(controller.calls.hangUp()).toBe(true);
+    await vi.waitFor(() => {
+      expect(
+        controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+          ?.messages,
+      ).toHaveLength(1);
+    });
+    const record = controller
+      .getSnapshot()
+      .chats.find((chat) => chat.peerId === bobId)!.messages[0]!;
+    socket.frame({
+      type: "sent",
+      clientMsgId: record.clientMsgId!,
+      id: "row-call-1",
+      seq: "1",
+      createdAt: new Date().toISOString(),
+    });
+    await vi.waitFor(() =>
+      expect(
+        controller.getSnapshot().chats.find((chat) => chat.peerId === bobId)
+          ?.messages[0]?.status,
+      ).toBe("sent"),
+    );
+    expect(
+      await controller.sendEdit(bobId, record.replayId!, "changed"),
+    ).toEqual({ ok: false, error: "not_editable" });
+    controller.stop();
+  });
   it("does not send a call record after stop", async () => {
     const f = makeController();
     f.controller.start();

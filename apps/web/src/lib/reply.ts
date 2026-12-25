@@ -8,7 +8,13 @@ export function makeReplyPreview(text: string): string {
 export function canReplyTo(
   message: Pick<
     ChatMessage,
-    "id" | "clientMsgId" | "replayId" | "text" | "deleted" | "decryptFailed"
+    | "id"
+    | "clientMsgId"
+    | "replayId"
+    | "text"
+    | "deleted"
+    | "decryptFailed"
+    | "call"
   >,
 ): boolean {
   return (
@@ -17,18 +23,20 @@ export function canReplyTo(
     Boolean(message.replayId) &&
     !message.deleted &&
     !message.decryptFailed &&
+    !message.call &&
     Boolean(makeReplyPreview(message.text))
   );
 }
 
 export function canForward(
-  message: Pick<ChatMessage, "text" | "deleted" | "decryptFailed">,
+  message: Pick<ChatMessage, "text" | "deleted" | "decryptFailed" | "call">,
 ): boolean {
   return (
     typeof message.text === "string" &&
     message.text.trim().length > 0 &&
     !message.deleted &&
-    !message.decryptFailed
+    !message.decryptFailed &&
+    !message.call
   );
 }
 

@@ -27,11 +27,13 @@ export function canEditMessage(
     | "decryptFailed"
     | "replayAuthor"
     | "deleted"
+    | "call"
   >,
   userId?: string,
 ): boolean {
   if (message.direction !== "out") return false;
   if (message.decryptFailed || message.deleted) return false;
+  if (message.call) return false;
   if (!message.replayId) return false;
   if (message.status === "sending" || message.status === "error") return false;
   if (userId && message.replayAuthor && message.replayAuthor !== userId)

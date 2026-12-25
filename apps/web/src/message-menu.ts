@@ -16,9 +16,15 @@ export function getMessageMenuItems(input: {
   canDelete: boolean;
   canSelect: boolean;
   cleared: boolean;
+  isCall?: boolean;
 }): MessageMenuItem[] {
   if (input.deleted || input.cleared) return [];
   const items: MessageMenuItem[] = [];
+  if (input.isCall) {
+    if (input.direction === "out" && input.canDelete) items.push("delete");
+    if (input.canSelect) items.push("select");
+    return items;
+  }
   if (!input.decryptFailed && input.canReply) items.push("reply");
   if (!input.decryptFailed && input.canForward) items.push("forward");
   if (!input.decryptFailed && input.hasText) items.push("copy");
