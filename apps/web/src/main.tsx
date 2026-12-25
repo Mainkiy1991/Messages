@@ -69,6 +69,7 @@ import { CallRecordView } from "./components/call-record.js";
 import { CallLayer } from "./components/call-layer.js";
 import { ChatCallMenuItem } from "./components/chat-call-menu-item.js";
 import type { CallState } from "./lib/call-machine.js";
+import { ringback } from "./lib/ringback.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
   PresenceDot,
@@ -2077,6 +2078,7 @@ function App({ onLock }: { onLock: () => void }) {
   }, [callController]);
 
   async function startCallTo(peerId: string, video = false) {
+    ringback.prime();
     const controller = controllerRef.current;
     if (!controller) return;
     const result = await controller.callMedia.startCall(peerId, { video });

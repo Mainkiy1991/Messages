@@ -3,6 +3,7 @@ import type { Strings } from "../i18n.js";
 import type { ChatController } from "../lib/chat-controller.js";
 import type { CallState } from "../lib/call-machine.js";
 import { callWakeLockActive, createScreenWakeLock } from "../lib/wake-lock.js";
+import { ringback } from "../lib/ringback.js";
 import {
   acceptIncomingCall,
   callPanelMode,
@@ -67,6 +68,14 @@ export function CallLayer({
   useEffect(() => {
     wakeLockManagerRef.current?.setActive(callWakeLockActive(callState.phase));
   }, [callState.phase]);
+
+  useEffect(() => {
+    ringback.setActive(callState.phase === "outgoing");
+  }, [callState.phase]);
+
+  useEffect(() => {
+    return () => ringback.setActive(false);
+  }, []);
 
   useEffect(() => {
     controllerRef.current = controller;
