@@ -4059,6 +4059,10 @@ function App({ onLock }: { onLock: () => void }) {
                                   const action = callRecordClickAction({
                                     selectionMode,
                                     suppressedClick: suppressed,
+                                    menuClosing: shouldSuppressMenuOpen(
+                                      performance.now(),
+                                      suppressMessageMenuOpenUntilRef.current,
+                                    ),
                                     canStartCall: recordCallAvailable,
                                     interactiveChild,
                                   });

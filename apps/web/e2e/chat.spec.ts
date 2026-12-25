@@ -6990,7 +6990,18 @@ test.describe("real browser chat", () => {
           .filter({ hasText: strings.en.callRecordDoneIn }),
       ).toBeVisible();
 
-      await record.click();
+      await record.click({ button: "right" });
+      await expect(a.page.getByTestId("message-menu")).toBeVisible();
+      await expect(a.page.getByTestId("message-menu-delete")).toBeVisible();
+      await expect(a.page.getByTestId("message-menu-reply")).toHaveCount(0);
+      await record.click({ position: { x: 8, y: 8 } });
+      await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+      await a.page.waitForTimeout(300);
+      await expect(panel(a.page)).toHaveCount(0);
+      await expect(panel(b.page)).toHaveCount(0);
+
+      await a.page.waitForTimeout(400);
+      await record.click({ position: { x: 8, y: 8 } });
       await expect(panel(a.page).getByTestId("call-outgoing")).toBeVisible();
       await expect(bPanel.getByTestId("call-incoming")).toBeVisible();
       await panel(a.page).getByTestId("call-cancel").click();

@@ -373,10 +373,11 @@ describe("call record view helpers", () => {
     ).toEqual({ arrow: "↙", text: time });
   });
 
-  it("starts a call on click only outside selection, long press, retry and disallowed calls", () => {
+  it("starts a call on click only outside selection, long press, menu closing, retry and disallowed calls", () => {
     const base = {
       selectionMode: false,
       suppressedClick: false,
+      menuClosing: false,
       canStartCall: true,
       interactiveChild: false,
     };
@@ -394,6 +395,9 @@ describe("call record view helpers", () => {
         selectionMode: true,
       }),
     ).toBe("suppress");
+    expect(callRecordClickAction({ ...base, menuClosing: true })).toBe(
+      "ignore",
+    );
     expect(callRecordClickAction({ ...base, interactiveChild: true })).toBe(
       "ignore",
     );

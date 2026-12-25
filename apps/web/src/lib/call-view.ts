@@ -262,11 +262,13 @@ export type CallRecordClickAction = "call" | "toggle" | "suppress" | "ignore";
 export function callRecordClickAction(input: {
   selectionMode: boolean;
   suppressedClick: boolean;
+  menuClosing: boolean;
   canStartCall: boolean;
   interactiveChild: boolean;
 }): CallRecordClickAction {
   if (input.suppressedClick) return "suppress";
   if (input.selectionMode) return "toggle";
+  if (input.menuClosing) return "ignore";
   if (input.interactiveChild) return "ignore";
   if (!input.canStartCall) return "ignore";
   return "call";

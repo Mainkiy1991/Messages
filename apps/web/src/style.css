@@ -1835,13 +1835,6 @@ small[data-testid="message-status"],
 .message.message-call {
   cursor: pointer;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --call-record-green: #4ade80;
-    --call-record-red: #f87171;
-    --call-record-meta: #a9b0c2;
-  }
-}
 .composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
