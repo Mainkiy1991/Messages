@@ -87,6 +87,13 @@ const callSignalSchema = z
       ),
   })
   .strict();
+const callIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
+const callResumeSchema = z
+  .object({ type: z.literal("call_resume"), callId: callIdSchema })
+  .strict();
+const callLeaveSchema = z
+  .object({ type: z.literal("call_leave"), callId: callIdSchema })
+  .strict();
 export const contactsUpdatedSchema = z
   .object({
     type: z.literal("contacts_updated"),
@@ -159,6 +166,7 @@ type Connection = {
   visible: boolean;
   peerIds: Set<string>;
   endpoint: string;
+  resumeKey?: string;
 };
 type WsOptions = {
   origins: string[];
@@ -202,6 +210,15 @@ function clientMsgIdFromData(
   }
 }
 
+function isCallLeaveFrame(data: WebSocket.RawData, isBinary: boolean) {
+  if (isBinary) return false;
+  try {
+    return callLeaveSchema.safeParse(JSON.parse(data.toString())).success;
+  } catch {
+    return false;
+  }
+}
+
 function errorFrame(socket: WebSocket, code: string, clientMsgId?: string) {
   if (socket.readyState !== WebSocket.OPEN) return;
   socket.send(
@@ -242,16 +259,21 @@ export async function registerWebSocket(
     forwardContext?: CallFrame,
   ) {
     for (const delivery of deliveries) {
+      const message = delivery.message;
       const frame =
-        delivery.message.type === "forward"
+        message.type === "forward"
           ? forwardContext && { type: "call_signal", ...forwardContext }
-          : delivery.message.type === "call_taken"
-            ? { type: "call_taken", callId: delivery.message.callId }
-            : {
-                type: "call_ended",
-                callId: delivery.message.callId,
-                reason: delivery.message.reason,
-              };
+          : message.type === "call_taken"
+            ? { type: "call_taken", callId: message.callId }
+            : message.type === "call_resumed"
+              ? { type: "call_resumed", callId: message.callId }
+              : message.type === "call_peer_resumed"
+                ? { type: "call_peer_resumed", callId: message.callId }
+                : {
+                    type: "call_ended",
+                    callId: message.callId,
+                    reason: message.reason,
+                  };
       if (!frame) continue;
       for (const target of perUser.get(delivery.userId) ?? []) {
         if (
@@ -411,7 +433,7 @@ export async function registerWebSocket(
     );
   }
 
-  function remove(connection: Connection) {
+  function remove(connection: Connection, revoked = false) {
     const firstRemoval = connections.delete(connection);
     connection.peerIds.clear();
     hub.unregister(connection.socket, connection.userId);
@@ -441,6 +463,7 @@ export async function registerWebSocket(
             userId: connection.userId,
             userHasOtherEndpoints:
               (perUser.get(connection.userId)?.size ?? 0) > 0,
+            revoked,
           }),
         );
       } catch (error) {
@@ -475,7 +498,7 @@ export async function registerWebSocket(
         }
       }
       connection.socket.close(4401, "session logged out");
-      remove(connection);
+      remove(connection, true);
     }
   }
   app.addHook("onClose", async () => {
@@ -549,7 +572,9 @@ export async function registerWebSocket(
         data: WebSocket.RawData,
         isBinary: boolean,
       ): Promise<void> {
-        if (closed || socket.readyState !== WebSocket.OPEN) return;
+        const socketGone = closed || socket.readyState !== WebSocket.OPEN;
+        if (socketGone && !(authenticated && isCallLeaveFrame(data, isBinary)))
+          return;
 
         const now = Date.now();
         if (now - lastWindow >= 10_000) {
@@ -609,6 +634,8 @@ export async function registerWebSocket(
             }
             const token = (frame as { token: string }).token;
             const hash = tokenHash(token);
+            const callResume =
+              (frame as { callResume?: unknown }).callResume === true;
             const result = await pool.query<{
               user_id: string;
               device_id: string | null;
@@ -649,6 +676,7 @@ export async function registerWebSocket(
               visible: true,
               peerIds: new Set(),
               endpoint: String(++nextCallEndpoint),
+              resumeKey: callResume ? (deviceId ?? hash) : undefined,
             };
             const wasOnline = userConnections.size > 0;
             connections.add(connection);
@@ -1017,6 +1045,7 @@ export async function registerWebSocket(
                     sentAt: input.sentAt,
                     calleeOnline,
                     calleePushable,
+                    resumeKey: connection!.resumeKey,
                     frame: forwardContext,
                   })
                 : calls.signal({
@@ -1026,6 +1055,7 @@ export async function registerWebSocket(
                     endpoint: connection!.endpoint,
                     counter: input.counter,
                     sentAt: input.sentAt,
+                    resumeKey: connection!.resumeKey,
                     frame: forwardContext,
                   });
             if (!result.ok) {
@@ -1062,6 +1092,49 @@ export async function registerWebSocket(
                   ),
                 );
             }
+            return;
+          }
+
+          if (type === "call_resume") {
+            const parsed = callResumeSchema.safeParse(frame);
+            if (!parsed.success) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            const result = calls.resume({
+              callId: parsed.data.callId,
+              userId: connection!.userId,
+              endpoint: connection!.endpoint,
+              resumeKey: connection!.resumeKey,
+            });
+            if (!result.ok) {
+              if (socket.readyState === WebSocket.OPEN)
+                socket.send(
+                  JSON.stringify({
+                    type: "call_failed",
+                    callId: parsed.data.callId,
+                    code: result.code,
+                  }),
+                );
+              return;
+            }
+            deliverCalls(result.deliveries);
+            return;
+          }
+
+          if (type === "call_leave") {
+            const parsed = callLeaveSchema.safeParse(frame);
+            if (!parsed.success) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            deliverCalls(
+              calls.leave({
+                callId: parsed.data.callId,
+                userId: connection!.userId,
+                endpoint: connection!.endpoint,
+              }),
+            );
             return;
           }
 
