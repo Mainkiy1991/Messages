@@ -2518,6 +2518,7 @@ export class ChatController {
     if (
       original.decryptFailed ||
       original.deleted ||
+      original.call !== undefined ||
       original.direction !== "out" ||
       original.replayAuthor !== this.userId
     )

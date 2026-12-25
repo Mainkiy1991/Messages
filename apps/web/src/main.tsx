@@ -60,7 +60,12 @@ import {
   type ChatControllerState,
 } from "./lib/chat-controller.js";
 import { peerDisplay } from "./lib/peer-name.js";
-import { canStartCall, errorKey } from "./lib/call-view.js";
+import { canStartCall, errorKey, isCallRecord } from "./lib/call-view.js";
+import {
+  callRecordClickAction,
+  callRecordStatusText,
+} from "./lib/call-view.js";
+import { CallRecordView } from "./components/call-record.js";
 import { CallLayer } from "./components/call-layer.js";
 import { ChatCallMenuItem } from "./components/chat-call-menu-item.js";
 import type { CallState } from "./lib/call-machine.js";
@@ -584,11 +589,17 @@ function App({ onLock }: { onLock: () => void }) {
     if (!selectionActionState.forward) return;
     const selected = new Set(selectedIds);
     const sources = activeMessages
-      .filter((message) => selected.has(message.id) && isSelectable(message))
+      .filter(
+        (message) =>
+          selected.has(message.id) &&
+          isSelectable(message) &&
+          !isCallRecord(message),
+      )
       .map((message) => ({
         text: message.text,
         deleted: message.deleted,
         decryptFailed: message.decryptFailed,
+        call: message.call,
       }));
     if (sources.length === 0) return;
     pendingForwardRef.current = sources;
@@ -1311,6 +1322,11 @@ function App({ onLock }: { onLock: () => void }) {
   }, [activePeer]);
   const socketState = chatState.connectionState;
   const isSavedChat = activePeer !== "" && activePeer === userId;
+  const recordCallAvailable = canStartCall({
+    isSavedChat,
+    connectionState: socketState,
+    phase: callPhase,
+  });
   const chatTitle = (peerId: string) =>
     peerId === userId
       ? null
@@ -1330,7 +1346,13 @@ function App({ onLock }: { onLock: () => void }) {
     peerId: activePeer,
     editState: Boolean(editState),
   });
-  const selectionOverForwardLimit = selectedIds.length > FORWARD_MAX_MESSAGES;
+  const selectionOverForwardLimit =
+    activeMessages.filter(
+      (message) =>
+        selectedIds.includes(message.id) &&
+        isSelectable(message) &&
+        !isCallRecord(message),
+    ).length > FORWARD_MAX_MESSAGES;
   const selectionOverHideLimit =
     selectedIds.length > HIDE_MAX_MESSAGES &&
     canHideSelection(activeMessages, selectedIds, {
@@ -2217,6 +2239,7 @@ function App({ onLock }: { onLock: () => void }) {
       canDelete: canDeleteMessage(message) && !editState,
       canSelect: isSelectable(message) && !editState,
       cleared: Boolean(isClearedChat(activeChat)),
+      isCall: isCallRecord(message),
     });
     if (items.length === 0) return;
 
@@ -2405,6 +2428,8 @@ function App({ onLock }: { onLock: () => void }) {
   }
 
   function statusText(message: ChatMessage): string {
+    if (isCallRecord(message))
+      return callRecordStatusText(message.status, t.failed);
     if (message.direction !== "out" || isSavedChat || message.deleted)
       return "";
     return message.status === "read"
@@ -3405,17 +3430,19 @@ function App({ onLock }: { onLock: () => void }) {
                           >
                             {t.selectedCount(selectedIds.length)}
                           </span>
-                          <button
-                            type="button"
-                            className="text-button selection-action"
-                            data-testid="selection-copy"
-                            aria-label={t.copy}
-                            title={t.copy}
-                            disabled={selectionConfirmOpen}
-                            onClick={() => void copySelection()}
-                          >
-                            <MessageMenuIcon item="copy" />
-                          </button>
+                          {selectionActionState.copy && (
+                            <button
+                              type="button"
+                              className="text-button selection-action"
+                              data-testid="selection-copy"
+                              aria-label={t.copy}
+                              title={t.copy}
+                              disabled={selectionConfirmOpen}
+                              onClick={() => void copySelection()}
+                            >
+                              <MessageMenuIcon item="copy" />
+                            </button>
+                          )}
                           {selectionActionState.reply && (
                             <button
                               type="button"
@@ -3967,7 +3994,7 @@ function App({ onLock }: { onLock: () => void }) {
                                 isEditingMessage(editState, message)
                                   ? " message-editing"
                                   : ""
-                              }`}
+                              }${isCallRecord(message) ? " message-call" : ""}`}
                               onPointerDown={(event) => {
                                 messagePointerTypesRef.current.set(
                                   message.id,
@@ -4005,8 +4032,13 @@ function App({ onLock }: { onLock: () => void }) {
                                 if (
                                   pointerType === "touch" ||
                                   pointerType === "pen"
-                                )
+                                ) {
                                   event.preventDefault();
+                                  return;
+                                }
+                                if (!isCallRecord(message)) return;
+                                event.preventDefault();
+                                openMessageMenu(event, message);
                               }}
                               onClickCapture={(event) => {
                                 if (!selectionMode) return;
@@ -4017,11 +4049,44 @@ function App({ onLock }: { onLock: () => void }) {
                                 toggleMessageSelection(message);
                               }}
                               onClick={(event) => {
-                                if (
-                                  messageLongPressHandlersFor(
-                                    message.id,
-                                  ).consumeSuppressedClick()
-                                ) {
+                                const suppressed = messageLongPressHandlersFor(
+                                  message.id,
+                                ).consumeSuppressedClick();
+                                if (isCallRecord(message)) {
+                                  const interactiveChild =
+                                    event.target instanceof Element &&
+                                    Boolean(event.target.closest("a, button"));
+                                  const action = callRecordClickAction({
+                                    selectionMode,
+                                    suppressedClick: suppressed,
+                                    menuClosing: shouldSuppressMenuOpen(
+                                      performance.now(),
+                                      suppressMessageMenuOpenUntilRef.current,
+                                    ),
+                                    canStartCall: recordCallAvailable,
+                                    interactiveChild,
+                                  });
+                                  if (
+                                    action === "suppress" ||
+                                    action === "toggle"
+                                  ) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    if (action === "toggle")
+                                      toggleMessageSelection(message);
+                                    return;
+                                  }
+                                  if (action === "call" && activePeer) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    void startCallTo(
+                                      activePeer,
+                                      message.call!.kind === "video",
+                                    );
+                                  }
+                                  return;
+                                }
+                                if (suppressed) {
                                   event.preventDefault();
                                   event.stopPropagation();
                                   return;
@@ -4081,6 +4146,14 @@ function App({ onLock }: { onLock: () => void }) {
                                   />
                                 ) : message.decryptFailed ? (
                                   t.decryptFailed
+                                ) : isCallRecord(message) ? (
+                                  <CallRecordView
+                                    record={message.call!}
+                                    direction={message.direction}
+                                    createdAt={message.createdAt}
+                                    language={language}
+                                    canStartCall={recordCallAvailable}
+                                  />
                                 ) : (
                                   splitTextWithLinks(message.text).map(
                                     (part, index) =>
@@ -4101,14 +4174,22 @@ function App({ onLock }: { onLock: () => void }) {
                                   )
                                 )}
                               </div>
-                              <small data-testid="message-status">
-                                {new Date(message.createdAt).toLocaleTimeString(
-                                  getLanguageLocale(language),
-                                  { hour: "2-digit", minute: "2-digit" },
-                                )}
-                                {statusText(message) &&
-                                  ` ${statusText(message)}`}
-                              </small>
+                              {(!isCallRecord(message) ||
+                                statusText(message) !== "") && (
+                                <small data-testid="message-status">
+                                  {!isCallRecord(message) &&
+                                    new Date(
+                                      message.createdAt,
+                                    ).toLocaleTimeString(
+                                      getLanguageLocale(language),
+                                      { hour: "2-digit", minute: "2-digit" },
+                                    )}
+                                  {!isCallRecord(message) &&
+                                    statusText(message) &&
+                                    " "}
+                                  {statusText(message)}
+                                </small>
+                              )}
                               {message.edited && !message.deleted && (
                                 <EditedMark label={t.edited} />
                               )}
@@ -4463,6 +4544,7 @@ function App({ onLock }: { onLock: () => void }) {
                     canDeleteMessage(messageMenu.message) && !editState,
                   canSelect: isSelectable(messageMenu.message) && !editState,
                   cleared: Boolean(isClearedChat(activeChat)),
+                  isCall: isCallRecord(messageMenu.message),
                 })}
                 labels={{
                   reply: t.replyAction,

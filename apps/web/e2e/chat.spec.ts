@@ -6951,6 +6951,64 @@ test.describe("real browser chat", () => {
       await bPanel.getByTestId("call-close").click();
     });
 
+    test("call record in chat starts a new call on click", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+
+      await a.page.getByTestId("call-button").click();
+      const bPanel = panel(b.page);
+      await bPanel.getByTestId("call-accept").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await panel(a.page).getByTestId("call-hangup").click();
+      await expect(bPanel.getByTestId("call-ended")).toBeVisible();
+      await bPanel.getByTestId("call-close").click();
+      await expect(bPanel).toHaveCount(0);
+
+      const record = a.page
+        .locator('[data-testid="message"][data-direction="out"]')
+        .filter({ hasText: strings.en.callRecordDoneOut });
+      await expect(record).toBeVisible();
+      await expect(record).toContainText("↗");
+      await expect(record).toHaveAttribute(
+        "data-status",
+        /^(sent|delivered|read)$/u,
+      );
+      await expect(record.getByTestId("message-status")).toHaveCount(0);
+      await expect(record).not.toContainText(strings.en.sent);
+      await expect(record).not.toContainText(strings.en.delivered);
+      await expect(record).not.toContainText(strings.en.read);
+      await expect(
+        b.page
+          .locator('[data-testid="message"][data-direction="in"]')
+          .filter({ hasText: strings.en.callRecordDoneIn }),
+      ).toBeVisible();
+
+      await record.click({ button: "right" });
+      await expect(a.page.getByTestId("message-menu")).toBeVisible();
+      await expect(a.page.getByTestId("message-menu-delete")).toBeVisible();
+      await expect(a.page.getByTestId("message-menu-reply")).toHaveCount(0);
+      await record.click({ position: { x: 8, y: 8 } });
+      await expect(a.page.getByTestId("message-menu")).toHaveCount(0);
+      await a.page.waitForTimeout(300);
+      await expect(panel(a.page)).toHaveCount(0);
+      await expect(panel(b.page)).toHaveCount(0);
+
+      await a.page.waitForTimeout(400);
+      await record.click({ position: { x: 8, y: 8 } });
+      await expect(panel(a.page).getByTestId("call-outgoing")).toBeVisible();
+      await expect(bPanel.getByTestId("call-incoming")).toBeVisible();
+      await panel(a.page).getByTestId("call-cancel").click();
+      await expect(bPanel.getByTestId("call-ended")).toBeVisible();
+      await bPanel.getByTestId("call-close").click();
+    });
+
     test("full call, minimize, mute, hang up and a second call without stale mute", async ({
       browser,
     }) => {

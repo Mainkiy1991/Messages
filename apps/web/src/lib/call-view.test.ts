@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { CallRecord } from "@messages/crypto";
 import { strings } from "../i18n.js";
 import type { CallState } from "./call-machine.js";
 import {
@@ -6,6 +7,14 @@ import {
   acceptIncomingCall,
   callAvatarInitial,
   callPanelMode,
+  callRecordArrow,
+  callRecordClickAction,
+  callRecordDuration,
+  callRecordIsMissed,
+  callRecordMetaParts,
+  callRecordStatusText,
+  callRecordTimeText,
+  callRecordTitle,
   canStartCall,
   canMinimizeCall,
   callTabTitle,
@@ -13,6 +22,7 @@ import {
   endReasonKey,
   errorKey,
   formatCallDuration,
+  isCallRecord,
   showsIpHint,
   toggleCamera,
 } from "./call-view.js";
@@ -224,5 +234,187 @@ describe("call view helpers", () => {
         }),
       ).toBe("Messages");
     }
+  });
+});
+
+describe("call record view helpers", () => {
+  const audioDone: CallRecord = {
+    kind: "audio",
+    outcome: "done",
+    durationSec: 65,
+  };
+
+  it("recognises only live records with a call payload", () => {
+    expect(isCallRecord({ call: audioDone })).toBe(true);
+    expect(isCallRecord({ call: { kind: "video", outcome: "missed" } })).toBe(
+      true,
+    );
+    expect(isCallRecord({})).toBe(false);
+    expect(isCallRecord({ call: audioDone, deleted: true })).toBe(false);
+    expect(isCallRecord({ call: audioDone, decryptFailed: true })).toBe(false);
+  });
+
+  it.each([
+    [
+      { kind: "audio", outcome: "done", durationSec: 65 },
+      "out",
+      "Исходящий звонок",
+      "Outgoing call",
+      "Вихідний дзвінок",
+    ],
+    [
+      { kind: "video", outcome: "done", durationSec: 65 },
+      "in",
+      "Входящий звонок",
+      "Incoming call",
+      "Вхідний дзвінок",
+    ],
+    [
+      { kind: "audio", outcome: "missed" },
+      "in",
+      "Пропущенный звонок",
+      "Missed call",
+      "Пропущений дзвінок",
+    ],
+    [
+      { kind: "audio", outcome: "missed" },
+      "out",
+      "Звонок без ответа",
+      "Unanswered call",
+      "Дзвінок без відповіді",
+    ],
+    [
+      { kind: "video", outcome: "declined" },
+      "out",
+      "Отклонённый звонок",
+      "Declined call",
+      "Відхилений дзвінок",
+    ],
+    [
+      { kind: "video", outcome: "declined" },
+      "in",
+      "Отклонённый звонок",
+      "Declined call",
+      "Відхилений дзвінок",
+    ],
+    [
+      { kind: "audio", outcome: "failed" },
+      "out",
+      "Не удалось соединиться",
+      "Call failed",
+      "Не вдалося з’єднатися",
+    ],
+    [
+      { kind: "audio", outcome: "failed" },
+      "in",
+      "Не удалось соединиться",
+      "Call failed",
+      "Не вдалося з’єднатися",
+    ],
+  ] as const)("names %o as %s", (record, direction, ru, en, uk) => {
+    expect(callRecordTitle(record, direction, "ru")).toBe(ru);
+    expect(callRecordTitle(record, direction, "en")).toBe(en);
+    expect(callRecordTitle(record, direction, "uk")).toBe(uk);
+  });
+
+  it("formats the talk length only for done calls", () => {
+    expect(
+      callRecordDuration({ kind: "audio", outcome: "done", durationSec: 0 }),
+    ).toBe("0:00");
+    expect(
+      callRecordDuration({ kind: "audio", outcome: "done", durationSec: 65 }),
+    ).toBe("1:05");
+    expect(
+      callRecordDuration({ kind: "video", outcome: "done", durationSec: 3661 }),
+    ).toBe("1:01:01");
+    expect(callRecordDuration({ kind: "audio", outcome: "missed" })).toBeNull();
+    expect(
+      callRecordDuration({ kind: "audio", outcome: "declined" }),
+    ).toBeNull();
+    expect(callRecordDuration({ kind: "audio", outcome: "failed" })).toBeNull();
+    expect(callRecordDuration({ kind: "audio", outcome: "done" })).toBeNull();
+  });
+
+  it("points outwards for outgoing and inwards for incoming calls", () => {
+    expect(callRecordArrow("out")).toBe("↗");
+    expect(callRecordArrow("in")).toBe("↙");
+  });
+
+  it("paints only an incoming missed call red", () => {
+    expect(callRecordIsMissed({ kind: "audio", outcome: "missed" }, "in")).toBe(
+      true,
+    );
+    expect(
+      callRecordIsMissed({ kind: "audio", outcome: "missed" }, "out"),
+    ).toBe(false);
+    expect(callRecordIsMissed(audioDone, "in")).toBe(false);
+    expect(
+      callRecordIsMissed({ kind: "video", outcome: "declined" }, "in"),
+    ).toBe(false);
+    expect(callRecordIsMissed({ kind: "audio", outcome: "failed" }, "in")).toBe(
+      false,
+    );
+  });
+
+  it("builds the meta line from the arrow, time and optional duration", () => {
+    const createdAt = "2026-01-02T03:04:05.000Z";
+    const time = callRecordTimeText(createdAt, "ru");
+    expect(callRecordMetaParts(audioDone, "out", createdAt, "ru")).toEqual({
+      arrow: "↗",
+      text: `${time}, 1:05`,
+    });
+    expect(
+      callRecordMetaParts(
+        { kind: "video", outcome: "missed" },
+        "in",
+        createdAt,
+        "ru",
+      ),
+    ).toEqual({ arrow: "↙", text: time });
+  });
+
+  it("starts a call on click only outside selection, long press, menu closing, retry and disallowed calls", () => {
+    const base = {
+      selectionMode: false,
+      suppressedClick: false,
+      menuClosing: false,
+      canStartCall: true,
+      interactiveChild: false,
+    };
+    expect(callRecordClickAction(base)).toBe("call");
+    expect(callRecordClickAction({ ...base, selectionMode: true })).toBe(
+      "toggle",
+    );
+    expect(callRecordClickAction({ ...base, suppressedClick: true })).toBe(
+      "suppress",
+    );
+    expect(
+      callRecordClickAction({
+        ...base,
+        suppressedClick: true,
+        selectionMode: true,
+      }),
+    ).toBe("suppress");
+    expect(callRecordClickAction({ ...base, menuClosing: true })).toBe(
+      "ignore",
+    );
+    expect(callRecordClickAction({ ...base, interactiveChild: true })).toBe(
+      "ignore",
+    );
+    expect(callRecordClickAction({ ...base, canStartCall: false })).toBe(
+      "ignore",
+    );
+  });
+
+  it("hides delivery statuses on records and keeps only a send error", () => {
+    for (const status of [
+      "sending",
+      "sent",
+      "delivered",
+      "read",
+      undefined,
+    ] as const)
+      expect(callRecordStatusText(status, "ошибка")).toBe("");
+    expect(callRecordStatusText("error", "ошибка")).toBe("ошибка");
   });
 });

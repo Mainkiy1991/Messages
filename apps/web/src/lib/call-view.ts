@@ -1,5 +1,7 @@
 import type { CallEndReason, CallState } from "./call-machine.js";
 import type { CallMedia } from "./call-media.js";
+import type { CallRecord } from "@messages/crypto";
+import { getLanguageLocale, strings, type Language } from "../i18n.js";
 
 type CallMediaActions = Pick<CallMedia, "acceptCall" | "setCameraEnabled">;
 
@@ -167,4 +169,115 @@ export function callTabTitle(input: {
   return input.state.phase === "incoming"
     ? `📞 ${input.incomingText(input.label)}`
     : input.baseTitle;
+}
+
+export type CallRecordDirection = "in" | "out";
+
+export type CallRecordTitleKey =
+  | "callRecordDoneOut"
+  | "callRecordDoneIn"
+  | "callRecordMissedIn"
+  | "callRecordMissedOut"
+  | "callRecordDeclined"
+  | "callRecordFailed";
+
+/** Only a live call row is drawn as a record; deleted and broken ones are not. */
+export function isCallRecord(message: {
+  call?: CallRecord;
+  deleted?: boolean;
+  decryptFailed?: boolean;
+}): boolean {
+  return Boolean(message.call) && !message.deleted && !message.decryptFailed;
+}
+
+export function callRecordTitleKey(
+  record: CallRecord,
+  direction: CallRecordDirection,
+): CallRecordTitleKey {
+  switch (record.outcome) {
+    case "done":
+      return direction === "out" ? "callRecordDoneOut" : "callRecordDoneIn";
+    case "missed":
+      return direction === "in" ? "callRecordMissedIn" : "callRecordMissedOut";
+    case "declined":
+      return "callRecordDeclined";
+    case "failed":
+      return "callRecordFailed";
+  }
+}
+
+export function callRecordTitle(
+  record: CallRecord,
+  direction: CallRecordDirection,
+  language: Language,
+): string {
+  return strings[language][callRecordTitleKey(record, direction)];
+}
+
+export function callRecordArrow(direction: CallRecordDirection): "↗" | "↙" {
+  return direction === "out" ? "↗" : "↙";
+}
+
+/** Whole seconds to the shared `m:ss` / `h:mm:ss` format; only done calls have it. */
+export function callRecordDuration(record: CallRecord): string | null {
+  if (record.outcome !== "done" || record.durationSec === undefined)
+    return null;
+  return formatCallDuration(record.durationSec * 1000);
+}
+
+export function callRecordTimeText(
+  createdAt: string,
+  language: Language,
+): string {
+  return new Date(createdAt).toLocaleTimeString(getLanguageLocale(language), {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function callRecordMetaParts(
+  record: CallRecord,
+  direction: CallRecordDirection,
+  createdAt: string,
+  language: Language,
+): { arrow: "↗" | "↙"; text: string } {
+  const time = callRecordTimeText(createdAt, language);
+  const duration = callRecordDuration(record);
+  return {
+    arrow: callRecordArrow(direction),
+    text: duration === null ? time : `${time}, ${duration}`,
+  };
+}
+
+/** Only an incoming missed call is highlighted red; every other arrow is green. */
+export function callRecordIsMissed(
+  record: CallRecord,
+  direction: CallRecordDirection,
+): boolean {
+  return record.outcome === "missed" && direction === "in";
+}
+
+export type CallRecordClickAction = "call" | "toggle" | "suppress" | "ignore";
+
+export function callRecordClickAction(input: {
+  selectionMode: boolean;
+  suppressedClick: boolean;
+  menuClosing: boolean;
+  canStartCall: boolean;
+  interactiveChild: boolean;
+}): CallRecordClickAction {
+  if (input.suppressedClick) return "suppress";
+  if (input.selectionMode) return "toggle";
+  if (input.menuClosing) return "ignore";
+  if (input.interactiveChild) return "ignore";
+  if (!input.canStartCall) return "ignore";
+  return "call";
+}
+
+/** Quiet delivery statuses are never shown on a record; only a send error stays. */
+export function callRecordStatusText(
+  status: "sending" | "sent" | "delivered" | "read" | "error" | undefined,
+  failedLabel: string,
+): string {
+  return status === "error" ? failedLabel : "";
 }

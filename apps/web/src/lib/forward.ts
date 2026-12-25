@@ -16,7 +16,7 @@ export type ForwardController = {
 
 export type ForwardableMessage = Pick<
   ChatMessage,
-  "text" | "deleted" | "decryptFailed" | "replyTo"
+  "text" | "deleted" | "decryptFailed" | "replyTo" | "call"
 >;
 
 export type ForwardManyResult = { sent: number; total: number };
