@@ -7458,6 +7458,16 @@ suite("server authentication (PostgreSQL)", () => {
     await barrier(b);
     expect(callFramesLeft(b)).toEqual([]);
   });
+  it("honours call_leave sent right before the socket closes", async () => {
+    const pair = await callPair();
+    const { a, b } = await resumeSockets(pair);
+    const id = randomId();
+    await ringingToActive(pair, a, b, id);
+    const ended = nextFrame(a, (f) => f.type === "call_ended");
+    sendFrame(b, { type: "call_leave", callId: id });
+    b.close();
+    expect(await ended).toMatchObject({ callId: id, reason: "peer_offline" });
+  });
   describe("push subscriptions", () => {
     const vapid = {
       publicKey: Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString(

@@ -210,6 +210,15 @@ function clientMsgIdFromData(
   }
 }
 
+function isCallLeaveFrame(data: WebSocket.RawData, isBinary: boolean) {
+  if (isBinary) return false;
+  try {
+    return callLeaveSchema.safeParse(JSON.parse(data.toString())).success;
+  } catch {
+    return false;
+  }
+}
+
 function errorFrame(socket: WebSocket, code: string, clientMsgId?: string) {
   if (socket.readyState !== WebSocket.OPEN) return;
   socket.send(
@@ -563,7 +572,9 @@ export async function registerWebSocket(
         data: WebSocket.RawData,
         isBinary: boolean,
       ): Promise<void> {
-        if (closed || socket.readyState !== WebSocket.OPEN) return;
+        const socketGone = closed || socket.readyState !== WebSocket.OPEN;
+        if (socketGone && !(authenticated && isCallLeaveFrame(data, isBinary)))
+          return;
 
         const now = Date.now();
         if (now - lastWindow >= 10_000) {
