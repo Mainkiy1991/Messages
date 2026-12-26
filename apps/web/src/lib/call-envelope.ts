@@ -4,6 +4,12 @@ export type CallEnvelope =
   | { v: 1; type: "offer" | "answer"; sdp: string }
   | {
       v: 1;
+      type: "restart_offer" | "restart_answer";
+      n: number;
+      sdp: string;
+    }
+  | {
+      v: 1;
       type: "candidate";
       candidate: {
         candidate: string;
@@ -15,7 +21,7 @@ export type CallEnvelope =
 export const CALL_SIGNAL_EXPECTED = {
   invite: "offer",
   accept: "answer",
-  ice: "candidate",
+  ice: "ice",
 } as const;
 const encoder = new TextEncoder();
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -33,15 +39,23 @@ export function encodeCallEnvelope(env: CallEnvelope): Uint8Array | null {
 }
 export function decodeCallEnvelope(
   bytes: Uint8Array,
-  expected: "offer" | "answer" | "candidate",
+  expected: "offer" | "answer" | "candidate" | "ice",
 ): CallEnvelope | null {
   try {
     const value: unknown = JSON.parse(
       new TextDecoder("utf-8", { fatal: true }).decode(bytes),
     );
-    if (!isObject(value) || value.v !== 1 || value.type !== expected)
+    if (!isObject(value) || value.v !== 1) return null;
+    const actual = expected === "ice" ? value.type : expected;
+    if (
+      (expected === "ice" &&
+        !["candidate", "restart_offer", "restart_answer"].includes(
+          String(actual),
+        )) ||
+      value.type !== actual
+    )
       return null;
-    if (expected === "offer" || expected === "answer") {
+    if (actual === "offer" || actual === "answer") {
       if (!exactKeys(value, ["v", "type", "sdp"])) return null;
       const sdp = value.sdp;
       if (
@@ -52,8 +66,28 @@ export function decodeCallEnvelope(
         !sdp.includes("m=audio")
       )
         return null;
-      return { v: 1, type: expected, sdp };
+      return { v: 1, type: actual, sdp };
     }
+    if (actual === "restart_offer" || actual === "restart_answer") {
+      if (!exactKeys(value, ["v", "type", "n", "sdp"])) return null;
+      if (
+        !Number.isInteger(value.n) ||
+        (value.n as number) < 1 ||
+        (value.n as number) > 1000
+      )
+        return null;
+      const sdp = value.sdp;
+      if (
+        typeof sdp !== "string" ||
+        sdp.length < 1 ||
+        sdp.length > 10_000 ||
+        !sdp.startsWith("v=0") ||
+        !sdp.includes("m=audio")
+      )
+        return null;
+      return { v: 1, type: actual, n: value.n as number, sdp };
+    }
+    if (actual !== "candidate") return null;
     if (
       !exactKeys(value, ["v", "type", "candidate"]) ||
       !isObject(value.candidate)

@@ -36,6 +36,20 @@ describe("call envelope", () => {
         decodeCallEnvelope(encodeCallEnvelope(value)!, value.type),
       ).toEqual(value);
   });
+  it("accepts restart descriptions only as exact ICE envelopes", () => {
+    for (const type of ["restart_offer", "restart_answer"] as const) {
+      const value = { v: 1 as const, type, n: 7, sdp: offer.sdp };
+      expect(decodeCallEnvelope(encode(value)!, "ice")).toEqual(value);
+      for (const n of [0, 1001, 1.5])
+        expect(decodeCallEnvelope(encode({ ...value, n })!, "ice")).toBeNull();
+      expect(
+        decodeCallEnvelope(encode({ ...value, extra: true })!, "ice"),
+      ).toBeNull();
+    }
+    expect(
+      decodeCallEnvelope(encode({ ...candidate, extra: true })!, "ice"),
+    ).toBeNull();
+  });
   it("rejects a mismatched expected type", () =>
     expect(decodeCallEnvelope(encode(answer)!, "offer")).toBeNull());
   it("rejects invalid UTF-8, JSON, and arrays", () => {

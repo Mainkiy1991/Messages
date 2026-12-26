@@ -54,6 +54,8 @@ export type CallMediaDeps = {
     | "markConnected"
     | "peerConnectionState"
   >;
+  setTimer?: typeof setTimeout;
+  clearTimer?: typeof clearTimeout;
   getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
   rtcConfig?: RTCConfiguration;
@@ -85,6 +87,13 @@ type Session = {
   remoteVideoStaleChecks: number;
   remoteVideoMuted: boolean;
   remoteVideoActive: boolean;
+  restartTimer: ReturnType<typeof setTimeout> | null;
+  restartN: number;
+  lastRestartAt: number;
+  lastOfferN: number;
+  lastRemoteN: number;
+  localSignalSent: boolean;
+  signalQueue: Promise<void>;
 };
 const ok = { ok: true } as const;
 
@@ -172,6 +181,13 @@ export class CallMedia {
       remoteVideoStaleChecks: 0,
       remoteVideoMuted: false,
       remoteVideoActive: false,
+      restartTimer: null,
+      restartN: 0,
+      lastRestartAt: Number.NEGATIVE_INFINITY,
+      lastOfferN: 0,
+      lastRemoteN: 0,
+      localSignalSent: false,
+      signalQueue: Promise.resolve(),
     };
     this.session = session;
     return session;
@@ -198,6 +214,7 @@ export class CallMedia {
   private closeSession(s = this.session) {
     if (!s) return;
     s.closed = true;
+    this.clearRestartTimer(s);
     this.stopRemoteVideoPolling(s);
     for (const [track, listeners] of s.remoteVideoListeners) {
       track.removeEventListener("mute", listeners.mute);
@@ -302,7 +319,8 @@ export class CallMedia {
         },
       });
       if (!envelope) return;
-      if (s.callId && this.canSendIce(s)) this.sendCandidate(s, envelope);
+      if (s.localSignalSent && s.callId && this.canSendIce(s))
+        this.sendCandidate(s, envelope);
       else s.pendingLocal.push(envelope);
     };
     pc.ontrack = (event) => {
@@ -337,11 +355,17 @@ export class CallMedia {
     pc.onconnectionstatechange = () => {
       if (s.closed || this.session !== s) return;
       this.deps.calls.peerConnectionState?.(pc.connectionState);
+      if (pc.connectionState === "connected") this.clearRestartTimer(s);
       if (pc.connectionState === "connected" && !s.connectedReported) {
         s.connectedReported = true;
         this.applySenderPreferences(s);
         this.deps.calls.markConnected();
-      } else if (pc.connectionState === "failed") this.fail("ice_failed", s);
+      } else if (pc.connectionState === "failed") {
+        if (s.connectedReported) this.scheduleRestart(s, 0);
+        else this.fail("ice_failed", s);
+      } else if (pc.connectionState === "disconnected" && s.connectedReported) {
+        this.scheduleRestart(s, 3000);
+      }
     };
     return pc;
   }
@@ -452,6 +476,75 @@ export class CallMedia {
       if (s.sentCandidates >= CALL_MAX_LOCAL_CANDIDATES) break;
       this.sendCandidate(s, bytes);
     }
+  }
+  private setTimer(fn: () => void, delay: number) {
+    return (this.deps.setTimer ?? setTimeout)(fn, delay);
+  }
+  private clearRestartTimer(s: Session) {
+    if (s.restartTimer !== null)
+      (this.deps.clearTimer ?? clearTimeout)(s.restartTimer);
+    s.restartTimer = null;
+  }
+  private scheduleRestart(s: Session, delay: number) {
+    if (
+      s.closed ||
+      this.session !== s ||
+      s.role !== "caller" ||
+      !s.connectedReported
+    )
+      return;
+    this.clearRestartTimer(s);
+    const elapsed = Date.now() - s.lastRestartAt;
+    const wait = Math.max(delay, 3000 - elapsed, 0);
+    s.restartTimer = this.setTimer(() => {
+      s.restartTimer = null;
+      void this.restart(s);
+    }, wait);
+  }
+  restartAfterResume() {
+    const s = this.session;
+    if (
+      s?.role === "caller" &&
+      s.connectedReported &&
+      s.pc?.connectionState !== "connected"
+    )
+      this.scheduleRestart(s, 0);
+  }
+  private async restart(s: Session) {
+    if (
+      s.closed ||
+      this.session !== s ||
+      s.role !== "caller" ||
+      !s.pc ||
+      s.pc.connectionState === "connected"
+    )
+      return;
+    s.lastRestartAt = Date.now();
+    if (s.restartN >= 1000) return;
+    const n = ++s.restartN;
+    try {
+      s.localSignalSent = false;
+      s.pendingLocal = [];
+      s.sentCandidates = 0;
+      const offer = await s.pc.createOffer({ iceRestart: true });
+      await s.pc.setLocalDescription(offer);
+      if (s.closed || this.session !== s) return;
+      const bytes = encodeCallEnvelope({
+        v: 1,
+        type: "restart_offer",
+        n,
+        sdp: s.pc.localDescription?.sdp ?? offer.sdp ?? "",
+      });
+      if (!bytes || !this.deps.calls.sendIce(bytes).ok)
+        throw new Error("restart send failed");
+      s.lastOfferN = n;
+      s.localSignalSent = true;
+      this.flushLocal(s);
+    } catch {
+      // Retry on the regular interval; a transient signaling or SDP failure is recoverable.
+    }
+    if ((s.pc as RTCPeerConnection | null)?.connectionState !== "connected")
+      this.scheduleRestart(s, 7000);
   }
   private async flushRemote(s: Session) {
     const pending = s.pendingRemote.splice(0);
@@ -625,7 +718,15 @@ export class CallMedia {
       };
     }
   }
-  async handleSignal(signal: CallMediaSignal): Promise<void> {
+  handleSignal(signal: CallMediaSignal): Promise<void> {
+    const s = this.session;
+    if (signal.kind !== "ice" || !s || s.callId !== signal.callId)
+      return this.handleSignalNow(signal);
+    const next = s.signalQueue.then(() => this.handleSignalNow(signal));
+    s.signalQueue = next.catch(() => undefined);
+    return next;
+  }
+  private async handleSignalNow(signal: CallMediaSignal): Promise<void> {
     if (signal.kind === "invite") {
       const env = decodeCallEnvelope(
         signal.plaintext,
@@ -681,7 +782,47 @@ export class CallMedia {
         signal.plaintext,
         CALL_SIGNAL_EXPECTED.ice,
       );
-      if (!env || env.type !== "candidate") return;
+      if (!env) return;
+      if (
+        env.type === "restart_offer" &&
+        s.role === "callee" &&
+        env.n > s.lastRemoteN
+      ) {
+        s.lastRemoteN = env.n;
+        try {
+          await s.pc.setRemoteDescription({ type: "offer", sdp: env.sdp });
+          await this.flushRemote(s);
+          s.localSignalSent = false;
+          s.pendingLocal = [];
+          s.sentCandidates = 0;
+          const answer = await s.pc.createAnswer();
+          await s.pc.setLocalDescription(answer);
+          if (this.session !== s || s.closed) return;
+          const bytes = encodeCallEnvelope({
+            v: 1,
+            type: "restart_answer",
+            n: env.n,
+            sdp: s.pc.localDescription?.sdp ?? answer.sdp ?? "",
+          });
+          if (!bytes || !this.deps.calls.sendIce(bytes).ok)
+            throw new Error("restart answer send failed");
+          s.localSignalSent = true;
+          this.flushLocal(s);
+        } catch {
+          /* Retry when another restart offer arrives. */
+        }
+        return;
+      }
+      if (env.type === "restart_answer") {
+        if (s.role !== "caller" || env.n !== s.lastOfferN) return;
+        try {
+          await s.pc.setRemoteDescription({ type: "answer", sdp: env.sdp });
+        } catch {
+          /* The next restart attempt will try again. */
+        }
+        return;
+      }
+      if (env.type !== "candidate") return;
       const candidate = env.candidate;
       if (!s.remoteReady) {
         if (s.pendingRemote.length < 50) s.pendingRemote.push(candidate);
@@ -704,15 +845,20 @@ export class CallMedia {
       state.phase === "outgoing" &&
       this.session?.role === "caller" &&
       this.session.callId === null
-    )
+    ) {
       this.session.callId = state.callId;
+      this.session.localSignalSent = true;
+    }
     if (state.phase === "connecting" || state.phase === "active") {
       if (this.incomingOffer?.callId === state.callId)
         this.incomingOffer = null;
       if (this.session?.callId && this.session.callId !== state.callId)
         this.closeSession();
-      else if (this.session?.callId === state.callId)
+      else if (this.session?.callId === state.callId) {
+        if (state.phase === "connecting" && this.session.role === "callee")
+          this.session.localSignalSent = true;
         this.flushLocal(this.session);
+      }
     }
   }
   private fail(error: CallMediaError, s: Session) {

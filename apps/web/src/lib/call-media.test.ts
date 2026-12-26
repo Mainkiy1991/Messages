@@ -107,6 +107,8 @@ class FakePc {
   senders: FakeSender[] = [];
   transceivers: FakeTransceiver[] = [];
   remote: RTCSessionDescriptionInit[] = [];
+  offers: (RTCOfferOptions | undefined)[] = [];
+  emitCandidateOnLocal = false;
   added: RTCIceCandidateInit[] = [];
   localDescription: RTCSessionDescriptionInit | null = null;
   answerVideoDirection: RTCRtpTransceiverDirection | null | undefined =
@@ -125,7 +127,8 @@ class FakePc {
     this.transceivers.push(transceiver);
     return sender as unknown as RTCRtpSender;
   }
-  async createOffer() {
+  async createOffer(options?: RTCOfferOptions) {
+    this.offers.push(options);
     return { type: "offer" as const, sdp };
   }
   async createAnswer() {
@@ -133,6 +136,8 @@ class FakePc {
   }
   async setLocalDescription(d: RTCSessionDescriptionInit) {
     this.localDescription = d;
+    if (this.emitCandidateOnLocal)
+      this.ice("candidate:during-local-description");
   }
   async setRemoteDescription(d: RTCSessionDescriptionInit) {
     this.remote.push(d);
@@ -245,10 +250,14 @@ function setup() {
       state = { phase: "idle" };
       return true;
     }),
-    sendIce: vi.fn((bytes: Uint8Array) => {
-      frames.push({ kind: "ice", bytes });
-      return { ok: true as const };
-    }),
+    sendIce: vi.fn(
+      (
+        bytes: Uint8Array,
+      ): { ok: true } | { ok: false; error: "not_connected" } => {
+        frames.push({ kind: "ice", bytes });
+        return { ok: true as const };
+      },
+    ),
     markConnected: vi.fn(() => {
       state = { phase: "active", callId: "c1", peerId: "bob" };
     }),
@@ -1304,6 +1313,163 @@ describe("CallMedia", () => {
       callId: "c1",
     });
     expect(f.calls.hangUp).toHaveBeenCalled();
+  });
+  it("restarts ICE after a connected caller fails and cancels on recovery", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    f.pc.state("failed");
+    await vi.advanceTimersByTimeAsync(0);
+    const restart = f.frames
+      .filter((frame) => frame.kind === "ice")
+      .map((frame) => decodeCallEnvelope(frame.bytes, "ice"));
+    expect(restart).toContainEqual({ v: 1, type: "restart_offer", n: 1, sdp });
+    expect(f.pc.offers.at(-1)).toEqual({ iceRestart: true });
+    expect(f.calls.hangUp).not.toHaveBeenCalled();
+    f.pc.state("connected");
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(
+      f.frames.filter(
+        (frame) =>
+          decodeCallEnvelope(frame.bytes, "ice")?.type === "restart_offer",
+      ),
+    ).toHaveLength(1);
+    f.media.dispose();
+    vi.useRealTimers();
+  });
+  it("retries a restart whose signaling send fails", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    f.calls.sendIce.mockImplementationOnce(() => ({
+      ok: false,
+      error: "not_connected",
+    }));
+    f.pc.state("failed");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(
+      f.frames.filter(
+        (frame) =>
+          decodeCallEnvelope(frame.bytes, "ice")?.type === "restart_offer",
+      ),
+    ).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(7000);
+    expect(
+      f.frames.filter(
+        (frame) =>
+          decodeCallEnvelope(frame.bytes, "ice")?.type === "restart_offer",
+      ),
+    ).toHaveLength(1);
+    f.media.dispose();
+    vi.useRealTimers();
+  });
+  it("sends restart candidates only after the restart offer", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    f.pc.emitCandidateOnLocal = true;
+    f.pc.state("failed");
+    await vi.advanceTimersByTimeAsync(0);
+    const iceTypes = f.frames
+      .filter((frame) => frame.kind === "ice")
+      .map((frame) => decodeCallEnvelope(frame.bytes, "ice")?.type);
+    expect(iceTypes).toEqual(["restart_offer", "candidate"]);
+    f.media.dispose();
+    vi.useRealTimers();
+  });
+  it("waits three seconds after disconnect and cancels scheduled restarts on connect", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    f.pc.state("disconnected");
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(f.pc.offers).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.pc.offers).toHaveLength(2);
+    f.pc.state("connected");
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(f.pc.offers).toHaveLength(2);
+    f.media.dispose();
+    vi.useRealTimers();
+  });
+  it("answers only newer restart offers with the same number", async () => {
+    const f = setup();
+    f.setState({ phase: "incoming", callId: "c1", peerId: "bob" });
+    await f.media.handleSignal({
+      kind: "invite",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({ v: 1, type: "offer", sdp })!,
+    });
+    await f.media.acceptCall();
+    const offer = (n: number) => ({
+      kind: "ice" as const,
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({
+        v: 1,
+        type: "restart_offer" as const,
+        n,
+        sdp,
+      })!,
+    });
+    await f.media.handleSignal(offer(4));
+    await f.media.handleSignal(offer(4));
+    await f.media.handleSignal(offer(3));
+    const answers = f.frames
+      .map((frame) => decodeCallEnvelope(frame.bytes, "ice"))
+      .filter((env) => env?.type === "restart_answer");
+    expect(answers).toEqual([{ v: 1, type: "restart_answer", n: 4, sdp }]);
+  });
+  it("ignores restart answers whose number does not match the last offer", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    f.pc.state("failed");
+    await vi.advanceTimersByTimeAsync(0);
+    await f.media.handleSignal({
+      kind: "ice",
+      callId: "c1",
+      peerId: "bob",
+      plaintext: encodeCallEnvelope({
+        v: 1,
+        type: "restart_answer",
+        n: 2,
+        sdp,
+      })!,
+    });
+    expect(f.pc.remote).toHaveLength(0);
+    f.media.dispose();
+    vi.useRealTimers();
+  });
+  it("resets the local candidate limit for each restart", async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    await f.media.startCall("bob");
+    f.pc.state("connected");
+    for (let i = 0; i < CALL_MAX_LOCAL_CANDIDATES; i++)
+      f.pc.ice(`candidate:${i + 1}`);
+    expect(
+      f.frames.filter(
+        (frame) => decodeCallEnvelope(frame.bytes, "ice")?.type === "candidate",
+      ),
+    ).toHaveLength(CALL_MAX_LOCAL_CANDIDATES);
+    f.pc.state("failed");
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < CALL_MAX_LOCAL_CANDIDATES + 1; i++)
+      f.pc.ice(`candidate:${i + 30}`);
+    expect(
+      f.frames.filter(
+        (frame) => decodeCallEnvelope(frame.bytes, "ice")?.type === "candidate",
+      ),
+    ).toHaveLength(CALL_MAX_LOCAL_CANDIDATES * 2);
+    f.media.dispose();
+    vi.useRealTimers();
   });
   it("aborts and stops a stream granted after dispose", async () => {
     const f = setup();

@@ -59,6 +59,51 @@ async function waitFor(check: () => boolean): Promise<void> {
 }
 
 describe("websocket chat connection", () => {
+  it("reconnectNow cancels ordinary backoff and ignores 4429 and stopped online events", async () => {
+    vi.useFakeTimers();
+    const keys = deriveKeys(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    );
+    const sockets: FakeSocket[] = [];
+    const online = new EventTarget();
+    const connection = new ChatConnection(
+      keys,
+      {
+        token: "a".repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: userIdFromPublicKey(keys.identity.publicKey),
+      },
+      { onState: vi.fn(), onFrame: vi.fn() },
+      {
+        socketFactory: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket;
+        },
+        random: () => 0,
+        window: online as unknown as Pick<
+          Window,
+          "addEventListener" | "removeEventListener"
+        >,
+      },
+    );
+    connection.start();
+    await vi.advanceTimersByTimeAsync(0);
+    sockets[0]!.closeWithCode(1006);
+    connection.reconnectNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.closeWithCode(4429);
+    connection.reconnectNow();
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(sockets).toHaveLength(2);
+    connection.stop();
+    online.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
   it("sends call signals directly when authenticated and reports false otherwise", async () => {
     const socket = new FakeSocket();
     const keys = deriveKeys(
