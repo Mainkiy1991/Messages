@@ -463,7 +463,10 @@ describe("websocket chat connection", () => {
     connection.start();
     await waitFor(() => socketFactory.mock.calls.length === 1);
     socket.open();
-    expect(JSON.parse(socket.sent[0]!).type).toBe("auth");
+    expect(JSON.parse(socket.sent[0]!)).toMatchObject({
+      type: "auth",
+      callResume: true,
+    });
     expect(socket.sent).toHaveLength(1);
     socket.frame({ type: "auth_ok", userId: "0".repeat(64) });
     await waitFor(() => socket.sent.length === 3);

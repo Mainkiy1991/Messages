@@ -35,6 +35,7 @@ type Side = {
   changes: string[];
   getPeerKey: ReturnType<typeof vi.fn>;
   ctl: { send: boolean };
+  controls: { type: "call_resume" | "call_leave"; callId: string }[];
 };
 function side(
   keys: typeof alice,
@@ -44,6 +45,7 @@ function side(
 ): Side {
   const frames: CallSignalFrame[] = [],
     signals: unknown[] = [],
+    controls: { type: "call_resume" | "call_leave"; callId: string }[] = [],
     changes: string[] = [];
   const getPeerKey = vi.fn(
     async (peerId: string) => peerKeys[peerId]!.encryption.publicKey,
@@ -56,10 +58,14 @@ function side(
       if (ctl.send) frames.push(f);
       return ctl.send;
     },
+    sendControl: (f) => {
+      controls.push(f);
+      return true;
+    },
     onSignal: (s) => signals.push(s),
     onChange: (s) => changes.push(s.phase),
   });
-  return { machine, frames, signals, changes, getPeerKey, ctl };
+  return { machine, frames, signals, changes, getPeerKey, ctl, controls };
 }
 const sides = () =>
   [
@@ -301,6 +307,79 @@ describe("CallMachine", () => {
     vi.advanceTimersByTime(60_000);
     expect(a.machine.getState().phase).toBe("active");
     expect(b.machine.getState().phase).toBe("active");
+  });
+  it("pauses an active call once and expires 30 seconds after the first disconnect", async () => {
+    const { target } = await toPhase("active");
+    target.machine.socketState(false);
+    vi.advanceTimersByTime(12_000);
+    target.machine.socketState(false);
+    target.machine.peerConnectionState("disconnected");
+    vi.advanceTimersByTime(17_999);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: true,
+    });
+    vi.advanceTimersByTime(1);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+  });
+  it("waits for call_resumed and both recovery conditions before removing pause", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.machine.peerConnectionState("disconnected");
+    target.machine.socketState(true);
+    expect(target.controls).toContainEqual({ type: "call_resume", callId });
+    target.machine.peerConnectionState("connected");
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: true,
+    });
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: false,
+    });
+    vi.advanceTimersByTime(30_000);
+    expect(target.machine.getState().phase).toBe("active");
+  });
+  it("ends on unknown_call while resuming", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    await target.machine.handleFrame({
+      type: "call_failed",
+      callId,
+      code: "unknown_call",
+    });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+  });
+  it("defers hangup during pause until call_resumed", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.ctl.send = false;
+    target.machine.hangUp();
+    expect(target.machine.getState().phase).toBe("idle");
+    expect(target.frames).toHaveLength(1);
+    target.ctl.send = true;
+    target.machine.socketState(true);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.frames.at(-1)?.kind).toBe("end");
+  });
+  it("defers a connecting call end until the socket resumes", async () => {
+    const { target, callId } = await toPhase("connecting");
+    target.machine.socketState(false);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+    target.machine.socketState(true);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.frames.at(-1)?.kind).toBe("end");
   });
   it("marks an unanswered incoming call as missed after 45 seconds without sending anything", async () => {
     const [, b] = sides();

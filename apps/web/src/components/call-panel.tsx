@@ -19,6 +19,7 @@ export type CallPanelProps = {
   remoteVideoActive: boolean;
   cameraEnabled: boolean;
   accepting: boolean;
+  reconnecting?: boolean;
   remoteVideoRef: RefObject<HTMLVideoElement | null>;
   localVideoRef: RefObject<HTMLVideoElement | null>;
   onAccept(): void;
@@ -122,6 +123,7 @@ export function CallPanel(props: CallPanelProps) {
     remoteVideoActive,
     cameraEnabled,
     accepting,
+    reconnecting = false,
   } = props;
   const active = view === "active";
   const action =
@@ -203,7 +205,9 @@ export function CallPanel(props: CallPanelProps) {
   if (mode === "strip") {
     const status =
       view === "active"
-        ? t.callActive(label)
+        ? reconnecting
+          ? t.callStatusReconnecting
+          : t.callActive(label)
         : view === "connecting"
           ? t.callConnecting(label)
           : t.callOutgoing(label);
@@ -222,7 +226,9 @@ export function CallPanel(props: CallPanelProps) {
           aria-label={t.callExpand}
           onClick={props.onExpand}
         >
-          <span>{status}</span>
+          <span data-testid={reconnecting ? "call-reconnecting" : undefined}>
+            {status}
+          </span>
           {active && (
             <span className="call-strip-timer" data-testid="call-timer">
               {durationText}
@@ -245,6 +251,9 @@ export function CallPanel(props: CallPanelProps) {
         : view === "connecting"
           ? t.callStatusConnecting
           : "";
+  const activeStatus = reconnecting
+    ? t.callStatusReconnecting
+    : t.callActive(label);
   return (
     <section
       className="call-panel call-window"
@@ -319,14 +328,24 @@ export function CallPanel(props: CallPanelProps) {
             className="call-status call-video-status"
             data-testid="call-active"
           >
-            <span className="sr-only">{t.callActive(label)}</span>
+            <span
+              className={reconnecting ? "" : "sr-only"}
+              data-testid={reconnecting ? "call-reconnecting" : undefined}
+            >
+              {activeStatus}
+            </span>
             <span className="call-panel-timer" data-testid="call-timer">
               {durationText}
             </span>
           </div>
         ) : active ? (
           <div className="call-status" data-testid="call-active">
-            <span className="sr-only">{t.callActive(label)}</span>
+            <span
+              className={reconnecting ? "" : "sr-only"}
+              data-testid={reconnecting ? "call-reconnecting" : undefined}
+            >
+              {activeStatus}
+            </span>
             <span className="call-panel-timer" data-testid="call-timer">
               {durationText}
             </span>

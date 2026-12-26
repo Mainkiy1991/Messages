@@ -216,6 +216,7 @@ export type ChatControllerDependencies = {
   deferOutgoingUntilConversations?: boolean;
   now?: () => number;
   callMedia?: Partial<Omit<CallMediaDeps, "calls">>;
+  pageWindow?: Pick<Window, "addEventListener" | "removeEventListener">;
   makeClientMsgId?: () => string;
   onChange?: (state: ChatControllerState) => void;
   getConversations?: (token: string) => Promise<{
@@ -305,6 +306,11 @@ export class ChatController {
   private readonly connection: ChatConnection;
   readonly calls: CallMachine;
   readonly callMedia: CallMedia;
+  private readonly pageWindow?: Pick<
+    Window,
+    "addEventListener" | "removeEventListener"
+  >;
+  private readonly onPageHide = (): void => this.calls.pageHide();
   private readonly callListeners = new Set<(state: CallState) => void>();
   private readonly callRecorder = new CallRecorder();
   private readonly peerKeys = new Map<string, Uint8Array>();
@@ -405,7 +411,7 @@ export class ChatController {
       session,
       {
         onState: (connectionState) => {
-          if (connectionState !== "connected") this.calls.connectionLost();
+          this.calls?.socketState(connectionState === "connected");
           if (connectionState === "connected") this.markServerResponded();
           if (connectionState === "connected")
             this.scheduleAccountDataWatchdog();
@@ -468,6 +474,8 @@ export class ChatController {
       encryptionPrivateKey: keys.encryption.privateKey,
       getPeerKey: (id) => this.getVerifiedPeerKey(id),
       sendFrame: (frame) => this.connection.sendCallSignal(frame),
+      sendControl: (frame) => this.connection.sendCallControl(frame),
+      ping: () => this.connection.ping(),
       now: deps.now,
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
@@ -499,6 +507,10 @@ export class ChatController {
       },
     });
     this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
+    this.pageWindow =
+      deps.pageWindow ?? (typeof window === "undefined" ? undefined : window);
+    if (typeof this.pageWindow?.addEventListener === "function")
+      this.pageWindow.addEventListener("pagehide", this.onPageHide);
     this.connection.setSendingPaused(this.deferOutgoingUntilConversations);
   }
 
@@ -2090,6 +2102,9 @@ export class ChatController {
 
   stop(): void {
     this.stopped = true;
+    this.calls.leave();
+    if (typeof this.pageWindow?.removeEventListener === "function")
+      this.pageWindow.removeEventListener("pagehide", this.onPageHide);
     this.calls.dispose();
     this.callMedia.dispose();
     this.callListeners.clear();
@@ -2105,7 +2120,6 @@ export class ChatController {
 
   async logout(): Promise<void> {
     const token = this.connection.currentToken();
-    this.connection.stop();
     this.stop();
     if (!token) return;
     const logout = this.deps.logout ?? logoutFromServer;
@@ -3058,9 +3072,14 @@ export class ChatController {
 
   private async handleFrame(frame: IncomingFrame): Promise<void> {
     if (
-      ["call_signal", "call_failed", "call_taken", "call_ended"].includes(
-        frame.type,
-      )
+      [
+        "call_signal",
+        "call_failed",
+        "call_taken",
+        "call_ended",
+        "call_resumed",
+        "call_peer_resumed",
+      ].includes(frame.type)
     ) {
       if (!this.stopped) await this.calls.handleFrame(frame);
       return;
