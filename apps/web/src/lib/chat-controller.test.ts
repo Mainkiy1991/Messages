@@ -1851,51 +1851,55 @@ describe("ChatController", () => {
 
   it("keeps successful history when acknowledged outbox cleanup fails", async () => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const clientMsgId = "00000000000000000000000000000003";
-    const controller = new ChatController(alice, aliceId, session("token"), {
-      fetchPeerKeys: async () => userKeys(bob),
-      outbox: {
-        list: async () => [],
-        put: async () => undefined,
-        remove: async () => {
-          throw new Error("indexeddb unavailable");
-        },
-        clear: async () => undefined,
-      },
-      getHistory: async () => ({
-        hasMore: false,
-        messages: [
-          {
-            id: "outbox-cleanup",
-            seq: "7",
-            direction: "out",
-            clientMsgId,
-            payload: encryptHistoryEntry({
-              historyKey: alice.historyKey,
-              senderId: aliceId,
-              clientMsgId,
-              peerId: bobId,
-              text: "saved message",
-              sentAt: Date.now(),
-            }),
-            createdAt: new Date().toISOString(),
-            deliveredAt: null,
+    try {
+      const clientMsgId = "00000000000000000000000000000003";
+      const controller = new ChatController(alice, aliceId, session("token"), {
+        fetchPeerKeys: async () => userKeys(bob),
+        outbox: {
+          list: async () => [],
+          put: async () => undefined,
+          remove: async () => {
+            throw new Error("indexeddb unavailable");
           },
-        ],
-      }),
-    });
-    await controller.openChat(bobId);
-    await waitFor(
-      () => controller.getSnapshot().chats[0]?.historyLoaded === true,
-    );
-    expect(controller.getSnapshot().error).toBe("");
-    expect(controller.getSnapshot().chats[0]?.messages[0]?.text).toBe(
-      "saved message",
-    );
-    expect(warning).toHaveBeenCalledWith(
-      "Could not remove acknowledged outbox item",
-    );
-    controller.stop();
+          clear: async () => undefined,
+        },
+        getHistory: async () => ({
+          hasMore: false,
+          messages: [
+            {
+              id: "outbox-cleanup",
+              seq: "7",
+              direction: "out",
+              clientMsgId,
+              payload: encryptHistoryEntry({
+                historyKey: alice.historyKey,
+                senderId: aliceId,
+                clientMsgId,
+                peerId: bobId,
+                text: "saved message",
+                sentAt: Date.now(),
+              }),
+              createdAt: new Date().toISOString(),
+              deliveredAt: null,
+            },
+          ],
+        }),
+      });
+      await controller.openChat(bobId);
+      await waitFor(
+        () => controller.getSnapshot().chats[0]?.historyLoaded === true,
+      );
+      expect(controller.getSnapshot().error).toBe("");
+      expect(controller.getSnapshot().chats[0]?.messages[0]?.text).toBe(
+        "saved message",
+      );
+      expect(warning).toHaveBeenCalledWith(
+        "Could not remove acknowledged outbox item",
+      );
+      controller.stop();
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it("clears presence statuses when the server connection is lost", async () => {

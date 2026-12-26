@@ -27,7 +27,7 @@
   "devDependencies": {
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
-    "vitest": "^3.2.7",
+    "vitest": "^4.1.12",
     "@types/web-push": "^3.6.4"
   }
 }
