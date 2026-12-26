@@ -36,6 +36,7 @@ type Side = {
   getPeerKey: ReturnType<typeof vi.fn>;
   ctl: { send: boolean };
   controls: { type: "call_resume" | "call_leave"; callId: string }[];
+  resumed: ReturnType<typeof vi.fn>;
 };
 function side(
   keys: typeof alice,
@@ -50,6 +51,7 @@ function side(
   const getPeerKey = vi.fn(
     async (peerId: string) => peerKeys[peerId]!.encryption.publicKey,
   );
+  const resumed = vi.fn();
   const machine = new CallMachine({
     selfId: id,
     encryptionPrivateKey: keys.encryption.privateKey,
@@ -64,8 +66,18 @@ function side(
     },
     onSignal: (s) => signals.push(s),
     onChange: (s) => changes.push(s.phase),
+    onCallResumed: resumed,
   });
-  return { machine, frames, signals, changes, getPeerKey, ctl, controls };
+  return {
+    machine,
+    frames,
+    signals,
+    changes,
+    getPeerKey,
+    ctl,
+    controls,
+    resumed,
+  };
 }
 const sides = () =>
   [
@@ -325,6 +337,23 @@ describe("CallMachine", () => {
       reason: "connection_lost",
     });
   });
+  it("treats failed after connection as a pause and notifies media on peer resume", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.peerConnectionState("failed");
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: true,
+    });
+    vi.advanceTimersByTime(29_999);
+    expect(target.machine.getState().phase).toBe("active");
+    await target.machine.handleFrame({ type: "call_peer_resumed", callId });
+    expect(target.resumed).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+  });
   it("waits for call_resumed and both recovery conditions before removing pause", async () => {
     const { target, callId } = await toPhase("active");
     target.machine.socketState(false);
@@ -337,6 +366,7 @@ describe("CallMachine", () => {
       reconnecting: true,
     });
     await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.resumed).toHaveBeenCalledTimes(1);
     expect(target.machine.getState()).toMatchObject({
       phase: "active",
       reconnecting: false,

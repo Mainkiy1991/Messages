@@ -73,6 +73,10 @@ export class ChatConnection {
   private readonly heartbeatWindow:
     Pick<Window, "addEventListener" | "removeEventListener"> | undefined;
   private revokedHandled = false;
+  private protectedRetry = false;
+  private readonly onlineWindow:
+    Pick<Window, "addEventListener" | "removeEventListener"> | undefined;
+  private readonly onBrowserOnline = () => this.reconnectNow();
 
   constructor(
     private readonly keys: AccountKeys,
@@ -115,17 +119,26 @@ export class ChatConnection {
       deps.document ?? (typeof document === "undefined" ? undefined : document);
     this.heartbeatWindow =
       deps.window ?? (typeof window === "undefined" ? undefined : window);
+    const onlineWindow =
+      deps.window ?? (typeof window === "undefined" ? undefined : window);
+    this.onlineWindow =
+      typeof onlineWindow?.addEventListener === "function" &&
+      typeof onlineWindow.removeEventListener === "function"
+        ? onlineWindow
+        : undefined;
     this.session = session?.userId === accountUserId(keys) ? session : null;
   }
 
   start(): void {
     if (this.active) return;
     this.active = true;
+    this.onlineWindow?.addEventListener("online", this.onBrowserOnline);
     void this.connect();
   }
 
   stop(): void {
     this.active = false;
+    this.onlineWindow?.removeEventListener("online", this.onBrowserOnline);
     if (this.timer) callClearTimer(this.clearTimer, this.timer);
     if (this.ackTimer) callClearTimer(this.clearTimer, this.ackTimer);
     this.clearAuthTimer();
@@ -205,6 +218,15 @@ export class ChatConnection {
 
   ping(): void {
     this.sendHeartbeat();
+  }
+
+  reconnectNow(): void {
+    if (!this.active || this.socket || !this.timer || this.protectedRetry)
+      return;
+    callClearTimer(this.clearTimer, this.timer);
+    this.timer = null;
+    this.retry = 0;
+    void this.connect();
   }
 
   setSendingPaused(paused: boolean): void {
@@ -344,7 +366,7 @@ export class ChatConnection {
         this.socket = null;
         this.authenticated = false;
         if (event.code === 4429) {
-          this.schedule(30_000);
+          this.schedule(30_000, false, true);
           return;
         }
         this.schedule();
@@ -459,7 +481,7 @@ export class ChatConnection {
   private scheduleUnauthorized(renew: boolean): void {
     const immediate = this.unauthorizedRetries === 0;
     this.unauthorizedRetries++;
-    this.schedule(immediate ? 0 : undefined, renew);
+    this.schedule(immediate ? 0 : undefined, renew, true);
   }
 
   private sendPending(pending: PendingFrame): void {
@@ -521,9 +543,14 @@ export class ChatConnection {
     }
   }
 
-  private schedule(delay?: number, renew = false): void {
+  private schedule(
+    delay?: number,
+    renew = false,
+    protectedRetry = false,
+  ): void {
     if (!this.active) return;
     this.setState("offline");
+    this.protectedRetry = protectedRetry;
     const base = delay ?? Math.min(30_000, 1_000 * 2 ** this.retry++);
     const jittered =
       delay === undefined
@@ -535,6 +562,7 @@ export class ChatConnection {
       this.setTimer,
       () => {
         this.timer = null;
+        this.protectedRetry = false;
         void (async () => {
           if (!this.active) return;
           if (renew) {

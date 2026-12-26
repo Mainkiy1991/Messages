@@ -68,6 +68,8 @@ export type CallMachineDeps = {
     callId: string;
   }): boolean;
   ping?(): void;
+  reconnectServer?(): void;
+  onCallResumed?(): void;
   now?: () => number;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
@@ -263,12 +265,13 @@ export class CallMachine {
 
   peerConnectionState(state: RTCPeerConnectionState): void {
     if (this.state.phase !== "active" || !this.call) return;
-    if (state === "disconnected") {
+    if (state === "disconnected" || state === "failed") {
       this.pcDisconnected = true;
-      this.deps.ping?.();
+      if (state === "disconnected") this.deps.ping?.();
       this.pause();
     } else if (state === "connected") {
       this.pcDisconnected = false;
+      if (this.socketLost) this.deps.reconnectServer?.();
       this.refreshPause();
     }
   }
@@ -303,6 +306,7 @@ export class CallMachine {
     if (this.call?.callId !== callId || this.state.phase !== "active") return;
     this.socketLost = false;
     this.refreshPause();
+    this.deps.onCallResumed?.();
   }
 
   private hangUpWithReason(reason: CallEndReason): void {
@@ -355,7 +359,15 @@ export class CallMachine {
         this.resumed(frame.callId);
         return;
       }
-      if (frame.type === "call_peer_resumed") return;
+      if (frame.type === "call_peer_resumed") {
+        if (
+          typeof frame.callId === "string" &&
+          frame.callId === this.call?.callId &&
+          this.state.phase === "active"
+        )
+          this.deps.onCallResumed?.();
+        return;
+      }
       if (
         frame.type === "call_failed" &&
         frame.code === "unknown_call" &&

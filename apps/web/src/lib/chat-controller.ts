@@ -476,6 +476,8 @@ export class ChatController {
       sendFrame: (frame) => this.connection.sendCallSignal(frame),
       sendControl: (frame) => this.connection.sendCallControl(frame),
       ping: () => this.connection.ping(),
+      reconnectServer: () => this.connection.reconnectNow(),
+      onCallResumed: () => this.callMedia?.restartAfterResume(),
       now: deps.now,
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
