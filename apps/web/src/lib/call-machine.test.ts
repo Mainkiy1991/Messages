@@ -35,6 +35,7 @@ type Side = {
   changes: string[];
   getPeerKey: ReturnType<typeof vi.fn>;
   ctl: { send: boolean };
+  controls: { type: "call_resume" | "call_leave"; callId: string }[];
 };
 function side(
   keys: typeof alice,
@@ -44,6 +45,7 @@ function side(
 ): Side {
   const frames: CallSignalFrame[] = [],
     signals: unknown[] = [],
+    controls: { type: "call_resume" | "call_leave"; callId: string }[] = [],
     changes: string[] = [];
   const getPeerKey = vi.fn(
     async (peerId: string) => peerKeys[peerId]!.encryption.publicKey,
@@ -56,10 +58,14 @@ function side(
       if (ctl.send) frames.push(f);
       return ctl.send;
     },
+    sendControl: (f) => {
+      controls.push(f);
+      return true;
+    },
     onSignal: (s) => signals.push(s),
     onChange: (s) => changes.push(s.phase),
   });
-  return { machine, frames, signals, changes, getPeerKey, ctl };
+  return { machine, frames, signals, changes, getPeerKey, ctl, controls };
 }
 const sides = () =>
   [
@@ -301,6 +307,188 @@ describe("CallMachine", () => {
     vi.advanceTimersByTime(60_000);
     expect(a.machine.getState().phase).toBe("active");
     expect(b.machine.getState().phase).toBe("active");
+  });
+  it("pauses an active call once and expires 30 seconds after the first disconnect", async () => {
+    const { target } = await toPhase("active");
+    target.machine.socketState(false);
+    vi.advanceTimersByTime(12_000);
+    target.machine.socketState(false);
+    target.machine.peerConnectionState("disconnected");
+    vi.advanceTimersByTime(17_999);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: true,
+    });
+    vi.advanceTimersByTime(1);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+  });
+  it("waits for call_resumed and both recovery conditions before removing pause", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.machine.peerConnectionState("disconnected");
+    target.machine.socketState(true);
+    expect(target.controls).toContainEqual({ type: "call_resume", callId });
+    target.machine.peerConnectionState("connected");
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: true,
+    });
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: false,
+    });
+    vi.advanceTimersByTime(30_000);
+    expect(target.machine.getState().phase).toBe("active");
+  });
+  it("resends call_resume after another socket loss before the first resume ack", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    expect(
+      target.controls.filter((frame) => frame.type === "call_resume"),
+    ).toHaveLength(2);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "active",
+      reconnecting: false,
+    });
+    vi.advanceTimersByTime(30_000);
+    expect(target.machine.getState().phase).toBe("active");
+  });
+  it("ends on unknown_call while resuming", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    await target.machine.handleFrame({
+      type: "call_failed",
+      callId,
+      code: "unknown_call",
+    });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+  });
+  it("ends an incoming call immediately on socket loss without resuming it", async () => {
+    const [, target] = sides();
+    await target.machine.handleFrame(forgedInvite());
+    target.machine.socketState(false);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+    expect(target.controls).toEqual([]);
+    const page = side(bob, bid, { [aid]: alice });
+    await page.machine.handleFrame(forgedInvite());
+    page.machine.pageHide();
+    expect(page.machine.getState().phase).toBe("incoming");
+    expect(page.controls).toEqual([]);
+  });
+  it("defers hangup during pause until call_resumed", async () => {
+    const { target, callId } = await toPhase("active");
+    target.machine.socketState(false);
+    target.ctl.send = false;
+    target.machine.hangUp();
+    expect(target.machine.getState().phase).toBe("idle");
+    expect(target.frames).toHaveLength(1);
+    expect(target.frames.some((frame) => frame.kind === "end")).toBe(false);
+    target.ctl.send = true;
+    target.machine.socketState(true);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.frames.at(-1)?.kind).toBe("end");
+  });
+  it("defers a connecting call end until the socket resumes", async () => {
+    const { target, callId } = await toPhase("connecting");
+    target.machine.socketState(false);
+    expect(target.machine.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+    target.machine.socketState(true);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.frames.at(-1)?.kind).toBe("end");
+  });
+  it("resends deferred call_resume after another socket loss and sends one end", async () => {
+    const { target, callId } = await toPhase("connecting");
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    expect(
+      target.controls.filter((frame) => frame.type === "call_resume"),
+    ).toHaveLength(2);
+    await target.machine.handleFrame({ type: "call_resumed", callId });
+    expect(target.frames.filter((frame) => frame.kind === "end")).toHaveLength(
+      1,
+    );
+  });
+  it("keeps a new incoming call when unknown_call responds for a deferred older call", async () => {
+    const target = side(alice, aid, { [bid]: bob, [cid]: carol });
+    await target.machine.start(bid);
+    const deferredId = (target.machine.getState() as { callId: string }).callId;
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    const incomingId = "fedcba9876543210fedcba9876543210";
+    await target.machine.handleFrame(
+      signalFrame(carol, cid, alice, aid, "invite", incomingId, 0),
+    );
+    await target.machine.handleFrame({
+      type: "call_failed",
+      callId: deferredId,
+      code: "unknown_call",
+    });
+    expect(target.machine.getState()).toMatchObject({
+      phase: "incoming",
+      callId: incomingId,
+    });
+    expect(target.machine.hangUp()).toBe(true);
+  });
+  it("ignores unknown_call until call_resume has actually been sent for that id", async () => {
+    const target = side(alice, aid, { [bid]: bob, [cid]: carol });
+    await target.machine.start(bid);
+    const deferredId = (target.machine.getState() as { callId: string }).callId;
+    target.machine.socketState(false);
+    const incomingId = "fedcba9876543210fedcba9876543210";
+    await target.machine.handleFrame(
+      signalFrame(carol, cid, alice, aid, "invite", incomingId, 0),
+    );
+    await target.machine.handleFrame({
+      type: "call_failed",
+      callId: deferredId,
+      code: "unknown_call",
+    });
+    target.machine.dismiss();
+    target.machine.socketState(true);
+    expect(target.controls).toContainEqual({
+      type: "call_resume",
+      callId: deferredId,
+    });
+  });
+  it("sends deferred end after its own resume while preserving a new incoming call", async () => {
+    const target = side(alice, aid, { [bid]: bob, [cid]: carol });
+    await target.machine.start(bid);
+    const deferredId = (target.machine.getState() as { callId: string }).callId;
+    target.machine.socketState(false);
+    target.machine.socketState(true);
+    const incomingId = "fedcba9876543210fedcba9876543210";
+    await target.machine.handleFrame(
+      signalFrame(carol, cid, alice, aid, "invite", incomingId, 0),
+    );
+    await target.machine.handleFrame({
+      type: "call_resumed",
+      callId: deferredId,
+    });
+    expect(target.frames.at(-1)?.kind).toBe("end");
+    expect(target.machine.getState()).toMatchObject({
+      phase: "incoming",
+      callId: incomingId,
+    });
   });
   it("marks an unanswered incoming call as missed after 45 seconds without sending anything", async () => {
     const [, b] = sides();
@@ -904,12 +1092,13 @@ describe("CallMachine", () => {
     expect(await ended.machine.start(bid)).toEqual({ ok: true });
     expect(ended.machine.getState().phase).toBe("outgoing");
 
-    for (const invalidate of ["dispose", "connectionLost"] as const) {
+    for (const invalidate of ["dispose", "socketState"] as const) {
       const gate = deferred<Uint8Array>();
       const waiting = side(alice, aid, { [bid]: bob });
       waiting.getPeerKey.mockImplementationOnce(() => gate.promise);
       const pendingStart = waiting.machine.start(bid);
-      waiting.machine[invalidate]();
+      if (invalidate === "dispose") waiting.machine.dispose();
+      else waiting.machine.socketState(false);
       gate.resolve(bob.encryption.publicKey);
       expect(await pendingStart).toEqual({ ok: false, error: "not_connected" });
       expect(waiting.frames).toHaveLength(0);
@@ -952,11 +1141,11 @@ describe("CallMachine", () => {
       ["accept", 0],
       ["ice", 1],
     ]);
-    controlled.machine.connectionLost();
+    controlled.machine.socketState(false);
     expect(controlled.machine.getState().phase).toBe("ended");
     expect(controlled.machine.hangUp()).toBe(false);
   });
-  it("ends every running call on connectionLost without sending frames", async () => {
+  it("ends incoming, outgoing and connecting calls on socket loss and pauses active calls", async () => {
     for (const phase of [
       "outgoing",
       "incoming",
@@ -964,19 +1153,31 @@ describe("CallMachine", () => {
       "active",
     ] as const) {
       const { target } = await toPhase(phase);
+      target.ctl.send = false;
       const sent = target.frames.length;
-      target.machine.connectionLost();
-      expect(target.machine.getState()).toMatchObject({
-        phase: "ended",
-        reason: "connection_lost",
-      });
+      target.machine.socketState(false);
+      if (phase === "active")
+        expect(target.machine.getState()).toMatchObject({
+          phase: "active",
+          reconnecting: true,
+        });
+      else
+        expect(target.machine.getState()).toMatchObject({
+          phase: "ended",
+          reason: "connection_lost",
+        });
       expect(target.frames).toHaveLength(sent);
       vi.advanceTimersByTime(60_000);
+      if (phase === "active")
+        expect(target.machine.getState()).toMatchObject({
+          phase: "ended",
+          reason: "connection_lost",
+        });
       expect(target.frames).toHaveLength(sent);
     }
     const idle = side(alice, aid, { [bid]: bob });
     const idleState = idle.machine.getState();
-    idle.machine.connectionLost();
+    idle.machine.socketState(false);
     expect(idle.machine.getState()).toEqual(idleState);
     const ended = side(alice, aid, { [bid]: bob });
     await ended.machine.start(bid);
@@ -987,7 +1188,7 @@ describe("CallMachine", () => {
       code: "busy",
     });
     const endedState = ended.machine.getState();
-    ended.machine.connectionLost();
+    ended.machine.socketState(false);
     expect(ended.machine.getState()).toEqual(endedState);
   });
   it("dispose clears timers and the running call and the machine stays usable", async () => {

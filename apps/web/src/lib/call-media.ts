@@ -46,7 +46,13 @@ export type CallMediaSignal = {
 export type CallMediaDeps = {
   calls: Pick<
     CallMachine,
-    "getState" | "start" | "accept" | "hangUp" | "sendIce" | "markConnected"
+    | "getState"
+    | "start"
+    | "accept"
+    | "hangUp"
+    | "sendIce"
+    | "markConnected"
+    | "peerConnectionState"
   >;
   getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
   createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
@@ -330,6 +336,7 @@ export class CallMedia {
     };
     pc.onconnectionstatechange = () => {
       if (s.closed || this.session !== s) return;
+      this.deps.calls.peerConnectionState?.(pc.connectionState);
       if (pc.connectionState === "connected" && !s.connectedReported) {
         s.connectedReported = true;
         this.applySenderPreferences(s);

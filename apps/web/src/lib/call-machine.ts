@@ -10,6 +10,7 @@ import {
 
 export const CALL_RING_TIMEOUT_MS = 45_000;
 export const CALL_CONNECT_TIMEOUT_MS = 30_000;
+export const CALL_RECONNECT_TIMEOUT_MS = 30_000;
 export const CALL_TIME_WINDOW_MS = 60_000;
 export const CALL_SEEN_LIMIT = 500;
 
@@ -47,6 +48,7 @@ export type CallState =
       callId: string;
       peerId: string;
       kind?: "audio" | "video";
+      reconnecting?: boolean;
     }
   | { phase: "ended"; callId: string; peerId: string; reason: CallEndReason };
 export type CallError =
@@ -61,6 +63,11 @@ export type CallMachineDeps = {
   encryptionPrivateKey: Uint8Array;
   getPeerKey(peerId: string): Promise<Uint8Array>;
   sendFrame(frame: CallSignalFrame): boolean;
+  sendControl?(frame: {
+    type: "call_resume" | "call_leave";
+    callId: string;
+  }): boolean;
+  ping?(): void;
   now?: () => number;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
@@ -94,6 +101,11 @@ export class CallMachine {
   private readonly seen = new Set<string>();
   private starting = false;
   private generation = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private socketLost = false;
+  private readonly resumePending = new Set<string>();
+  private pcDisconnected = false;
+  private readonly deferredCalls = new Map<string, RunningCall>();
 
   constructor(private readonly deps: CallMachineDeps) {}
   getState(): CallState {
@@ -171,7 +183,15 @@ export class CallMachine {
     if (!this.isRunning(phase) || !this.call) return false;
     const kind =
       phase === "outgoing" ? "cancel" : phase === "incoming" ? "reject" : "end";
-    this.send(this.call, this.call.peerKey, kind, new Uint8Array());
+    const sent = this.send(
+      this.call,
+      this.call.peerKey,
+      kind,
+      new Uint8Array(),
+    );
+    if (!sent && phase !== "incoming") {
+      this.deferredCalls.set(this.call.callId, this.call);
+    }
     this.change({ phase: "idle" });
     return true;
   }
@@ -207,9 +227,152 @@ export class CallMachine {
     return true;
   }
 
+  socketState(connected: boolean): void {
+    if (!connected) this.generation++;
+    if (!connected) {
+      this.resumePending.clear();
+      this.socketLost = true;
+      if (this.state.phase === "incoming" && this.call) {
+        this.end("connection_lost");
+        return;
+      }
+      if (
+        (this.state.phase === "outgoing" ||
+          this.state.phase === "connecting") &&
+        this.call
+      ) {
+        this.deferredCalls.set(this.call.callId, this.call);
+        this.end("connection_lost");
+        return;
+      }
+      if (this.state.phase === "active") this.pause();
+      return;
+    }
+    for (const call of this.deferredCalls.values()) this.requestResume(call);
+    if (this.state.phase === "active" && this.call && this.socketLost)
+      this.requestResume(this.call);
+    else this.socketLost = false;
+  }
+
+  private requestResume(call: RunningCall): void {
+    if (this.resumePending.has(call.callId)) return;
+    this.resumePending.add(call.callId);
+    if (!this.deps.sendControl?.({ type: "call_resume", callId: call.callId }))
+      this.resumePending.delete(call.callId);
+  }
+
+  peerConnectionState(state: RTCPeerConnectionState): void {
+    if (this.state.phase !== "active" || !this.call) return;
+    if (state === "disconnected") {
+      this.pcDisconnected = true;
+      this.deps.ping?.();
+      this.pause();
+    } else if (state === "connected") {
+      this.pcDisconnected = false;
+      this.refreshPause();
+    }
+  }
+
+  leave(): void {
+    if (
+      this.call &&
+      ["outgoing", "connecting", "active"].includes(this.state.phase)
+    )
+      this.deps.sendControl?.({ type: "call_leave", callId: this.call.callId });
+  }
+
+  pageHide(): void {
+    if (
+      !["outgoing", "connecting", "active"].includes(this.state.phase) ||
+      !this.call
+    )
+      return;
+    this.leave();
+    this.clearReconnect();
+    this.end("connection_lost");
+  }
+
+  private resumed(callId: string): void {
+    if (!this.resumePending.delete(callId)) return;
+    const deferred = this.deferredCalls.get(callId);
+    if (deferred) {
+      if (this.send(deferred, deferred.peerKey, "end", new Uint8Array()))
+        this.deferredCalls.delete(callId);
+      return;
+    }
+    if (this.call?.callId !== callId || this.state.phase !== "active") return;
+    this.socketLost = false;
+    this.refreshPause();
+  }
+
+  private hangUpWithReason(reason: CallEndReason): void {
+    if (!this.isRunning(this.state.phase) || !this.call) return;
+    const phase = this.state.phase;
+    const kind =
+      phase === "outgoing" ? "cancel" : phase === "incoming" ? "reject" : "end";
+    if (
+      !this.send(this.call, this.call.peerKey, kind, new Uint8Array()) &&
+      phase !== "incoming"
+    ) {
+      this.deferredCalls.set(this.call.callId, this.call);
+    }
+    this.clearReconnect();
+    this.end(reason);
+  }
+
+  private pause(): void {
+    if (this.state.phase !== "active" || this.state.reconnecting) return;
+    this.change({ ...this.state, reconnecting: true });
+    this.reconnectTimer = this.setTimer(() => {
+      this.reconnectTimer = null;
+      if (this.state.phase === "active" && this.state.reconnecting)
+        this.hangUpWithReason("connection_lost");
+    }, CALL_RECONNECT_TIMEOUT_MS);
+  }
+
+  private refreshPause(): void {
+    if (this.state.phase !== "active") return;
+    if (
+      !this.socketLost &&
+      !this.resumePending.has(this.call?.callId ?? "") &&
+      !this.pcDisconnected
+    ) {
+      this.clearReconnect();
+      if (this.state.reconnecting)
+        this.change({ ...this.state, reconnecting: false });
+    }
+  }
+
+  private clearReconnect(): void {
+    if (this.reconnectTimer !== null) this.clearTimer(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
   async handleFrame(frame: unknown): Promise<void> {
     try {
       if (!isObject(frame)) return;
+      if (frame.type === "call_resumed" && typeof frame.callId === "string") {
+        this.resumed(frame.callId);
+        return;
+      }
+      if (frame.type === "call_peer_resumed") return;
+      if (
+        frame.type === "call_failed" &&
+        frame.code === "unknown_call" &&
+        typeof frame.callId === "string" &&
+        this.resumePending.has(frame.callId)
+      ) {
+        this.resumePending.delete(frame.callId);
+        if (this.deferredCalls.has(frame.callId)) {
+          this.deferredCalls.delete(frame.callId);
+          return;
+        }
+        if (this.call?.callId !== frame.callId) return;
+        this.clearReconnect();
+        this.socketLost = false;
+        this.end("connection_lost");
+        return;
+      }
       if (frame.type === "call_signal") {
         await this.handleSignal(frame);
         return;
@@ -277,17 +440,16 @@ export class CallMachine {
     }
   }
 
-  connectionLost(): void {
-    this.generation++;
-    if (this.isRunning(this.state.phase)) this.end("connection_lost");
-  }
   dismiss(): void {
     if (this.state.phase === "ended") this.change({ phase: "idle" });
   }
   dispose(): void {
     this.generation++;
     this.clearTimers();
+    this.clearReconnect();
     this.call = null;
+    this.resumePending.clear();
+    this.deferredCalls.clear();
     this.change({ phase: "idle" });
   }
 
@@ -503,13 +665,23 @@ export class CallMachine {
         (this.state.phase !== "idle" &&
           this.state.callId === state.callId &&
           this.state.peerId === state.peerId &&
+          (state.phase !== "active" ||
+            this.state.phase !== "active" ||
+            state.reconnecting === this.state.reconnecting) &&
           (state.phase !== "ended" ||
             (this.state.phase === "ended" &&
               this.state.reason === state.reason))));
     if (same) return;
     this.clearTimers();
     this.state = { ...state } as CallState;
-    if (state.phase === "idle" || state.phase === "ended") this.call = null;
+    if (state.phase === "idle" || state.phase === "ended") {
+      this.clearReconnect();
+      this.socketLost = false;
+      this.pcDisconnected = false;
+      if (this.call && !this.deferredCalls.has(this.call.callId))
+        this.resumePending.delete(this.call.callId);
+      this.call = null;
+    }
     this.deps.onChange?.(this.state);
   }
   private end(reason: CallEndReason): void {

@@ -41,6 +41,7 @@ export const strings = {
     callStatusIncoming: "Входящий звонок",
     callStatusOutgoing: "Звоним…",
     callStatusConnecting: "Соединяем…",
+    callStatusReconnecting: "Восстанавливаем связь…",
     callMinimize: "Свернуть",
     callExpand: "Развернуть",
     callIpHint:
@@ -78,7 +79,7 @@ export const strings = {
     callEnd_connect_timeout:
       "Не удалось соединиться. Возможно, сеть не поддерживает прямые звонки",
     callEnd_peer_offline: "Собеседник отключился",
-    callEnd_connection_lost: "Связь с сервером потеряна",
+    callEnd_connection_lost: "Связь потеряна",
     callEnd_offline: "Собеседник не в сети",
     callEnd_busy: "Собеседник занят другим звонком",
     callEnd_not_allowed:
@@ -417,6 +418,7 @@ export const strings = {
     callStatusIncoming: "Incoming call",
     callStatusOutgoing: "Calling…",
     callStatusConnecting: "Connecting…",
+    callStatusReconnecting: "Reconnecting…",
     callMinimize: "Minimize",
     callExpand: "Expand",
     callIpHint:
@@ -454,7 +456,7 @@ export const strings = {
     callEnd_connect_timeout:
       "Could not connect. Your network may not allow direct calls",
     callEnd_peer_offline: "The other person went offline",
-    callEnd_connection_lost: "Connection to the server was lost",
+    callEnd_connection_lost: "Connection lost",
     callEnd_offline: "The other person is offline",
     callEnd_busy: "The other person is on another call",
     callEnd_not_allowed:
@@ -791,6 +793,7 @@ export const strings = {
     callStatusIncoming: "Вхідний дзвінок",
     callStatusOutgoing: "Дзвонимо…",
     callStatusConnecting: "З’єднуємо…",
+    callStatusReconnecting: "Відновлюємо зв’язок…",
     callMinimize: "Згорнути",
     callExpand: "Розгорнути",
     callIpHint:
@@ -828,7 +831,7 @@ export const strings = {
     callEnd_connect_timeout:
       "Не вдалося з’єднатися. Можливо, мережа не підтримує прямі дзвінки",
     callEnd_peer_offline: "Співрозмовник відключився",
-    callEnd_connection_lost: "Зв’язок із сервером втрачено",
+    callEnd_connection_lost: "Зв’язок втрачено",
     callEnd_offline: "Співрозмовник не в мережі",
     callEnd_busy: "Співрозмовник зайнятий іншим дзвінком",
     callEnd_not_allowed: "Дзвонити можна лише тим, з ким ви вже листувалися",
