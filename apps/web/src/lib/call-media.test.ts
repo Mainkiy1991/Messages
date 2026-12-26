@@ -1060,7 +1060,9 @@ describe("CallMedia", () => {
       const addTrack = vi.spyOn(remoteStream, "addTrack");
       vi.stubGlobal(
         "MediaStream",
-        vi.fn(() => remoteStream),
+        vi.fn(function () {
+          return remoteStream;
+        }),
       );
       pc.ontrack?.(event);
       const remoteEvents = events.filter(
