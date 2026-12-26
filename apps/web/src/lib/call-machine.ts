@@ -230,6 +230,7 @@ export class CallMachine {
   socketState(connected: boolean): void {
     if (!connected) this.generation++;
     if (!connected) {
+      this.resumePending.clear();
       this.socketLost = true;
       if (this.state.phase === "incoming" && this.call) {
         this.end("connection_lost");
