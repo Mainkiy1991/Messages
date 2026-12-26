@@ -733,6 +733,22 @@ test.describe("real browser chat", () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(360);
+
+    await send(page, "needle in the middle, another needle at the end");
+    await page.getByTestId("chat-menu").click();
+    await page.getByTestId("chat-menu-search").click();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(360);
+    const searchInput = page.getByTestId("chat-search-input");
+    await searchInput.fill("needle");
+    await searchInput.press("Enter");
+    await expect(page.getByTestId("search-match")).toHaveCount(2);
+    await expect(page.getByTestId("chat-search-count")).toHaveText("1 of 2");
+    await page.getByRole("button", { name: "Earlier" }).click();
+    await expect(page.getByTestId("chat-search-count")).toHaveText("2 of 2");
+    await page.getByRole("button", { name: "Close search" }).click();
+    await expect(page.getByTestId("search-match")).toHaveCount(0);
   });
 
   test("copies the full peer ID from the chat menu", async ({ browser }) => {

@@ -24,7 +24,8 @@ type HistoryWindowOptions = {
     | "messageMenu"
     | "forward"
     | "selection"
-    | "composerBar";
+    | "composerBar"
+    | "chatSearch";
   stepBack: () => boolean;
   onClosed: () => void;
 };
