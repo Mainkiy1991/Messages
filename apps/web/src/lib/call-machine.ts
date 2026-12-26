@@ -103,10 +103,9 @@ export class CallMachine {
   private generation = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private socketLost = false;
-  private resumePending = false;
+  private readonly resumePending = new Set<string>();
   private pcDisconnected = false;
-  private delayedEnd = false;
-  private deferredCall: RunningCall | null = null;
+  private readonly deferredCalls = new Map<string, RunningCall>();
 
   constructor(private readonly deps: CallMachineDeps) {}
   getState(): CallState {
@@ -191,8 +190,7 @@ export class CallMachine {
       new Uint8Array(),
     );
     if (!sent && phase !== "incoming") {
-      this.delayedEnd = true;
-      this.deferredCall = this.call;
+      this.deferredCalls.set(this.call.callId, this.call);
     }
     this.change({ phase: "idle" });
     return true;
@@ -230,32 +228,36 @@ export class CallMachine {
   }
 
   socketState(connected: boolean): void {
-    if (!this.isRunning(this.state.phase) || !this.call) {
-      if (connected && this.deferredCall) {
-        this.resumePending = true;
-        this.deps.sendControl?.({
-          type: "call_resume",
-          callId: this.deferredCall.callId,
-        });
-      }
-      return;
-    }
+    if (!connected) this.generation++;
     if (!connected) {
       this.socketLost = true;
-      if (this.state.phase === "active") this.pause();
-      else if (
-        this.state.phase === "outgoing" ||
-        this.state.phase === "connecting"
-      ) {
-        this.delayedEnd = true;
-        this.deferredCall = this.call;
+      if (this.state.phase === "incoming" && this.call) {
         this.end("connection_lost");
+        return;
       }
+      if (
+        (this.state.phase === "outgoing" ||
+          this.state.phase === "connecting") &&
+        this.call
+      ) {
+        this.deferredCalls.set(this.call.callId, this.call);
+        this.end("connection_lost");
+        return;
+      }
+      if (this.state.phase === "active") this.pause();
       return;
     }
-    if (!this.socketLost) return;
-    this.resumePending = true;
-    this.deps.sendControl?.({ type: "call_resume", callId: this.call.callId });
+    for (const call of this.deferredCalls.values()) this.requestResume(call);
+    if (this.state.phase === "active" && this.call && this.socketLost)
+      this.requestResume(this.call);
+    else this.socketLost = false;
+  }
+
+  private requestResume(call: RunningCall): void {
+    if (this.resumePending.has(call.callId)) return;
+    this.resumePending.add(call.callId);
+    if (!this.deps.sendControl?.({ type: "call_resume", callId: call.callId }))
+      this.resumePending.delete(call.callId);
   }
 
   peerConnectionState(state: RTCPeerConnectionState): void {
@@ -279,25 +281,26 @@ export class CallMachine {
   }
 
   pageHide(): void {
-    if (!this.isRunning(this.state.phase) || !this.call) return;
+    if (
+      !["outgoing", "connecting", "active"].includes(this.state.phase) ||
+      !this.call
+    )
+      return;
     this.leave();
     this.clearReconnect();
     this.end("connection_lost");
   }
 
   private resumed(callId: string): void {
-    const call = this.call ?? this.deferredCall;
-    if (!call || call.callId !== callId || !this.resumePending) return;
-    this.socketLost = false;
-    this.resumePending = false;
-    if (this.delayedEnd) {
-      this.delayedEnd = false;
-      this.send(call, call.peerKey, "end", new Uint8Array());
-      this.deferredCall = null;
-      this.clearReconnect();
-      this.end("connection_lost");
+    if (!this.resumePending.delete(callId)) return;
+    const deferred = this.deferredCalls.get(callId);
+    if (deferred) {
+      if (this.send(deferred, deferred.peerKey, "end", new Uint8Array()))
+        this.deferredCalls.delete(callId);
       return;
     }
+    if (this.call?.callId !== callId || this.state.phase !== "active") return;
+    this.socketLost = false;
     this.refreshPause();
   }
 
@@ -310,8 +313,7 @@ export class CallMachine {
       !this.send(this.call, this.call.peerKey, kind, new Uint8Array()) &&
       phase !== "incoming"
     ) {
-      this.delayedEnd = true;
-      this.deferredCall = this.call;
+      this.deferredCalls.set(this.call.callId, this.call);
     }
     this.clearReconnect();
     this.end(reason);
@@ -329,7 +331,11 @@ export class CallMachine {
 
   private refreshPause(): void {
     if (this.state.phase !== "active") return;
-    if (!this.socketLost && !this.resumePending && !this.pcDisconnected) {
+    if (
+      !this.socketLost &&
+      !this.resumePending.has(this.call?.callId ?? "") &&
+      !this.pcDisconnected
+    ) {
       this.clearReconnect();
       if (this.state.reconnecting)
         this.change({ ...this.state, reconnecting: false });
@@ -352,17 +358,17 @@ export class CallMachine {
       if (
         frame.type === "call_failed" &&
         frame.code === "unknown_call" &&
-        this.resumePending
+        typeof frame.callId === "string" &&
+        this.resumePending.has(frame.callId)
       ) {
-        if (this.delayedEnd) {
-          this.delayedEnd = false;
-          this.clearReconnect();
-          this.call = null;
-          this.deferredCall = null;
-          this.resumePending = false;
+        this.resumePending.delete(frame.callId);
+        if (this.deferredCalls.has(frame.callId)) {
+          this.deferredCalls.delete(frame.callId);
           return;
         }
+        if (this.call?.callId !== frame.callId) return;
         this.clearReconnect();
+        this.socketLost = false;
         this.end("connection_lost");
         return;
       }
@@ -433,10 +439,6 @@ export class CallMachine {
     }
   }
 
-  connectionLost(): void {
-    this.generation++;
-    if (this.isRunning(this.state.phase)) this.end("connection_lost");
-  }
   dismiss(): void {
     if (this.state.phase === "ended") this.change({ phase: "idle" });
   }
@@ -445,8 +447,8 @@ export class CallMachine {
     this.clearTimers();
     this.clearReconnect();
     this.call = null;
-    this.delayedEnd = false;
-    this.deferredCall = null;
+    this.resumePending.clear();
+    this.deferredCalls.clear();
     this.change({ phase: "idle" });
   }
 
@@ -674,9 +676,9 @@ export class CallMachine {
     if (state.phase === "idle" || state.phase === "ended") {
       this.clearReconnect();
       this.socketLost = false;
-      this.resumePending = false;
       this.pcDisconnected = false;
-      if (this.call && this.delayedEnd) this.deferredCall = this.call;
+      if (this.call && !this.deferredCalls.has(this.call.callId))
+        this.resumePending.delete(this.call.callId);
       this.call = null;
     }
     this.deps.onChange?.(this.state);

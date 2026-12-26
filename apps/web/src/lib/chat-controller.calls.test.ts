@@ -644,6 +644,15 @@ describe("ChatController calls", () => {
     expect(
       noCall.socket.decoded().some((frame) => frame.type === "call_leave"),
     ).toBe(false);
+
+    const duringCall = makeController();
+    duringCall.controller.start();
+    await authenticate(duringCall.socket);
+    await duringCall.controller.calls.start(bobId);
+    duringCall.controller.stop();
+    expect(
+      duringCall.socket.decoded().some((frame) => frame.type === "call_leave"),
+    ).toBe(true);
   });
   it("does not send a call frame while the socket is not authenticated", async () => {
     const f = makeController();
