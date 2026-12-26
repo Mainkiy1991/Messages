@@ -252,6 +252,7 @@ function setup() {
     markConnected: vi.fn(() => {
       state = { phase: "active", callId: "c1", peerId: "bob" };
     }),
+    peerConnectionState: vi.fn(),
   };
   const media = new CallMedia({
     calls: calls as unknown as CallMediaDeps["calls"],
@@ -958,6 +959,17 @@ describe("CallMedia", () => {
     });
     expect(pc.closed).toBe(1);
     expect(stream.track.stops).toBe(1);
+  });
+  it("forwards disconnected and connected peer states to the call machine", async () => {
+    const { media, calls, pc } = setup();
+    await media.startCall("bob");
+    pc.state("disconnected");
+    pc.state("connected");
+    expect(calls.peerConnectionState).toHaveBeenNthCalledWith(
+      1,
+      "disconnected",
+    );
+    expect(calls.peerConnectionState).toHaveBeenNthCalledWith(2, "connected");
   });
   it.each([
     ["audio", "video"],

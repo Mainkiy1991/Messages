@@ -190,6 +190,23 @@ export class ChatConnection {
     }
   }
 
+  sendCallControl(frame: {
+    type: "call_resume" | "call_leave";
+    callId: string;
+  }): boolean {
+    if (!this.authenticated || !this.socket || !this.active) return false;
+    try {
+      this.socket.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  ping(): void {
+    this.sendHeartbeat();
+  }
+
   setSendingPaused(paused: boolean): void {
     this.sendingPaused = paused;
     if (paused || !this.authenticated) return;
@@ -282,7 +299,11 @@ export class ChatConnection {
       socket.addEventListener("open", () => {
         if (this.active && this.socket === socket) {
           socket.send(
-            JSON.stringify({ type: "auth", token: this.currentToken() }),
+            JSON.stringify({
+              type: "auth",
+              token: this.currentToken(),
+              callResume: true,
+            }),
           );
           this.authTimer = callSetTimer(
             this.setTimer,

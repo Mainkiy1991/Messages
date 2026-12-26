@@ -51,6 +51,7 @@ async function openUser(
   browser: Browser,
   contextOptions?: BrowserContextOptions,
   instrumentCalls = false,
+  beforeLoad?: (page: Page) => Promise<void>,
 ): Promise<User> {
   const context = await browser.newContext(contextOptions);
   await context.addInitScript(() => {
@@ -149,6 +150,7 @@ async function openUser(
     )
       user.errors.push(`console.error: ${message.text()}`);
   });
+  await beforeLoad?.(page);
   await page.goto("/");
   activeUsers.push(user);
   return user;
@@ -7314,6 +7316,77 @@ test.describe("real browser chat", () => {
         timeout: 8_000,
       }).toBeVisible();
       await expectGrowing(b.page, "video");
+    });
+
+    test("reconnects a dropped call socket and keeps the call until hangup", async ({
+      browser,
+    }) => {
+      let dropSocket: (() => void) | undefined;
+      let releaseResume: (() => void) | undefined;
+      const a = await openUser(browser, undefined, true, async (page) => {
+        await page.routeWebSocket(/\/ws$/u, (webSocket) => {
+          const server = webSocket.connectToServer();
+          dropSocket = () =>
+            webSocket.close({ code: 4000, reason: "test disconnect" });
+          webSocket.onMessage((message) => server.send(message));
+          server.onMessage((message) => {
+            if (
+              typeof message === "string" &&
+              JSON.parse(message).type === "call_resumed"
+            )
+              releaseResume = () => webSocket.send(message);
+            else webSocket.send(message);
+          });
+        });
+      });
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, undefined, true);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+      await a.page.getByTestId("call-button").click();
+      await panel(b.page).getByTestId("call-accept").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+
+      expect(dropSocket).toBeDefined();
+      dropSocket!();
+      const reconnecting = panel(a.page).getByTestId("call-reconnecting");
+      await expect(reconnecting).toHaveText(strings.en.callStatusReconnecting);
+      await expect
+        .poll(() => Boolean(releaseResume), { timeout: 10_000 })
+        .toBe(true);
+      await expect(panel(a.page).getByTestId("call-active")).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active")).toBeVisible();
+      releaseResume!();
+      await expect(reconnecting).toHaveCount(0);
+      await panel(a.page).getByTestId("call-hangup").click();
+      await expect(panel(b.page).getByTestId("call-ended")).toBeVisible();
+    });
+
+    test("page reload leaves the other caller within five seconds", async ({
+      browser,
+    }) => {
+      const a = await openUser(browser, undefined, true);
+      const alice = await createAccount(a.page);
+      const b = await openUser(browser, undefined, true);
+      const bob = await createAccount(b.page);
+      await mutualChat(a, b, alice, bob);
+      await a.page.getByTestId("call-button").click();
+      await panel(b.page).getByTestId("call-accept").click();
+      await expect(panel(a.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await expect(panel(b.page).getByTestId("call-active"), {
+        timeout: 30_000,
+      }).toBeVisible();
+      await a.page.reload();
+      await expect(panel(b.page).getByTestId("call-ended"), {
+        timeout: 5_000,
+      }).toBeVisible();
     });
   });
 });

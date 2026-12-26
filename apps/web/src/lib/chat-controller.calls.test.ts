@@ -54,10 +54,13 @@ class TestSocket extends EventTarget {
     return this.sent.map((x) => JSON.parse(x) as Record<string, unknown>);
   }
 }
-function makeController(callMedia?: {
-  getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
-  createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
-}) {
+function makeController(
+  callMedia?: {
+    getUserMedia?: (c: MediaStreamConstraints) => Promise<MediaStream>;
+    createPeerConnection?: (config: RTCConfiguration) => RTCPeerConnection;
+  },
+  pageWindow?: Pick<Window, "addEventListener" | "removeEventListener">,
+) {
   const socket = new TestSocket();
   const keyCalls: string[] = [];
   const controller = new ChatController(alice, aliceId, session, {
@@ -69,6 +72,7 @@ function makeController(callMedia?: {
     },
     socketFactory: () => socket,
     callMedia,
+    pageWindow,
   });
   return { controller, socket, keyCalls };
 }
@@ -603,6 +607,52 @@ describe("ChatController calls", () => {
       reason: "connection_lost",
     });
     f.controller.stop();
+  });
+  it("sends call_leave on pagehide and stop, but not without a running call", async () => {
+    const pageWindow = new EventTarget();
+    const f = makeController(
+      undefined,
+      pageWindow as unknown as Pick<
+        Window,
+        "addEventListener" | "removeEventListener"
+      >,
+    );
+    f.controller.start();
+    await authenticate(f.socket);
+    await f.controller.calls.start(bobId);
+    pageWindow.dispatchEvent(new Event("pagehide"));
+    expect(
+      f.socket.decoded().some((frame) => frame.type === "call_leave"),
+    ).toBe(true);
+    expect(f.controller.calls.getState()).toMatchObject({
+      phase: "ended",
+      reason: "connection_lost",
+    });
+    f.controller.stop();
+
+    const noCallWindow = new EventTarget();
+    const noCall = makeController(
+      undefined,
+      noCallWindow as unknown as Pick<
+        Window,
+        "addEventListener" | "removeEventListener"
+      >,
+    );
+    noCall.controller.start();
+    await authenticate(noCall.socket);
+    noCall.controller.stop();
+    expect(
+      noCall.socket.decoded().some((frame) => frame.type === "call_leave"),
+    ).toBe(false);
+
+    const duringCall = makeController();
+    duringCall.controller.start();
+    await authenticate(duringCall.socket);
+    await duringCall.controller.calls.start(bobId);
+    duringCall.controller.stop();
+    expect(
+      duringCall.socket.decoded().some((frame) => frame.type === "call_leave"),
+    ).toBe(true);
   });
   it("does not send a call frame while the socket is not authenticated", async () => {
     const f = makeController();

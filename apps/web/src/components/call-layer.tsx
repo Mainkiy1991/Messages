@@ -245,6 +245,9 @@ export function CallLayer({
           remoteVideoActive={remoteVideoActive}
           cameraEnabled={cameraEnabled}
           accepting={accepting}
+          reconnecting={
+            callState.phase === "active" && callState.reconnecting === true
+          }
           remoteVideoRef={remoteVideoRef}
           localVideoRef={localVideoRef}
           onMinimize={() => setMinimized(true)}
