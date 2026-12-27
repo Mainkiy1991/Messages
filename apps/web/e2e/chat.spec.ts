@@ -749,6 +749,31 @@ test.describe("real browser chat", () => {
     await expect(page.getByTestId("chat-search-count")).toHaveText("2 of 2");
     await page.getByRole("button", { name: "Close search" }).click();
     await expect(page.getByTestId("search-match")).toHaveCount(0);
+
+    const searchableRow = page
+      .getByTestId("message-row")
+      .filter({ hasText: "needle in the middle" });
+    await page.getByTestId("chat-menu").click();
+    await page.getByTestId("chat-menu-search").click();
+    await page.getByTestId("chat-search-input").fill("needle");
+    await page.getByTestId("chat-search-input").press("Enter");
+    await searchableRow.getByTestId("message").click();
+    await page.getByTestId("message-menu-select").click();
+    await expect(page.getByTestId("selection-bar")).toBeVisible();
+    await expect(page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await page.getByTestId("selection-close").click();
+
+    await page.getByTestId("chat-menu").click();
+    await page.getByTestId("chat-menu-search").click();
+    await page.getByTestId("chat-search-input").fill("needle");
+    await page.getByTestId("chat-search-input").press("Enter");
+    await searchableRow.getByTestId("message").click();
+    await page.getByTestId("message-menu-reply").click();
+    await expect(page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await expect(page.getByTestId("reply-banner")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId("reply-banner")).toHaveCount(0);
+    await expect(page.getByTestId("chat-header-name")).toBeVisible();
   });
 
   test("copies the full peer ID from the chat menu", async ({ browser }) => {

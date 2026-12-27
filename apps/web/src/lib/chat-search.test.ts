@@ -3,6 +3,8 @@ import {
   findChatMatches,
   nextSearchIndex,
   normalizeSearchText,
+  runChatSearchLoad,
+  shouldShowSearchContinue,
   splitTextWithSearchMatches,
   shouldContinueSearchLoad,
 } from "./chat-search.js";
@@ -88,6 +90,199 @@ describe("chat search", () => {
       { loaded: 10 },
     ])
       expect(shouldContinueSearchLoad({ ...base, ...change })).toBe(false);
+  });
+
+  it("automatic loading stops at 500 but reports older history available", async () => {
+    let chat = {
+      messages: Array.from({ length: 490 }, (_, index) =>
+        message(`m${index}`, "no result"),
+      ),
+      hasMore: true,
+    };
+    const result = await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => {
+        chat = {
+          ...chat,
+          messages: [
+            ...Array.from({ length: 10 }, (_, index) =>
+              message(`older-${index}`, "no result"),
+            ),
+            ...chat.messages,
+          ],
+        };
+      },
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => 0,
+      applyMatches: () => undefined,
+      mode: "automatic",
+    });
+    expect(result.pages).toBe(1);
+    expect(result.canContinue).toBe(true);
+  });
+
+  it("continuation loads up to ten pages even after 500 messages", async () => {
+    let chat = {
+      messages: Array.from({ length: 500 }, (_, index) =>
+        message(`m${index}`, "no result"),
+      ),
+      hasMore: true,
+    };
+    let calls = 0;
+    const result = await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => {
+        calls += 1;
+        chat = {
+          ...chat,
+          messages: [message(`older-${calls}`, "no result"), ...chat.messages],
+        };
+      },
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => 0,
+      applyMatches: () => undefined,
+      mode: "continue",
+    });
+    expect(calls).toBe(10);
+    expect(result.pages).toBe(10);
+    expect(result.canContinue).toBe(true);
+  });
+
+  it("shows the continue action for an empty result when older pages remain", () => {
+    expect(
+      shouldShowSearchContinue({
+        hasMore: true,
+        loading: false,
+        cleared: false,
+        validQuery: true,
+        result: "empty",
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowSearchContinue({
+        hasMore: true,
+        loading: false,
+        cleared: false,
+        validQuery: true,
+        result: "pending",
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowSearchContinue({
+        hasMore: true,
+        loading: false,
+        cleared: false,
+        validQuery: false,
+        result: "empty",
+      }),
+    ).toBe(false);
+  });
+
+  it("uses the latest word after a page request is already in flight", async () => {
+    let query = "first";
+    let resolvePage: (() => void) | undefined;
+    let chat = { messages: [message("new", "no hit")], hasMore: true };
+    const applied: Array<{ query: string; goToFirst: boolean }> = [];
+    const loading = runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: () =>
+        new Promise<void>((resolve) => {
+          resolvePage = resolve;
+        }),
+      isCurrent: () => true,
+      getQuery: () => query,
+      getCurrentMatchCount: () => 0,
+      applyMatches: (nextQuery, _matches, goToFirst) =>
+        applied.push({ query: nextQuery, goToFirst }),
+      mode: "automatic",
+    });
+    await Promise.resolve();
+    query = "second";
+    chat = {
+      messages: [message("old", "second hit"), ...chat.messages],
+      hasMore: false,
+    };
+    resolvePage?.();
+    await loading;
+    expect(applied).toEqual([{ query: "second", goToFirst: true }]);
+  });
+
+  it("moves to the first newly found match only once across pages", async () => {
+    let page = 0;
+    let chat = { messages: [message("new", "none")], hasMore: true };
+    let currentCount = 0;
+    const navigation: boolean[] = [];
+    await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => {
+        page += 1;
+        chat = {
+          messages: [
+            message(`old-${page}`, page === 1 ? "needle" : "needle again"),
+            ...chat.messages,
+          ],
+          hasMore: page < 3,
+        };
+      },
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => currentCount,
+      applyMatches: (_query, matches, goToFirst) => {
+        currentCount = matches.length;
+        navigation.push(goToFirst);
+      },
+      mode: "continue",
+    });
+    expect(navigation).toEqual([true, false, false]);
+  });
+
+  it("stops after the active search or chat changes during a page request", async () => {
+    let current = true;
+    let applied = 0;
+    const result = await runChatSearchLoad({
+      getChat: () => ({ messages: [message("new", "none")], hasMore: true }),
+      loadPage: async () => {
+        current = false;
+      },
+      isCurrent: () => current,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => 0,
+      applyMatches: () => {
+        applied += 1;
+      },
+      mode: "continue",
+    });
+    expect(result.stopped).toBe("closed");
+    expect(applied).toBe(0);
+  });
+
+  it("stops stalled history and reports a load error", async () => {
+    const chat = { messages: [message("old", "none")], hasMore: true };
+    const stalled = await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => undefined,
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => 0,
+      applyMatches: () => undefined,
+      mode: "continue",
+    });
+    expect(stalled.stopped).toBe("stalled");
+    const failed = await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => {
+        throw new Error("offline");
+      },
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      getCurrentMatchCount: () => 0,
+      applyMatches: () => undefined,
+      mode: "continue",
+    });
+    expect(failed.failed).toBe(true);
+    expect(failed.stopped).toBe("history");
   });
 
   it("finds one match spanning the linkified text boundary", () => {

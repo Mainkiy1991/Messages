@@ -137,8 +137,9 @@ import {
   findChatMatches,
   normalizeSearchText,
   nextSearchIndex,
+  runChatSearchLoad,
+  shouldShowSearchContinue,
   splitTextWithSearchMatches,
-  shouldContinueSearchLoad,
   type SearchMatch,
 } from "./lib/chat-search.js";
 import "./style.css";
@@ -280,7 +281,6 @@ function App({ onLock }: { onLock: () => void }) {
   const [chatSearchMatches, setChatSearchMatches] = useState<SearchMatch[]>([]);
   const [chatSearchIndex, setChatSearchIndex] = useState(0);
   const [chatSearchStatus, setChatSearchStatus] = useState("");
-  const [chatSearchError, setChatSearchError] = useState(false);
   const [newChatFabHidden, setNewChatFabHidden] = useState(false);
   const newChatFabAnchorRef = useRef(0);
   const [chatState, setChatState] = useState<ChatControllerState>({
@@ -371,9 +371,19 @@ function App({ onLock }: { onLock: () => void }) {
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const chatSearchOpenRef = useRef(false);
-  const chatSearchRunRef = useRef(0);
   const chatSearchLoadingRef = useRef(false);
-  const chatSearchEffectTermRef = useRef("");
+  const chatSearchLoadingSessionRef = useRef(0);
+  const chatSearchSessionRef = useRef(0);
+  const chatSearchQueryRef = useRef("");
+  const chatSearchMatchesRef = useRef<SearchMatch[]>([]);
+  const chatSearchMatchesTermRef = useRef("");
+  const chatSearchIndexRef = useRef(0);
+  const chatSearchPendingLoadRef = useRef<{
+    session: number;
+    peerId: string;
+    mode: "automatic" | "continue";
+  } | null>(null);
+  const chatSearchSeenMessageIdsRef = useRef(new Set<string>());
   const chatSearchEnterRef = useRef<() => void>(() => undefined);
   const chatSearchPeerRef = useRef(chatState.activePeer);
   const highlightedMessageRef = useRef<HTMLElement | null>(null);
@@ -440,6 +450,7 @@ function App({ onLock }: { onLock: () => void }) {
   const forwardBusyRef = useRef(false);
   const pendingSelectRef = useRef<ChatMessage | null>(null);
   const pendingBarRef = useRef(false);
+  const pendingChatSearchTransitionRef = useRef<(() => void) | null>(null);
   const deleteRequestRef = useRef(0);
   const messageLongPressHandlersRef = useRef(
     new Map<string, LongPressHandlers>(),
@@ -542,33 +553,56 @@ function App({ onLock }: { onLock: () => void }) {
       const pendingSelect = pendingSelectRef.current;
       pendingSelectRef.current = null;
       if (pendingSelect) {
-        if (chatSearchWindow.isOpen()) chatSearchWindow.close();
-        selectionWindow.open();
-        setSelectionMode(true);
-        setSelectionTextReady(selectionTextReadyOnEnter("menu"));
-        setSelectedIds([pendingSelect.id]);
+        const enterSelection = () => {
+          selectionWindow.open();
+          setSelectionMode(true);
+          setSelectionTextReady(selectionTextReadyOnEnter("menu"));
+          setSelectedIds([pendingSelect.id]);
+        };
+        if (chatSearchWindow.isOpen()) {
+          pendingChatSearchTransitionRef.current = enterSelection;
+          closeChatSearch();
+        } else enterSelection();
         return;
       }
       if (!pendingBarRef.current) return;
       pendingBarRef.current = false;
-      composerBarWindow.open();
+      if (chatSearchWindow.isOpen()) {
+        pendingChatSearchTransitionRef.current = () => composerBarWindow.open();
+        closeChatSearch();
+      } else composerBarWindow.open();
     },
   });
   const chatSearchWindow = useHistoryWindow({
     key: "chatSearch",
     stepBack: () => false,
     onClosed: () => {
-      chatSearchRunRef.current += 1;
+      chatSearchSessionRef.current += 1;
+      chatSearchPendingLoadRef.current = null;
       chatSearchOpenRef.current = false;
+      chatSearchQueryRef.current = "";
+      chatSearchMatchesRef.current = [];
+      chatSearchMatchesTermRef.current = "";
+      chatSearchIndexRef.current = 0;
       setChatSearchOpen(false);
       setChatSearchValue("");
       setChatSearchTerm("");
       setChatSearchMatches([]);
       setChatSearchIndex(0);
       setChatSearchStatus("");
-      setChatSearchError(false);
+      const pendingTransition = pendingChatSearchTransitionRef.current;
+      pendingChatSearchTransitionRef.current = null;
+      pendingTransition?.();
     },
   });
+
+  function closeChatSearch() {
+    if (!chatSearchWindow.isOpen() || chatSearchWindow.isClosing()) return;
+    chatSearchOpenRef.current = false;
+    chatSearchSessionRef.current += 1;
+    chatSearchPendingLoadRef.current = null;
+    chatSearchWindow.close();
+  }
 
   useEffect(() => {
     newChatViewRef.current = newChatView;
@@ -606,6 +640,11 @@ function App({ onLock }: { onLock: () => void }) {
 
   function openComposerBar() {
     if (composerBarWindow.isOpen()) return;
+    if (chatSearchWindow.isOpen()) {
+      pendingChatSearchTransitionRef.current = () => openComposerBar();
+      closeChatSearch();
+      return;
+    }
     if (messageMenuWindow.isClosing() || selectionWindow.isClosing()) {
       pendingBarRef.current = true;
       return;
@@ -1382,9 +1421,27 @@ function App({ onLock }: { onLock: () => void }) {
   const activeChat = chats.find((chat) => chat.peerId === activePeer);
   const activeMessages = activeChat?.messages ?? [];
   const displayMessages = collapseDeletedMessages(activeMessages);
+  const chatSearchResultState =
+    chatSearchStatus === t.searchEmpty
+      ? "empty"
+      : chatSearchStatus === t.searchLoadFailed
+        ? "failed"
+        : chatSearchMatches.length
+          ? "found"
+          : "pending";
+  const showChatSearchContinue = shouldShowSearchContinue({
+    hasMore: activeChat?.hasMore === true,
+    loading: chatSearchLoadingRef.current || chatSearchStatus === t.searching,
+    cleared: isClearedChat(activeChat),
+    validQuery:
+      Array.from(chatSearchTerm.trim()).length >= 2 &&
+      chatSearchStatus !== t.searchMinimum,
+    result: chatSearchResultState,
+  });
   function scrollToChatSearchMatch(index: number, matches = chatSearchMatches) {
     const match = matches[index];
     if (!match) return;
+    chatSearchIndexRef.current = index;
     setChatSearchIndex(index);
     requestAnimationFrame(() => {
       const marks = messageListRef.current?.querySelectorAll<HTMLElement>(
@@ -1405,6 +1462,32 @@ function App({ onLock }: { onLock: () => void }) {
         }
       }
     });
+  }
+  function applyChatSearchMatches(
+    query: string,
+    matches: SearchMatch[],
+    goToFirst: boolean,
+  ) {
+    const normalizedQuery = normalizeSearchText(query.trim());
+    const previous =
+      chatSearchMatchesTermRef.current === normalizedQuery
+        ? chatSearchMatchesRef.current
+        : [];
+    const current = previous[chatSearchIndexRef.current];
+    const preservedIndex = current
+      ? matches.findIndex(
+          (match) =>
+            match.messageId === current.messageId &&
+            match.start === current.start,
+        )
+      : -1;
+    const nextIndex = goToFirst ? 0 : preservedIndex >= 0 ? preservedIndex : 0;
+    chatSearchMatchesRef.current = matches;
+    chatSearchMatchesTermRef.current = normalizedQuery;
+    chatSearchIndexRef.current = nextIndex;
+    setChatSearchMatches(matches);
+    setChatSearchIndex(nextIndex);
+    if (goToFirst && matches.length) scrollToChatSearchMatch(0, matches);
   }
   async function preserveMessageListPosition(load: () => Promise<void>) {
     const list = messageListRef.current;
@@ -1446,168 +1529,121 @@ function App({ onLock }: { onLock: () => void }) {
     }
   }
   async function loadOlderForSearch(
-    term = chatSearchTerm,
-    continueExisting = false,
+    mode: "automatic" | "continue" = "automatic",
   ) {
-    if (!chatSearchOpenRef.current || !term || chatSearchLoadingRef.current)
-      return;
-    chatSearchLoadingRef.current = true;
+    if (!chatSearchOpenRef.current || !chatSearchQueryRef.current) return;
     const peerId = activePeer;
-    if (!peerId || isClearedChat(activeChat)) {
-      chatSearchLoadingRef.current = false;
+    const session = chatSearchSessionRef.current;
+    if (!peerId || isClearedChat(activeChat)) return;
+    if (chatSearchLoadingRef.current) {
+      if (session !== chatSearchLoadingSessionRef.current)
+        chatSearchPendingLoadRef.current = { session, peerId, mode };
       return;
     }
-    const run = continueExisting
-      ? chatSearchRunRef.current
-      : ++chatSearchRunRef.current;
+    chatSearchLoadingRef.current = true;
+    chatSearchLoadingSessionRef.current = session;
     setChatSearchStatus(t.searching);
-    setChatSearchError(false);
-    let loaded = 0;
-    let failure = false;
-    while (loaded < 10) {
-      if (
-        run !== chatSearchRunRef.current ||
-        !chatSearchOpenRef.current ||
-        chatSearchPeerRef.current !== peerId
-      ) {
-        chatSearchLoadingRef.current = false;
-        return;
-      }
-      const chat = chatStateRef.current.chats.find(
-        (item) => item.peerId === peerId,
-      );
-      if (
-        !chat ||
-        !chat.hasMore ||
-        isClearedChat(chat) ||
-        chat.messages.length >= 500
-      )
-        break;
-      const oldOldestId = chat.messages[0]?.id;
-      await preserveMessageListPosition(async () => {
-        await controllerRef.current?.loadHistory(peerId);
-      }).catch(() => {
-        failure = true;
-      });
-      if (failure) break;
-      loaded += 1;
-      const updated = chatStateRef.current.chats.find(
-        (item) => item.peerId === peerId,
-      );
-      if (!updated) {
-        chatSearchLoadingRef.current = false;
-        return;
-      }
-      const matches = findChatMatches(updated.messages, term);
-      setChatSearchMatches(matches);
-      if (matches.length && chatSearchMatches.length === 0) {
-        requestAnimationFrame(() => {
-          const mark = Array.from(
-            messageListRef.current?.querySelectorAll<HTMLElement>(
-              '[data-testid="search-match"]',
-            ) ?? [],
-          ).find(
-            (item) =>
-              item.dataset.messageId === matches[0]!.messageId &&
-              item.dataset.matchStart === String(matches[0]!.start),
+    try {
+      const result = await runChatSearchLoad({
+        getChat: () => {
+          const chat = chatStateRef.current.chats.find(
+            (item) => item.peerId === peerId,
           );
-          mark?.scrollIntoView({ block: "center" });
-        });
-      }
-      if (updated.historyLoadFailed) {
-        failure = true;
-        break;
-      }
+          return chat
+            ? {
+                messages: chat.messages,
+                hasMore: chat.hasMore,
+                cleared: isClearedChat(chat),
+                historyLoadFailed: chat.historyLoadFailed,
+              }
+            : undefined;
+        },
+        loadPage: () =>
+          preserveMessageListPosition(async () => {
+            await controllerRef.current?.loadHistory(peerId);
+          }),
+        isCurrent: () =>
+          chatSearchOpenRef.current &&
+          session === chatSearchSessionRef.current &&
+          peerId === chatSearchPeerRef.current &&
+          peerId === chatStateRef.current.activePeer,
+        getQuery: () => chatSearchQueryRef.current,
+        getCurrentMatchCount: (query) =>
+          chatSearchMatchesTermRef.current === normalizeSearchText(query.trim())
+            ? chatSearchMatchesRef.current.length
+            : 0,
+        applyMatches: (query, matches, goToFirst) =>
+          applyChatSearchMatches(query, matches, goToFirst),
+        mode,
+      });
       if (
-        !shouldContinueSearchLoad({
-          open: chatSearchOpenRef.current,
-          sameChat: chatSearchPeerRef.current === peerId,
-          hasMore: updated.hasMore === true,
-          cleared: isClearedChat(updated),
-          oldOldestId,
-          newOldestId: updated.messages[0]?.id,
-          loaded,
-        }) ||
-        updated.messages.length >= 500
+        session !== chatSearchSessionRef.current ||
+        !chatSearchOpenRef.current
       )
-        break;
-    }
-    const finalChat = chatStateRef.current.chats.find(
-      (item) => item.peerId === peerId,
-    );
-    if (run !== chatSearchRunRef.current || !chatSearchOpenRef.current) {
+        return;
+      const hasMatches =
+        chatSearchMatchesTermRef.current ===
+          normalizeSearchText(chatSearchQueryRef.current.trim()) &&
+        chatSearchMatchesRef.current.length > 0;
+      setChatSearchStatus(
+        result.failed ? t.searchLoadFailed : hasMatches ? "" : t.searchEmpty,
+      );
+    } finally {
       chatSearchLoadingRef.current = false;
-      return;
+      const pending = chatSearchPendingLoadRef.current;
+      chatSearchPendingLoadRef.current = null;
+      if (
+        pending &&
+        pending.session === chatSearchSessionRef.current &&
+        pending.peerId === chatStateRef.current.activePeer &&
+        chatSearchOpenRef.current
+      )
+        void loadOlderForSearch(pending.mode);
     }
-    const finalMatches = finalChat
-      ? findChatMatches(finalChat.messages, term)
-      : [];
-    setChatSearchMatches(finalMatches);
-    setChatSearchStatus(
-      failure
-        ? t.searchLoadFailed
-        : finalMatches.length === 0
-          ? t.searchEmpty
-          : finalChat?.hasMore &&
-              (finalChat.messages.length >= 500 || loaded >= 10)
-            ? "continue"
-            : "",
-    );
-    setChatSearchError(failure);
-    chatSearchLoadingRef.current = false;
   }
   function runChatSearch() {
     if (!chatSearchOpenRef.current) return;
     const term = chatSearchValue.trim();
     if (Array.from(term).length < 2) {
       setChatSearchStatus(t.searchMinimum);
-      setChatSearchError(true);
       return;
     }
     const repeated =
-      normalizeSearchText(term) === normalizeSearchText(chatSearchTerm);
+      normalizeSearchText(term) ===
+      normalizeSearchText(chatSearchQueryRef.current);
     if (!repeated) {
       const matches = findChatMatches(activeMessages, term);
+      chatSearchQueryRef.current = term;
+      applyChatSearchMatches(term, matches, false);
       setChatSearchTerm(term);
-      setChatSearchMatches(matches);
-      setChatSearchIndex(0);
-      setChatSearchStatus(matches.length ? "" : t.searchEmpty);
-      setChatSearchError(false);
+      setChatSearchStatus(
+        chatSearchLoadingRef.current
+          ? t.searching
+          : matches.length
+            ? ""
+            : t.searchEmpty,
+      );
       if (matches.length) scrollToChatSearchMatch(0, matches);
-    } else if (chatSearchMatches.length) {
+    } else if (chatSearchMatchesRef.current.length) {
       const next = nextSearchIndex(
-        chatSearchIndex,
-        chatSearchMatches.length,
+        chatSearchIndexRef.current,
+        chatSearchMatchesRef.current.length,
         1,
       );
-      if (next !== chatSearchIndex) scrollToChatSearchMatch(next);
+      if (next !== chatSearchIndexRef.current) scrollToChatSearchMatch(next);
     }
-    void loadOlderForSearch(term);
+    void loadOlderForSearch("automatic");
   }
   chatSearchEnterRef.current = runChatSearch;
   useEffect(() => {
-    if (chatSearchEffectTermRef.current !== chatSearchTerm) {
-      chatSearchEffectTermRef.current = chatSearchTerm;
-      return;
-    }
     if (!chatSearchTerm || !chatSearchOpen) return;
-    const before = chatSearchMatches[chatSearchIndex];
     const next = findChatMatches(activeMessages, chatSearchTerm);
-    setChatSearchMatches(next);
-    const preservedIndex = before
-      ? next.findIndex(
-          (match) =>
-            match.messageId === before.messageId &&
-            match.start === before.start,
-        )
-      : -1;
-    if (preservedIndex >= 0) setChatSearchIndex(preservedIndex);
-    else if (next.length) setChatSearchIndex(0);
+    applyChatSearchMatches(chatSearchTerm, next, false);
   }, [activeMessages, chatSearchTerm, chatSearchOpen]);
   useEffect(() => {
     if (chatSearchPeerRef.current === activePeer) return;
     chatSearchPeerRef.current = activePeer;
-    if (chatSearchWindow.isOpen()) chatSearchWindow.close();
+    if (chatSearchWindow.isOpen()) closeChatSearch();
   }, [activePeer]);
   const selectionActionState = selectionActions(activeMessages, selectedIds, {
     userId,
@@ -1643,11 +1679,16 @@ function App({ onLock }: { onLock: () => void }) {
       return;
     const message = activeMessages.find((item) => item.id === messageId);
     if (!message || !isSelectable(message)) return;
-    if (chatSearchWindow.isOpen()) chatSearchWindow.close();
-    selectionWindow.open();
-    setSelectionMode(true);
-    setSelectionTextReady(selectionTextReadyOnEnter("long-press"));
-    setSelectedIds([messageId]);
+    const enterSelection = () => {
+      selectionWindow.open();
+      setSelectionMode(true);
+      setSelectionTextReady(selectionTextReadyOnEnter("long-press"));
+      setSelectedIds([messageId]);
+    };
+    if (chatSearchWindow.isOpen()) {
+      pendingChatSearchTransitionRef.current = enterSelection;
+      closeChatSearch();
+    } else enterSelection();
   };
   const confirmationIsSavedChat = chatConfirmation?.peerId === userId;
   function clearHoverReveal() {
@@ -1745,15 +1786,16 @@ function App({ onLock }: { onLock: () => void }) {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
-      chatSearchWindow.close();
+      if (forwardWindow.isOpen()) forwardWindow.close();
+      else if (messageMenuWindow.isOpen()) messageMenuWindow.close();
+      else closeChatSearch();
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
     return () =>
       window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [chatSearchOpen]);
   useEffect(() => {
-    if (screen !== "home" && chatSearchWindow.isOpen())
-      chatSearchWindow.close();
+    if (screen !== "home" && chatSearchWindow.isOpen()) closeChatSearch();
   }, [screen]);
   useEffect(() => {
     const state = window.history.state as {
@@ -2036,6 +2078,9 @@ function App({ onLock }: { onLock: () => void }) {
     if (!list) return;
     if (previousPeerRef.current !== activePeer) {
       previousPeerRef.current = activePeer;
+      chatSearchSeenMessageIdsRef.current = new Set(
+        activeMessages.map((message) => message.id),
+      );
       const nextTop = list.scrollHeight;
       if (list.scrollTop !== nextTop)
         floatingDayProgrammaticScrollRef.current = {
@@ -2048,7 +2093,28 @@ function App({ onLock }: { onLock: () => void }) {
         list.scrollHeight - list.scrollTop - list.clientHeight;
       return;
     }
-    if (chatSearchOpenRef.current) return;
+    if (chatSearchOpenRef.current) {
+      const addedMessages = activeMessages.filter(
+        (message) => !chatSearchSeenMessageIdsRef.current.has(message.id),
+      );
+      chatSearchSeenMessageIdsRef.current = new Set(
+        activeMessages.map((message) => message.id),
+      );
+      if (
+        !preserveScrollRef.current &&
+        addedMessages.some((message) => message.direction === "out")
+      ) {
+        const nextTop = list.scrollHeight;
+        list.scrollTop = nextTop;
+        wasNearBottomRef.current = true;
+        distanceFromBottomRef.current =
+          list.scrollHeight - list.scrollTop - list.clientHeight;
+      }
+      return;
+    }
+    chatSearchSeenMessageIdsRef.current = new Set(
+      activeMessages.map((message) => message.id),
+    );
     if (preserveScrollRef.current) return;
     if (wasNearBottomRef.current) {
       const nextTop = list.scrollHeight;
@@ -3942,15 +4008,20 @@ function App({ onLock }: { onLock: () => void }) {
                               onClick={() => {
                                 setChatMenuOpen(false);
                                 chatSearchWindow.open();
+                                chatSearchSessionRef.current += 1;
                                 chatSearchPeerRef.current = activePeer;
                                 chatSearchOpenRef.current = true;
+                                chatSearchQueryRef.current = "";
+                                chatSearchMatchesRef.current = [];
+                                chatSearchMatchesTermRef.current = "";
+                                chatSearchIndexRef.current = 0;
+                                chatSearchPendingLoadRef.current = null;
                                 setChatSearchOpen(true);
                                 setChatSearchValue("");
                                 setChatSearchTerm("");
                                 setChatSearchMatches([]);
                                 setChatSearchIndex(0);
                                 setChatSearchStatus("");
-                                setChatSearchError(false);
                               }}
                             >
                               {t.searchChat}
@@ -4054,14 +4125,13 @@ function App({ onLock }: { onLock: () => void }) {
                                   chatSearchIndex + 1,
                                   chatSearchMatches.length,
                                 )
-                              : chatSearchStatus === "continue"
-                                ? t.searchEarlier
-                                : chatSearchStatus
-                          }
-                          status={
-                            chatSearchStatus === t.searching
-                              ? chatSearchStatus
                               : ""
+                          }
+                          status={chatSearchStatus}
+                          statusIsError={
+                            chatSearchStatus === t.searchMinimum ||
+                            chatSearchStatus === t.searchEmpty ||
+                            chatSearchStatus === t.searchLoadFailed
                           }
                           canEarlier={
                             chatSearchMatches.length > 0 &&
@@ -4086,7 +4156,7 @@ function App({ onLock }: { onLock: () => void }) {
                               ),
                             )
                           }
-                          onClose={() => chatSearchWindow.close()}
+                          onClose={closeChatSearch}
                           labels={{
                             query: t.searchPlaceholder,
                             earlier: t.searchEarlierLabel,
@@ -4094,24 +4164,15 @@ function App({ onLock }: { onLock: () => void }) {
                             close: t.searchClose,
                           }}
                         />
-                        {(chatSearchStatus === "continue" ||
-                          chatSearchError) && (
+                        {showChatSearchContinue && (
                           <button
                             className="secondary chat-search-continue"
                             data-testid="chat-search-continue"
-                            onClick={() =>
-                              void loadOlderForSearch(chatSearchTerm, true)
-                            }
+                            onClick={() => void loadOlderForSearch("continue")}
                           >
                             {t.searchEarlier}
                           </button>
                         )}
-                        {chatSearchError &&
-                          chatSearchStatus === t.searchLoadFailed && (
-                            <p className="error chat-search-error" role="alert">
-                              {t.searchLoadFailed}
-                            </p>
-                          )}
                       </>
                     )}
                     {idCopyPeer === activePeer && idCopyStatus === "failed" && (

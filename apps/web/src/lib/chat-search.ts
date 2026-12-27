@@ -12,6 +12,135 @@ export type SearchSegment = {
   match?: SearchMatch;
 };
 
+export type SearchLoadChat = {
+  messages: readonly ChatMessage[];
+  hasMore?: boolean;
+  cleared?: boolean;
+  historyLoadFailed?: boolean;
+};
+
+export type SearchLoadResult = {
+  pages: number;
+  canContinue: boolean;
+  failed: boolean;
+  stopped:
+    "closed" | "unavailable" | "limit" | "history" | "stalled" | "complete";
+};
+
+export function shouldShowSearchContinue(input: {
+  hasMore: boolean;
+  loading: boolean;
+  cleared: boolean;
+  validQuery: boolean;
+  result: "pending" | "found" | "empty" | "failed";
+}): boolean {
+  return (
+    input.hasMore &&
+    !input.loading &&
+    !input.cleared &&
+    input.validQuery &&
+    input.result !== "pending"
+  );
+}
+
+export async function runChatSearchLoad(input: {
+  getChat: () => SearchLoadChat | undefined;
+  loadPage: () => Promise<void>;
+  isCurrent: () => boolean;
+  getQuery: () => string;
+  getCurrentMatchCount: (query: string) => number;
+  applyMatches: (
+    query: string,
+    matches: SearchMatch[],
+    goToFirst: boolean,
+  ) => void;
+  mode: "automatic" | "continue";
+  maxPages?: number;
+}): Promise<SearchLoadResult> {
+  const maxPages = input.maxPages ?? 10;
+  const maxMessages = input.mode === "automatic" ? 500 : undefined;
+  let pages = 0;
+  let failed = false;
+  let stopped: SearchLoadResult["stopped"] = "complete";
+  const visited = new Set<string>();
+  while (pages < maxPages) {
+    if (!input.isCurrent()) {
+      stopped = "closed";
+      break;
+    }
+    const chat = input.getChat();
+    if (!chat || chat.cleared || !chat.hasMore) {
+      stopped = "unavailable";
+      break;
+    }
+    if (maxMessages !== undefined && chat.messages.length >= maxMessages) {
+      stopped = "limit";
+      break;
+    }
+    const oldOldestId = chat.messages[0]?.id;
+    try {
+      await input.loadPage();
+    } catch {
+      failed = true;
+      stopped = "history";
+      break;
+    }
+    pages += 1;
+    if (!input.isCurrent()) {
+      stopped = "closed";
+      break;
+    }
+    const updated = input.getChat();
+    if (!updated) {
+      stopped = "unavailable";
+      break;
+    }
+    if (updated.cleared) {
+      stopped = "unavailable";
+      break;
+    }
+    const query = input.getQuery();
+    const matches = findChatMatches(updated.messages, query);
+    const normalizedQuery = normalizeSearchText(query.trim());
+    const goToFirst =
+      matches.length > 0 &&
+      input.getCurrentMatchCount(query) === 0 &&
+      !visited.has(normalizedQuery);
+    input.applyMatches(query, matches, goToFirst);
+    if (goToFirst) visited.add(normalizedQuery);
+    if (updated.historyLoadFailed) {
+      failed = true;
+      stopped = "history";
+      break;
+    }
+    if (
+      !shouldContinueSearchLoad({
+        open: input.isCurrent(),
+        sameChat: input.isCurrent(),
+        hasMore: updated.hasMore === true,
+        cleared: Boolean(updated.cleared),
+        oldOldestId,
+        newOldestId: updated.messages[0]?.id,
+        loaded: pages,
+        limit: maxPages,
+      })
+    ) {
+      stopped =
+        oldOldestId === updated.messages[0]?.id ? "stalled" : "complete";
+      break;
+    }
+  }
+  const finalChat = input.getChat();
+  return {
+    pages,
+    canContinue: Boolean(
+      input.isCurrent() && finalChat?.hasMore && !finalChat.cleared,
+    ),
+    failed,
+    stopped: pages >= maxPages && stopped === "complete" ? "limit" : stopped,
+  };
+}
+
 export function normalizeSearchText(value: string): string {
   return Array.from(value, (character) => {
     const lower = character.toLowerCase();
