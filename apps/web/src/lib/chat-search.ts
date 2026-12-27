@@ -48,7 +48,7 @@ export async function runChatSearchLoad(input: {
   loadPage: () => Promise<void>;
   isCurrent: () => boolean;
   getQuery: () => string;
-  getCurrentMatchCount: (query: string) => number;
+  hasNavigatedToFirst: (query: string) => boolean;
   applyMatches: (
     query: string,
     matches: SearchMatch[],
@@ -104,7 +104,7 @@ export async function runChatSearchLoad(input: {
     const normalizedQuery = normalizeSearchText(query.trim());
     const goToFirst =
       matches.length > 0 &&
-      input.getCurrentMatchCount(query) === 0 &&
+      !input.hasNavigatedToFirst(query) &&
       !visited.has(normalizedQuery);
     input.applyMatches(query, matches, goToFirst);
     if (goToFirst) visited.add(normalizedQuery);
@@ -139,6 +139,17 @@ export async function runChatSearchLoad(input: {
     failed,
     stopped: pages >= maxPages && stopped === "complete" ? "limit" : stopped,
   };
+}
+
+export function repeatSearchEnter(
+  index: number,
+  total: number,
+  onNavigate: (index: number) => void,
+): number {
+  if (total <= 0) return index;
+  const current = nextSearchIndex(index, total, 1);
+  onNavigate(current);
+  return current;
 }
 
 export function normalizeSearchText(value: string): string {

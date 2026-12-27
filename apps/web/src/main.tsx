@@ -137,6 +137,7 @@ import {
   findChatMatches,
   normalizeSearchText,
   nextSearchIndex,
+  repeatSearchEnter,
   runChatSearchLoad,
   shouldShowSearchContinue,
   splitTextWithSearchMatches,
@@ -377,6 +378,7 @@ function App({ onLock }: { onLock: () => void }) {
   const chatSearchQueryRef = useRef("");
   const chatSearchMatchesRef = useRef<SearchMatch[]>([]);
   const chatSearchMatchesTermRef = useRef("");
+  const chatSearchNavigatedTermsRef = useRef(new Set<string>());
   const chatSearchIndexRef = useRef(0);
   const chatSearchPendingLoadRef = useRef<{
     session: number;
@@ -583,6 +585,7 @@ function App({ onLock }: { onLock: () => void }) {
       chatSearchQueryRef.current = "";
       chatSearchMatchesRef.current = [];
       chatSearchMatchesTermRef.current = "";
+      chatSearchNavigatedTermsRef.current.clear();
       chatSearchIndexRef.current = 0;
       setChatSearchOpen(false);
       setChatSearchValue("");
@@ -1441,6 +1444,11 @@ function App({ onLock }: { onLock: () => void }) {
   function scrollToChatSearchMatch(index: number, matches = chatSearchMatches) {
     const match = matches[index];
     if (!match) return;
+    const normalizedQuery = normalizeSearchText(
+      chatSearchQueryRef.current.trim(),
+    );
+    if (normalizedQuery)
+      chatSearchNavigatedTermsRef.current.add(normalizedQuery);
     chatSearchIndexRef.current = index;
     setChatSearchIndex(index);
     requestAnimationFrame(() => {
@@ -1568,10 +1576,10 @@ function App({ onLock }: { onLock: () => void }) {
           peerId === chatSearchPeerRef.current &&
           peerId === chatStateRef.current.activePeer,
         getQuery: () => chatSearchQueryRef.current,
-        getCurrentMatchCount: (query) =>
-          chatSearchMatchesTermRef.current === normalizeSearchText(query.trim())
-            ? chatSearchMatchesRef.current.length
-            : 0,
+        hasNavigatedToFirst: (query) =>
+          chatSearchNavigatedTermsRef.current.has(
+            normalizeSearchText(query.trim()),
+          ),
         applyMatches: (query, matches, goToFirst) =>
           applyChatSearchMatches(query, matches, goToFirst),
         mode,
@@ -1613,6 +1621,7 @@ function App({ onLock }: { onLock: () => void }) {
       normalizeSearchText(chatSearchQueryRef.current);
     if (!repeated) {
       const matches = findChatMatches(activeMessages, term);
+      chatSearchNavigatedTermsRef.current.clear();
       chatSearchQueryRef.current = term;
       applyChatSearchMatches(term, matches, false);
       setChatSearchTerm(term);
@@ -1625,12 +1634,11 @@ function App({ onLock }: { onLock: () => void }) {
       );
       if (matches.length) scrollToChatSearchMatch(0, matches);
     } else if (chatSearchMatchesRef.current.length) {
-      const next = nextSearchIndex(
+      repeatSearchEnter(
         chatSearchIndexRef.current,
         chatSearchMatchesRef.current.length,
-        1,
+        (index) => scrollToChatSearchMatch(index),
       );
-      if (next !== chatSearchIndexRef.current) scrollToChatSearchMatch(next);
     }
     void loadOlderForSearch("automatic");
   }
@@ -4014,6 +4022,7 @@ function App({ onLock }: { onLock: () => void }) {
                                 chatSearchQueryRef.current = "";
                                 chatSearchMatchesRef.current = [];
                                 chatSearchMatchesTermRef.current = "";
+                                chatSearchNavigatedTermsRef.current.clear();
                                 chatSearchIndexRef.current = 0;
                                 chatSearchPendingLoadRef.current = null;
                                 setChatSearchOpen(true);

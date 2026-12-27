@@ -4,6 +4,7 @@ import {
   nextSearchIndex,
   normalizeSearchText,
   runChatSearchLoad,
+  repeatSearchEnter,
   shouldShowSearchContinue,
   splitTextWithSearchMatches,
   shouldContinueSearchLoad,
@@ -114,7 +115,7 @@ describe("chat search", () => {
       },
       isCurrent: () => true,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: () => undefined,
       mode: "automatic",
     });
@@ -141,7 +142,7 @@ describe("chat search", () => {
       },
       isCurrent: () => true,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: () => undefined,
       mode: "continue",
     });
@@ -193,7 +194,7 @@ describe("chat search", () => {
         }),
       isCurrent: () => true,
       getQuery: () => query,
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: (nextQuery, _matches, goToFirst) =>
         applied.push({ query: nextQuery, goToFirst }),
       mode: "automatic",
@@ -212,7 +213,7 @@ describe("chat search", () => {
   it("moves to the first newly found match only once across pages", async () => {
     let page = 0;
     let chat = { messages: [message("new", "none")], hasMore: true };
-    let currentCount = 0;
+    let navigated = false;
     const navigation: boolean[] = [];
     await runChatSearchLoad({
       getChat: () => chat,
@@ -228,14 +229,49 @@ describe("chat search", () => {
       },
       isCurrent: () => true,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => currentCount,
-      applyMatches: (_query, matches, goToFirst) => {
-        currentCount = matches.length;
+      hasNavigatedToFirst: () => navigated,
+      applyMatches: (_query, _matches, goToFirst) => {
         navigation.push(goToFirst);
+        if (goToFirst) navigated = true;
       },
       mode: "continue",
     });
     expect(navigation).toEqual([true, false, false]);
+  });
+
+  it("navigates once when another path applied matches first", async () => {
+    let page = 0;
+    let chat = {
+      messages: [message("new", "needle already visible")],
+      hasMore: true,
+    };
+    let navigated = false;
+    const navigation: boolean[] = [];
+    await runChatSearchLoad({
+      getChat: () => chat,
+      loadPage: async () => {
+        page += 1;
+        chat = {
+          messages: [message(`old-${page}`, "needle older"), ...chat.messages],
+          hasMore: page < 2,
+        };
+      },
+      isCurrent: () => true,
+      getQuery: () => "needle",
+      hasNavigatedToFirst: () => navigated,
+      applyMatches: (_query, _matches, goToFirst) => {
+        navigation.push(goToFirst);
+        if (goToFirst) navigated = true;
+      },
+      mode: "continue",
+    });
+    expect(navigation).toEqual([true, false]);
+  });
+
+  it("re-centers the current match on repeated Enter at the edge", () => {
+    const visited: number[] = [];
+    expect(repeatSearchEnter(0, 1, (index) => visited.push(index))).toBe(0);
+    expect(visited).toEqual([0]);
   });
 
   it("stops after the active search or chat changes during a page request", async () => {
@@ -248,7 +284,7 @@ describe("chat search", () => {
       },
       isCurrent: () => current,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: () => {
         applied += 1;
       },
@@ -265,7 +301,7 @@ describe("chat search", () => {
       loadPage: async () => undefined,
       isCurrent: () => true,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: () => undefined,
       mode: "continue",
     });
@@ -277,7 +313,7 @@ describe("chat search", () => {
       },
       isCurrent: () => true,
       getQuery: () => "needle",
-      getCurrentMatchCount: () => 0,
+      hasNavigatedToFirst: () => false,
       applyMatches: () => undefined,
       mode: "continue",
     });

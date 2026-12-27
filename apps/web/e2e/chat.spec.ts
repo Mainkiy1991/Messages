@@ -649,6 +649,7 @@ test.describe("real browser chat", () => {
   test("chat controls and long message fit a 360px viewport", async ({
     browser,
   }) => {
+    test.setTimeout(180_000);
     const user = await openUser(browser);
     const { page } = user;
     await createAccount(page);
@@ -774,6 +775,45 @@ test.describe("real browser chat", () => {
     await page.goBack();
     await expect(page.getByTestId("reply-banner")).toHaveCount(0);
     await expect(page.getByTestId("chat-header-name")).toBeVisible();
+
+    const uniqueWord = "search98bviewport";
+    await send(page, uniqueWord);
+    await expect(
+      page.locator('[data-testid="message"][data-direction="out"]').filter({
+        hasText: uniqueWord,
+      }),
+    ).toHaveAttribute("data-status", /^(sent|delivered|read)$/u);
+    for (let index = 0; index < 55; index += 1) {
+      const text = `after search message ${index}`;
+      await send(page, text);
+      await expect(
+        page.locator('[data-testid="message"][data-direction="out"]').filter({
+          hasText: text,
+        }),
+      ).toHaveAttribute("data-status", /^(sent|delivered|read)$/u);
+    }
+    await page.reload();
+    await expect(page.getByTestId("connection-status")).toHaveAttribute(
+      "data-state",
+      "connected",
+    );
+    await chatWith(page, bob.id).click();
+    await expect(page.getByTestId("chat-header-name")).toContainText(
+      bob.id.slice(-10),
+    );
+    await page.getByTestId("chat-menu").click();
+    await page.getByTestId("chat-menu-search").click();
+    const viewportSearchInput = page.getByTestId("chat-search-input");
+    await viewportSearchInput.fill(uniqueWord);
+    await viewportSearchInput.press("Enter");
+    await expect(page.getByTestId("chat-search-count")).toHaveText("1 of 1");
+    const viewportMatch = page.getByTestId("search-match");
+    await expect(viewportMatch).toBeInViewport();
+    await page.locator(".message-list").evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+    });
+    await viewportSearchInput.press("Enter");
+    await expect(viewportMatch).toBeInViewport();
   });
 
   test("copies the full peer ID from the chat menu", async ({ browser }) => {
