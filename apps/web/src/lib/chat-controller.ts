@@ -1401,6 +1401,24 @@ export class ChatController {
     await request;
   }
 
+  async loadHistoryForSearch(peerId: string): Promise<void> {
+    const chat = this.state.chats.find((item) => item.peerId === peerId);
+    if (!chat || isClearedChat(chat)) return;
+    if (chat.historyStale) await this.loadMissedHistory(peerId);
+    const updated = this.state.chats.find((item) => item.peerId === peerId);
+    if (updated && updated.hasMore !== false)
+      await this.loadHistory(peerId, { silent: true });
+  }
+
+  openSearchResult(peerId: string): void {
+    if (
+      this.state.chats.some(
+        (chat) => chat.peerId === peerId && !isClearedChat(chat),
+      )
+    )
+      this.update({ activePeer: peerId, error: "" });
+  }
+
   private loadMissedHistory(peerId: string): Promise<void> {
     const pending = this.historyCatchupRequests.get(peerId);
     if (pending) return pending;

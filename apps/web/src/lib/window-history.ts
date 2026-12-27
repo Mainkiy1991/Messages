@@ -25,7 +25,8 @@ type HistoryWindowOptions = {
     | "forward"
     | "selection"
     | "composerBar"
-    | "chatSearch";
+    | "chatSearch"
+    | "globalSearch";
   stepBack: () => boolean;
   onClosed: () => void;
 };
