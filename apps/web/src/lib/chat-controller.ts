@@ -1331,6 +1331,7 @@ export class ChatController {
       if (this.stopped) return;
       if (resource === "conversations" && this.conversationsLoaded)
         void this.refreshHistoryHeads();
+      else if (this.accountDataLoading) this.retryAccountDataAfterLoad = true;
       else void this.loadAccountData();
     }, delay);
     this.accountDataRetryTimers.set(resource, timer);

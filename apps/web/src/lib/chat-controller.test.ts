@@ -9009,6 +9009,55 @@ describe("account loading watchdog", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(reads).toBe(stoppedReads);
   });
+
+  it("retries failed conversations after an in-flight contacts load", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", {});
+    let finishContacts!: (value: { version: string; blob: null }) => void;
+    const getConversations = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(0, "network_timeout"))
+      .mockResolvedValue({
+        conversations: [
+          { peerId: bobId, lastSeq: "0", lastCreatedAt: future() },
+        ],
+      });
+    const getContacts = vi.fn(
+      () =>
+        new Promise<{ version: string; blob: null }>((resolve) => {
+          finishContacts = resolve;
+        }),
+    );
+    const controller = new ChatController(alice, aliceId, session("token"), {
+      outbox: {
+        list: async () => [],
+        put: async () => undefined,
+        remove: async () => undefined,
+        clear: async () => undefined,
+      },
+      getConversations,
+      getContacts,
+    });
+    controller.start();
+    const internals = controller as unknown as {
+      connection: { handlers: { onState(state: "connected"): void } };
+    };
+    internals.connection.handlers.onState("connected");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getContacts).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getConversations).toHaveBeenCalledTimes(1);
+    finishContacts({ version: "0", blob: null });
+    await vi.runAllTicks();
+    await vi.waitFor(() => {
+      expect(getConversations).toHaveBeenCalledTimes(2);
+      expect(
+        controller.getSnapshot().chats.some((chat) => chat.peerId === bobId),
+      ).toBe(true);
+    });
+    expect(getContacts).toHaveBeenCalledTimes(1);
+    controller.stop();
+  });
 });
 
 it("unpauses sending when flushing a stalled outbox times out", async () => {
