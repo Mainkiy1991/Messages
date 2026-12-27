@@ -797,6 +797,7 @@ test.describe("real browser chat", () => {
       "data-state",
       "connected",
     );
+    await page.getByTestId("mobile-back").click();
     await chatWith(page, bob.id).click();
     await expect(page.getByTestId("chat-header-name")).toContainText(
       bob.id.slice(-10),
