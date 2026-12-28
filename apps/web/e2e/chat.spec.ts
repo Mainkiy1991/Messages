@@ -971,8 +971,11 @@ test.describe("real browser chat", () => {
     await a.page.getByTestId("chat-menu-search").click();
     await a.page.getByTestId("chat-search-input").fill("missing phrase");
     await a.page.getByTestId("chat-search-input").press("Enter");
+    const carolRequestsBeforeRelease = carolHistoryRequests;
     releaseHistory();
-    await expect.poll(() => carolHistoryRequests).toBeGreaterThanOrEqual(2);
+    await expect
+      .poll(() => carolHistoryRequests)
+      .toBeGreaterThan(carolRequestsBeforeRelease);
   });
 
   test("clears the empty search status when a matching message arrives", async ({
@@ -980,9 +983,10 @@ test.describe("real browser chat", () => {
   }) => {
     const a = await openUser(browser);
     const b = await openUser(browser);
-    await createAccount(a.page);
+    const alice = await createAccount(a.page);
     const bob = await createAccount(b.page);
     await openChat(a.page, bob.id);
+    await openChat(b.page, alice.id);
     await send(b.page, "ordinary incoming message");
     await expect(
       a.page.locator(".message-list [data-testid=message]"),
