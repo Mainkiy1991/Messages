@@ -1123,3 +1123,132 @@ describe("websocket visibility reporting", () => {
     ]);
   });
 });
+
+describe("websocket reconnect visibility", () => {
+  function makeConnection(
+    initial: DocumentVisibilityState = "visible",
+    random = 0.5,
+  ) {
+    vi.useFakeTimers();
+    const keys = deriveKeys(
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    );
+    const sockets: FakeSocket[] = [];
+    const doc = new EventTarget() as Document;
+    let visibilityState = initial;
+    Object.defineProperty(doc, "visibilityState", {
+      get: () => visibilityState,
+    });
+    const delays: number[] = [];
+    const connection = new ChatConnection(
+      keys,
+      {
+        token: "a".repeat(43),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        userId: userIdFromPublicKey(keys.identity.publicKey),
+      },
+      { onState: vi.fn(), onFrame: vi.fn() },
+      {
+        socketFactory: () => {
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket;
+        },
+        random: () => random,
+        setTimer: ((callback: TimerHandler, delay?: number) => {
+          delays.push(Number(delay ?? 0));
+          return setTimeout(callback, delay);
+        }) as typeof setTimeout,
+        document: doc,
+      },
+    );
+    return {
+      connection,
+      doc,
+      sockets,
+      delays,
+      setVisibility(value: DocumentVisibilityState) {
+        visibilityState = value;
+      },
+    };
+  }
+
+  async function drainConnect() {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it("caps visible ordinary retries at five seconds after many failures", async () => {
+    const { connection, sockets, delays } = makeConnection("visible", 0.999);
+    connection.start();
+    await drainConnect();
+    for (let attempt = 0; attempt < 7; attempt++) {
+      sockets.at(-1)!.closeWithCode(1006);
+      const delay = delays.at(-1)!;
+      if (attempt >= 3) expect(delay).toBeLessThanOrEqual(6_000);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+    expect(sockets).toHaveLength(8);
+    connection.stop();
+    vi.useRealTimers();
+  });
+
+  it("keeps hidden ordinary retries growing to thirty seconds", async () => {
+    const { connection, sockets, delays } = makeConnection("hidden");
+    connection.start();
+    await drainConnect();
+    for (let attempt = 0; attempt < 6; attempt++) {
+      sockets.at(-1)!.closeWithCode(1006);
+      await vi.advanceTimersByTimeAsync(delays.at(-1)!);
+    }
+    expect(delays.slice(-6)).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, 30_000,
+    ]);
+    connection.stop();
+    vi.useRealTimers();
+  });
+
+  it("reconnects immediately when visibility returns during ordinary backoff", async () => {
+    const { connection, doc, sockets, delays, setVisibility } =
+      makeConnection("hidden");
+    connection.start();
+    await drainConnect();
+    sockets[0]!.closeWithCode(1006);
+    expect(delays.at(-1)).toBe(1_000);
+    setVisibility("visible");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await drainConnect();
+    expect(sockets).toHaveLength(2);
+    connection.stop();
+    vi.useRealTimers();
+  });
+
+  it("does not shorten a protected 4429 retry when visibility returns", async () => {
+    const { connection, doc, sockets, setVisibility } =
+      makeConnection("hidden");
+    connection.start();
+    await drainConnect();
+    sockets[0]!.closeWithCode(4429);
+    setVisibility("visible");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(sockets).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+    connection.stop();
+    vi.useRealTimers();
+  });
+
+  it("removes its visibility listener on stop", async () => {
+    const { connection, doc, sockets, setVisibility } =
+      makeConnection("hidden");
+    connection.start();
+    await drainConnect();
+    sockets[0]!.closeWithCode(1006);
+    connection.stop();
+    setVisibility("visible");
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sockets).toHaveLength(1);
+    vi.useRealTimers();
+  });
+});
