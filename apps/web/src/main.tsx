@@ -384,7 +384,6 @@ function App({ onLock }: { onLock: () => void }) {
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const chatSearchOpenRef = useRef(false);
-  const chatSearchFromGlobalRef = useRef(false);
   const globalSearchOpenChatSearchRef = useRef(false);
   const globalSearchSessionRef = useRef(0);
   const globalSearchOpenRef = useRef(false);
@@ -580,7 +579,7 @@ function App({ onLock }: { onLock: () => void }) {
           setSelectionTextReady(selectionTextReadyOnEnter("menu"));
           setSelectedIds([pendingSelect.id]);
         };
-        if (chatSearchWindow.isOpen() && !chatSearchFromGlobalRef.current) {
+        if (chatSearchWindow.isOpen()) {
           pendingChatSearchTransitionRef.current = enterSelection;
           closeChatSearch();
         } else enterSelection();
@@ -588,7 +587,7 @@ function App({ onLock }: { onLock: () => void }) {
       }
       if (!pendingBarRef.current) return;
       pendingBarRef.current = false;
-      if (chatSearchWindow.isOpen() && !chatSearchFromGlobalRef.current) {
+      if (chatSearchWindow.isOpen()) {
         pendingChatSearchTransitionRef.current = () => composerBarWindow.open();
         closeChatSearch();
       } else composerBarWindow.open();
@@ -601,7 +600,6 @@ function App({ onLock }: { onLock: () => void }) {
       chatSearchSessionRef.current += 1;
       chatSearchPendingLoadRef.current = null;
       chatSearchOpenRef.current = false;
-      chatSearchFromGlobalRef.current = false;
       globalSearchTargetRef.current = null;
       chatSearchQueryRef.current = "";
       chatSearchMatchesRef.current = [];
@@ -709,7 +707,6 @@ function App({ onLock }: { onLock: () => void }) {
     const term = globalSearchValue.trim();
     globalSearchTargetRef.current = result.message.id;
     chatSearchOpenRef.current = true;
-    chatSearchFromGlobalRef.current = true;
     chatSearchPeerRef.current = result.peerId;
     chatSearchQueryRef.current = term;
     chatSearchNavigatedTermsRef.current.clear();
@@ -768,7 +765,7 @@ function App({ onLock }: { onLock: () => void }) {
 
   function openComposerBar() {
     if (composerBarWindow.isOpen()) return;
-    if (chatSearchWindow.isOpen() && !chatSearchFromGlobalRef.current) {
+    if (chatSearchWindow.isOpen()) {
       pendingChatSearchTransitionRef.current = () => openComposerBar();
       closeChatSearch();
       return;
@@ -1826,7 +1823,7 @@ function App({ onLock }: { onLock: () => void }) {
       setSelectionTextReady(selectionTextReadyOnEnter("long-press"));
       setSelectedIds([messageId]);
     };
-    if (chatSearchWindow.isOpen() && !chatSearchFromGlobalRef.current) {
+    if (chatSearchWindow.isOpen()) {
       pendingChatSearchTransitionRef.current = enterSelection;
       closeChatSearch();
     } else enterSelection();
@@ -4203,7 +4200,6 @@ function App({ onLock }: { onLock: () => void }) {
                               data-testid="chat-menu-search"
                               onClick={() => {
                                 setChatMenuOpen(false);
-                                chatSearchFromGlobalRef.current = false;
                                 chatSearchWindow.open();
                                 chatSearchSessionRef.current += 1;
                                 chatSearchPeerRef.current = activePeer;

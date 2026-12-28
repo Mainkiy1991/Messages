@@ -410,7 +410,12 @@ test.describe("real browser chat", () => {
     await expect(
       selectedMessage.locator('[data-testid="search-match"].search-current'),
     ).toHaveText("needle");
+    await selectedMessage.getByTestId("message").click();
+    await central.page.getByTestId("message-menu-reply").click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await expect(central.page.getByTestId("reply-banner")).toBeVisible();
     await central.page.goBack();
+    await expect(central.page.getByTestId("reply-banner")).toHaveCount(0);
     await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
     await expect(central.page.locator(".conversation-head")).toBeVisible();
     await central.page.goBack();
@@ -429,6 +434,15 @@ test.describe("real browser chat", () => {
     await results.filter({ hasText: "Other chat needle result" }).click();
     await expect(central.page.getByTestId("chat-search-bar")).toBeVisible();
     await central.page.getByRole("button", { name: "Close search" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await central.page.getByRole("button", { name: "Cancel" }).click();
+    await expect(central.page.getByTestId("global-search-result")).toHaveCount(
+      0,
+    );
+    await chatWith(central.page, firstAccount.id).click();
+    await expect(central.page.locator(".conversation-head")).toContainText(
+      firstAccount.id.slice(-10),
+    );
     await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
   });
 
