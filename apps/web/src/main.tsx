@@ -405,6 +405,9 @@ function App({ onLock }: { onLock: () => void }) {
   } | null>(null);
   const chatSearchSeenMessageIdsRef = useRef(new Set<string>());
   const chatSearchEnterRef = useRef<() => void>(() => undefined);
+  const chatSearchLoadOlderRef = useRef<
+    (mode?: "automatic" | "continue") => Promise<void>
+  >(async () => undefined);
   const chatSearchPeerRef = useRef(chatState.activePeer);
   const highlightedMessageRef = useRef<HTMLElement | null>(null);
   const messageHighlightTimerRef = useRef<number | null>(null);
@@ -1728,9 +1731,10 @@ function App({ onLock }: { onLock: () => void }) {
         pending.peerId === chatStateRef.current.activePeer &&
         chatSearchOpenRef.current
       )
-        void loadOlderForSearch(pending.mode);
+        void chatSearchLoadOlderRef.current(pending.mode);
     }
   }
+  chatSearchLoadOlderRef.current = loadOlderForSearch;
   function runChatSearch() {
     if (!chatSearchOpenRef.current) return;
     const term = chatSearchValue.trim();
@@ -1769,6 +1773,8 @@ function App({ onLock }: { onLock: () => void }) {
     if (!chatSearchTerm || !chatSearchOpen) return;
     const next = findChatMatches(activeMessages, chatSearchTerm);
     applyChatSearchMatches(chatSearchTerm, next, false);
+    if (next.length && chatSearchStatus === t.searchEmpty)
+      setChatSearchStatus("");
     const target = globalSearchTargetRef.current;
     const targetIndex = target
       ? next.findIndex((match) => match.messageId === target)
@@ -1777,7 +1783,7 @@ function App({ onLock }: { onLock: () => void }) {
       globalSearchTargetRef.current = null;
       scrollToChatSearchMatch(targetIndex, next);
     }
-  }, [activeMessages, chatSearchTerm, chatSearchOpen]);
+  }, [activeMessages, chatSearchTerm, chatSearchOpen, chatSearchStatus, t]);
   useEffect(() => {
     if (chatSearchPeerRef.current === activePeer) return;
     chatSearchPeerRef.current = activePeer;
