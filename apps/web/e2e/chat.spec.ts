@@ -916,6 +916,89 @@ test.describe("real browser chat", () => {
     });
   });
 
+  test("starts the queued chat search load for the newly active chat", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const c = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    const carol = await createAccount(c.page);
+    await openChat(a.page, bob.id);
+    for (let index = 0; index < 55; index++)
+      await send(a.page, `Bob history ${index}`);
+    await openChat(a.page, carol.id);
+    for (let index = 0; index < 55; index++)
+      await send(a.page, `Carol history ${index}`);
+    await a.page.reload();
+    await expect(a.page.getByTestId("connection-status")).toHaveAttribute(
+      "data-state",
+      "connected",
+    );
+    await chatWith(a.page, bob.id).click();
+    await expect(
+      a.page.locator(".message-list [data-testid=message]"),
+    ).toHaveCount(50);
+
+    let releaseHistory!: () => void;
+    const historyBlocked = new Promise<void>((resolve) => {
+      releaseHistory = resolve;
+    });
+    let historyStarted!: () => void;
+    const historyStartedPromise = new Promise<void>((resolve) => {
+      historyStarted = resolve;
+    });
+    let carolHistoryRequests = 0;
+    await a.page.route(`**/history/${bob.id}*`, async (route) => {
+      historyStarted();
+      await historyBlocked;
+      await route.continue();
+    });
+    await a.page.route(`**/history/${carol.id}*`, async (route) => {
+      carolHistoryRequests += 1;
+      await route.continue();
+    });
+
+    await a.page.getByTestId("chat-menu").click();
+    await a.page.getByTestId("chat-menu-search").click();
+    const search = a.page.getByTestId("chat-search-input");
+    await search.fill("missing phrase");
+    await search.press("Enter");
+    await historyStartedPromise;
+    await chatWith(a.page, carol.id).click();
+    await a.page.getByTestId("chat-menu").click();
+    await a.page.getByTestId("chat-menu-search").click();
+    await a.page.getByTestId("chat-search-input").fill("missing phrase");
+    await a.page.getByTestId("chat-search-input").press("Enter");
+    releaseHistory();
+    await expect.poll(() => carolHistoryRequests).toBeGreaterThanOrEqual(2);
+  });
+
+  test("clears the empty search status when a matching message arrives", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    await openChat(a.page, bob.id);
+    await send(b.page, "ordinary incoming message");
+    await expect(
+      a.page.locator(".message-list [data-testid=message]"),
+    ).toHaveCount(1);
+    await a.page.getByTestId("chat-menu").click();
+    await a.page.getByTestId("chat-menu-search").click();
+    await a.page.getByTestId("chat-search-input").fill("arrives later");
+    await a.page.getByTestId("chat-search-input").press("Enter");
+    await expect(a.page.getByTestId("chat-search-status")).toHaveText(
+      "No results found",
+    );
+    await send(b.page, "The phrase arrives later");
+    await expect(a.page.getByTestId("search-match")).toHaveCount(1);
+    await expect(a.page.getByTestId("chat-search-status")).toHaveCount(0);
+  });
+
   test("shows the full peer ID manually when clipboard copying fails on mobile", async ({
     browser,
   }) => {
