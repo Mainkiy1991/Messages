@@ -269,6 +269,9 @@ export const strings = {
     searchLater: "Позже",
     searchClose: "Закрыть поиск",
     searchLoadFailed: "Не удалось загрузить старые сообщения",
+    globalSearchPlaceholder: "Поиск по чатам",
+    globalSearchEarlier: "Искать раньше",
+    globalSearchPartial: "Часть чатов не проверена",
     savedHint:
       "Заметки для себя. Они хранятся зашифрованными и доступны на всех ваших устройствах.",
     userNotFound: "Пользователь не найден — он должен хотя бы раз войти.",
@@ -655,6 +658,9 @@ export const strings = {
     searchLater: "Later",
     searchClose: "Close search",
     searchLoadFailed: "Could not load older messages",
+    globalSearchPlaceholder: "Search chats",
+    globalSearchEarlier: "Search earlier",
+    globalSearchPartial: "Some chats were not checked",
     savedHint:
       "Notes to yourself. They are stored encrypted and available on all your devices.",
     userNotFound: "User not found. They need to sign in at least once.",
@@ -1044,6 +1050,9 @@ export const strings = {
     searchLater: "Пізніше",
     searchClose: "Закрити пошук",
     searchLoadFailed: "Не вдалося завантажити старі повідомлення",
+    globalSearchPlaceholder: "Пошук по чатах",
+    globalSearchEarlier: "Шукати раніше",
+    globalSearchPartial: "Частину чатів не перевірено",
     savedHint:
       "Нотатки для себе. Вони зберігаються зашифрованими й доступні на всіх ваших пристроях.",
     userNotFound:

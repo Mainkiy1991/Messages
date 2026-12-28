@@ -372,6 +372,80 @@ function startsWithText(text: string): RegExp {
 }
 
 test.describe("real browser chat", () => {
+  test("global search opens the selected message and browser back restores results on mobile", async ({
+    browser,
+  }) => {
+    const central = await openUser(browser);
+    const first = await openUser(browser);
+    const second = await openUser(browser);
+    const centralAccount = await createAccount(central.page);
+    const firstAccount = await createAccount(first.page);
+    const secondAccount = await createAccount(second.page);
+    await openChat(first.page, centralAccount.id);
+    await send(first.page, "Earlier needle target");
+    for (let index = 0; index < 30; index += 1)
+      await send(first.page, `Intermediate message ${index}`);
+    await send(first.page, "Later needle result");
+    await openChat(second.page, centralAccount.id);
+    await send(second.page, "Other chat needle result");
+    await expect(chatWith(central.page, firstAccount.id)).toBeVisible();
+    await expect(chatWith(central.page, secondAccount.id)).toBeVisible();
+    await central.page.setViewportSize({ width: 390, height: 844 });
+    await central.page
+      .getByRole("textbox", { name: "Search chats" })
+      .fill("needle");
+    await central.page
+      .getByRole("textbox", { name: "Search chats" })
+      .press("Enter");
+    const results = central.page.getByTestId("global-search-result");
+    await expect(results).toHaveCount(3);
+    await results.filter({ hasText: "Earlier needle target" }).click();
+    await expect(central.page.locator(".conversation-head")).toContainText(
+      firstAccount.id.slice(-10),
+    );
+    const selectedMessage = central.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Earlier needle target" });
+    await expect(selectedMessage).toBeInViewport();
+    await expect(
+      selectedMessage.locator('[data-testid="search-match"].search-current'),
+    ).toHaveText("needle");
+    await selectedMessage.getByTestId("message").click();
+    await central.page.getByTestId("message-menu-reply").click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await expect(central.page.getByTestId("reply-banner")).toBeVisible();
+    await central.page.goBack();
+    await expect(central.page.getByTestId("reply-banner")).toHaveCount(0);
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await expect(central.page.locator(".conversation-head")).toBeVisible();
+    await central.page.goBack();
+    await expect(central.page.getByTestId("global-search-panel")).toBeVisible();
+    await expect(central.page.getByTestId("global-search-result")).toHaveCount(
+      3,
+    );
+    await results.filter({ hasText: "Earlier needle target" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toBeVisible();
+    await central.page.getByRole("button", { name: "Close search" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await central.page.setViewportSize({ width: 1280, height: 900 });
+    await expect(
+      chatWith(central.page, firstAccount.id).getByTestId("unread-count"),
+    ).toHaveCount(0);
+    await results.filter({ hasText: "Other chat needle result" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toBeVisible();
+    await central.page.getByRole("button", { name: "Close search" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await central.page.getByRole("button", { name: "Cancel" }).click();
+    await expect(central.page.getByTestId("global-search-result")).toHaveCount(
+      0,
+    );
+    await chatWith(central.page, firstAccount.id).click();
+    await expect(central.page.locator(".conversation-head")).toContainText(
+      firstAccount.id.slice(-10),
+    );
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+  });
+
   test("seed phrase numbers and words fit their cells at mobile widths", async ({
     browser,
   }) => {

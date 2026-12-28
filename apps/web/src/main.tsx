@@ -95,6 +95,7 @@ import { DevicesPanel } from "./components/devices-panel.js";
 import { MyProfileView } from "./components/my-profile-screen.js";
 import { SingleLineField } from "./components/single-line-field.js";
 import { ChatSearchBar } from "./components/chat-search-bar.js";
+import { GlobalSearchPanel } from "./components/global-search-panel.js";
 import {
   ContactsScreen,
   type ContactsInitialView,
@@ -143,6 +144,10 @@ import {
   splitTextWithSearchMatches,
   type SearchMatch,
 } from "./lib/chat-search.js";
+import {
+  runGlobalSearch,
+  type GlobalSearchResult,
+} from "./lib/global-search.js";
 import "./style.css";
 import { registerDeviceWithRetry, type SignInError } from "./lib/sign-in.js";
 import type { LogoutReason } from "./lib/api.js";
@@ -282,6 +287,13 @@ function App({ onLock }: { onLock: () => void }) {
   const [chatSearchMatches, setChatSearchMatches] = useState<SearchMatch[]>([]);
   const [chatSearchIndex, setChatSearchIndex] = useState(0);
   const [chatSearchStatus, setChatSearchStatus] = useState("");
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalSearchValue, setGlobalSearchValue] = useState("");
+  const [globalSearchResults, setGlobalSearchResults] = useState<
+    GlobalSearchResult[]
+  >([]);
+  const [globalSearchStatus, setGlobalSearchStatus] = useState("");
+  const [globalSearchCanContinue, setGlobalSearchCanContinue] = useState(false);
   const [newChatFabHidden, setNewChatFabHidden] = useState(false);
   const newChatFabAnchorRef = useRef(0);
   const [chatState, setChatState] = useState<ChatControllerState>({
@@ -372,6 +384,12 @@ function App({ onLock }: { onLock: () => void }) {
   const registrationBusyRef = useRef(false);
   const messageListRef = useRef<HTMLDivElement | null>(null);
   const chatSearchOpenRef = useRef(false);
+  const globalSearchOpenChatSearchRef = useRef(false);
+  const globalSearchSessionRef = useRef(0);
+  const globalSearchOpenRef = useRef(false);
+  const globalSearchCursorRef = useRef({ value: 0 });
+  const globalSearchResultsRef = useRef<GlobalSearchResult[]>([]);
+  const globalSearchTargetRef = useRef<string | null>(null);
   const chatSearchLoadingRef = useRef(false);
   const chatSearchLoadingSessionRef = useRef(0);
   const chatSearchSessionRef = useRef(0);
@@ -582,6 +600,7 @@ function App({ onLock }: { onLock: () => void }) {
       chatSearchSessionRef.current += 1;
       chatSearchPendingLoadRef.current = null;
       chatSearchOpenRef.current = false;
+      globalSearchTargetRef.current = null;
       chatSearchQueryRef.current = "";
       chatSearchMatchesRef.current = [];
       chatSearchMatchesTermRef.current = "";
@@ -598,6 +617,109 @@ function App({ onLock }: { onLock: () => void }) {
       pendingTransition?.();
     },
   });
+  const globalSearchWindow = useHistoryWindow({
+    key: "globalSearch",
+    stepBack: () => false,
+    onClosed: () => {
+      globalSearchSessionRef.current += 1;
+      globalSearchOpenRef.current = false;
+      setGlobalSearchOpen(false);
+      setGlobalSearchValue("");
+      setGlobalSearchResults([]);
+      globalSearchResultsRef.current = [];
+      setGlobalSearchStatus("");
+      setGlobalSearchCanContinue(false);
+    },
+  });
+
+  function closeGlobalSearch() {
+    if (!globalSearchWindow.isOpen() || globalSearchWindow.isClosing()) return;
+    globalSearchSessionRef.current += 1;
+    globalSearchWindow.close();
+  }
+
+  async function runGlobalSearchQuery(continueSearch = false) {
+    const query = globalSearchValue.trim();
+    if (Array.from(query).length < 2) {
+      setGlobalSearchStatus(t.searchMinimum);
+      return;
+    }
+    const session = ++globalSearchSessionRef.current;
+    globalSearchOpenRef.current = true;
+    if (!continueSearch) globalSearchResultsRef.current = [];
+    setGlobalSearchResults(globalSearchResultsRef.current);
+    setGlobalSearchStatus(t.searching);
+    const cursor = continueSearch
+      ? globalSearchCursorRef.current
+      : { value: 0 };
+    globalSearchCursorRef.current = cursor;
+    const result = await runGlobalSearch({
+      query,
+      getChats: () => chatStateRef.current.chats,
+      loadPage: (peerId) =>
+        controllerRef.current?.loadHistoryForSearch(peerId) ??
+        Promise.resolve(),
+      isCurrent: () =>
+        session === globalSearchSessionRef.current &&
+        globalSearchOpenRef.current,
+      onResults: (results) => {
+        globalSearchResultsRef.current = results;
+        setGlobalSearchResults(results);
+      },
+      cursor,
+    });
+    if (session !== globalSearchSessionRef.current) return;
+    setGlobalSearchCanContinue(result.canContinue);
+    setGlobalSearchStatus(
+      result.failed || result.canContinue
+        ? t.globalSearchPartial
+        : globalSearchResultsRef.current.length
+          ? ""
+          : t.searchEmpty,
+    );
+  }
+
+  function openGlobalSearch() {
+    globalSearchWindow.open();
+    globalSearchOpenRef.current = true;
+    setGlobalSearchOpen(true);
+  }
+
+  function changeGlobalSearchValue(value: string) {
+    globalSearchSessionRef.current += 1;
+    globalSearchResultsRef.current = [];
+    setGlobalSearchResults([]);
+    setGlobalSearchStatus("");
+    setGlobalSearchCanContinue(false);
+    setGlobalSearchValue(value);
+  }
+
+  function submitGlobalSearch() {
+    if (Array.from(globalSearchValue.trim()).length < 2) {
+      void runGlobalSearchQuery();
+      return;
+    }
+    if (!globalSearchWindow.isOpen()) openGlobalSearch();
+    void runGlobalSearchQuery();
+  }
+
+  function openGlobalSearchResult(result: GlobalSearchResult) {
+    const term = globalSearchValue.trim();
+    globalSearchTargetRef.current = result.message.id;
+    chatSearchOpenRef.current = true;
+    chatSearchPeerRef.current = result.peerId;
+    chatSearchQueryRef.current = term;
+    chatSearchNavigatedTermsRef.current.clear();
+    globalSearchOpenChatSearchRef.current = activePeer !== result.peerId;
+    controllerRef.current?.selectChat(result.peerId);
+    if (!globalSearchOpenChatSearchRef.current) chatSearchWindow.open();
+    setChatSearchOpen(true);
+    setChatSearchValue(term);
+    setChatSearchTerm(term);
+    setChatSearchMatches([result.match]);
+    setChatSearchIndex(0);
+    setChatSearchStatus("");
+  }
 
   function closeChatSearch() {
     if (!chatSearchWindow.isOpen() || chatSearchWindow.isClosing()) return;
@@ -1647,6 +1769,14 @@ function App({ onLock }: { onLock: () => void }) {
     if (!chatSearchTerm || !chatSearchOpen) return;
     const next = findChatMatches(activeMessages, chatSearchTerm);
     applyChatSearchMatches(chatSearchTerm, next, false);
+    const target = globalSearchTargetRef.current;
+    const targetIndex = target
+      ? next.findIndex((match) => match.messageId === target)
+      : -1;
+    if (targetIndex >= 0) {
+      globalSearchTargetRef.current = null;
+      scrollToChatSearchMatch(targetIndex, next);
+    }
   }, [activeMessages, chatSearchTerm, chatSearchOpen]);
   useEffect(() => {
     if (chatSearchPeerRef.current === activePeer) return;
@@ -1773,6 +1903,11 @@ function App({ onLock }: { onLock: () => void }) {
       if (forwardWindow.handlePopState(event)) return;
       if (selectionWindow.handlePopState(event)) return;
       if (messageMenuWindow.handlePopState(event)) return;
+      if (
+        (!chatStateRef.current.activePeer || globalSearchWindow.isClosing()) &&
+        globalSearchWindow.handlePopState(event)
+      )
+        return;
       if (chatSearchWindow.handlePopState(event)) return;
       if (newChatWindow.handlePopState(event)) return;
       if (contactsWindow.handlePopState(event)) return;
@@ -1803,7 +1938,20 @@ function App({ onLock }: { onLock: () => void }) {
       window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, [chatSearchOpen]);
   useEffect(() => {
-    if (screen !== "home" && chatSearchWindow.isOpen()) closeChatSearch();
+    if (screen !== "home") {
+      if (chatSearchWindow.isOpen()) closeChatSearch();
+      if (globalSearchWindow.isOpen()) {
+        globalSearchSessionRef.current += 1;
+        globalSearchWindow.reset();
+        globalSearchOpenRef.current = false;
+        globalSearchResultsRef.current = [];
+        setGlobalSearchOpen(false);
+        setGlobalSearchValue("");
+        setGlobalSearchResults([]);
+        setGlobalSearchStatus("");
+        setGlobalSearchCanContinue(false);
+      }
+    }
   }, [screen]);
   useEffect(() => {
     const state = window.history.state as {
@@ -1880,6 +2028,11 @@ function App({ onLock }: { onLock: () => void }) {
     window.history.pushState({ chat: activePeer }, "", window.location.href);
     chatHistoryRef.current = true;
   }, [activePeer, profileChatOpened, screen]);
+  useEffect(() => {
+    if (!globalSearchOpenChatSearchRef.current || !activePeer) return;
+    globalSearchOpenChatSearchRef.current = false;
+    chatSearchWindow.open();
+  }, [activePeer]);
   useEffect(() => {
     if (!activePeer) {
       setChatMenuOpen(false);
@@ -3590,160 +3743,192 @@ function App({ onLock }: { onLock: () => void }) {
                 }}
               >
                 <div data-testid="chat-list">
-                  {chats.map((chat) => {
-                    const longPress = longPressHandlersFor(chat.peerId);
-                    return (
-                      <div
-                        className={`chat-row ${revealedPeerId === chat.peerId ? "reveal" : ""} ${hoverRevealPeerId === chat.peerId ? "hover-reveal" : ""}`}
-                        data-peer-id={chat.peerId}
-                        key={chat.peerId}
-                        onPointerEnter={(event) => {
-                          if (event.pointerType !== "mouse") return;
-                          if (hoverRevealTimerRef.current !== null)
-                            window.clearTimeout(hoverRevealTimerRef.current);
-                          hoverRevealTimerRef.current = window.setTimeout(
-                            () => {
-                              setHoverRevealPeerId(chat.peerId);
-                              hoverRevealTimerRef.current = null;
-                            },
-                            CHAT_ROW_DELETE_HOVER_DELAY_MS,
-                          );
-                        }}
-                        onPointerLeave={() => {
-                          if (hoverRevealTimerRef.current !== null) {
-                            window.clearTimeout(hoverRevealTimerRef.current);
-                            hoverRevealTimerRef.current = null;
-                          }
-                          setHoverRevealPeerId((current) =>
-                            current === chat.peerId ? "" : current,
-                          );
-                        }}
-                      >
-                        <button
-                          data-testid="chat-item"
-                          data-peer-id={chat.peerId}
-                          className={`chat-list-item ${chat.peerId === activePeer ? "selected" : ""}`}
-                          onPointerDown={(event) => {
-                            chatPointerTypesRef.current.set(
-                              chat.peerId,
-                              event.pointerType,
-                            );
-                            longPress.onPointerDown(event);
-                          }}
-                          onPointerMove={longPress.onPointerMove}
-                          onPointerUp={longPress.onPointerUp}
-                          onPointerCancel={longPress.onPointerCancel}
-                          onContextMenu={(event) => {
-                            const pointerType = chatPointerTypesRef.current.get(
-                              chat.peerId,
-                            );
-                            if (
-                              pointerType === "touch" ||
-                              pointerType === "pen"
-                            )
-                              event.preventDefault();
-                          }}
-                          onClick={(event) => {
-                            if (longPress.consumeSuppressedClick()) {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              return;
-                            }
-                            setRevealedPeerId("");
-                            controllerRef.current?.selectChat(chat.peerId);
-                          }}
-                        >
-                          <span className="chat-item-copy">
-                            <strong>
-                              {chat.peerId === userId ? (
-                                t.savedMessages
-                              ) : (
-                                <>
-                                  <span
-                                    className="chat-title"
-                                    data-testid="chat-title"
-                                  >
-                                    {chatTitle(chat.peerId)?.label}
-                                  </span>
-                                </>
-                              )}
-                              {chat.peerId !== userId && (
-                                <PresenceDot
-                                  connectionState={socketState}
-                                  presence={chatState.presence[chat.peerId]}
-                                  onlineLabel={t.presenceOnline}
-                                />
-                              )}
-                            </strong>
-                            <span>
-                              {chatPreviewAfterDeletion(
-                                chat,
-                                t.messageDeleted,
-                              ) ??
-                                chatPreview(chat, {
-                                  ...t,
-                                  cleared: t.clearedChat,
-                                })}
-                            </span>
-                          </span>
-                          {chat.unreadCount > 0 && (
-                            <b
-                              className="unread-count"
-                              data-testid="unread-count"
-                            >
-                              {chat.unreadCount}
-                            </b>
-                          )}
-                          {(chat.messages.at(-1)?.createdAt ??
-                            chat.lastCreatedAt) && (
-                            <small
-                              className="chat-item-time"
-                              data-testid="chat-item-time"
-                            >
-                              {new Date(
-                                chat.messages.at(-1)?.createdAt ??
-                                  chat.lastCreatedAt!,
-                              ).toLocaleTimeString(
-                                getLanguageLocale(language),
-                                {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
+                  <GlobalSearchPanel
+                    open={globalSearchOpen}
+                    placeholder={t.globalSearchPlaceholder}
+                    closeLabel={t.cancel}
+                    earlierLabel={t.globalSearchEarlier}
+                    value={globalSearchValue}
+                    status={globalSearchStatus}
+                    canContinue={globalSearchCanContinue}
+                    results={globalSearchResults}
+                    getTitle={(peerId) =>
+                      peerId === userId
+                        ? t.savedMessages
+                        : (chatTitle(peerId)?.label ?? peerId)
+                    }
+                    formatDate={(value) =>
+                      new Date(value).toLocaleDateString(
+                        getLanguageLocale(language),
+                      )
+                    }
+                    onChange={changeGlobalSearchValue}
+                    onSubmit={submitGlobalSearch}
+                    onClose={closeGlobalSearch}
+                    onContinue={() => void runGlobalSearchQuery(true)}
+                    onPick={openGlobalSearchResult}
+                  />
+                  {!globalSearchOpen && (
+                    <>
+                      {chats.map((chat) => {
+                        const longPress = longPressHandlersFor(chat.peerId);
+                        return (
+                          <div
+                            className={`chat-row ${revealedPeerId === chat.peerId ? "reveal" : ""} ${hoverRevealPeerId === chat.peerId ? "hover-reveal" : ""}`}
+                            data-peer-id={chat.peerId}
+                            key={chat.peerId}
+                            onPointerEnter={(event) => {
+                              if (event.pointerType !== "mouse") return;
+                              if (hoverRevealTimerRef.current !== null)
+                                window.clearTimeout(
+                                  hoverRevealTimerRef.current,
+                                );
+                              hoverRevealTimerRef.current = window.setTimeout(
+                                () => {
+                                  setHoverRevealPeerId(chat.peerId);
+                                  hoverRevealTimerRef.current = null;
                                 },
-                              )}
-                            </small>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          className="chat-row-delete"
-                          data-testid="chat-row-delete"
-                          aria-label={t.deleteChatMenu}
-                          title={t.deleteChatMenu}
-                          onClick={() => {
-                            setChatError("");
-                            clearHoverReveal();
-                            setChatConfirmation({
-                              action: "erase",
-                              peerId: chat.peerId,
-                              origin: "list",
-                            });
-                          }}
-                        >
-                          <svg
-                            className="message-delete-icon"
-                            viewBox="0 0 16 16"
-                            aria-hidden="true"
-                            focusable="false"
+                                CHAT_ROW_DELETE_HOVER_DELAY_MS,
+                              );
+                            }}
+                            onPointerLeave={() => {
+                              if (hoverRevealTimerRef.current !== null) {
+                                window.clearTimeout(
+                                  hoverRevealTimerRef.current,
+                                );
+                                hoverRevealTimerRef.current = null;
+                              }
+                              setHoverRevealPeerId((current) =>
+                                current === chat.peerId ? "" : current,
+                              );
+                            }}
                           >
-                            <path
-                              d="M6.2 1h3.6l.5 1H13v1.5H3V2h2.7l.5-1ZM4.1 4.5h7.8l-.6 9.3a1.2 1.2 0 0 1-1.2 1.1H5.9a1.2 1.2 0 0 1-1.2-1.1l-.6-9.3Zm2.4 1.8v6.4h1.1V6.3H6.5Zm2.2 0v6.4h1.1V6.3H8.7Z"
-                              fill="currentColor"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    );
-                  })}
+                            <button
+                              data-testid="chat-item"
+                              data-peer-id={chat.peerId}
+                              className={`chat-list-item ${chat.peerId === activePeer ? "selected" : ""}`}
+                              onPointerDown={(event) => {
+                                chatPointerTypesRef.current.set(
+                                  chat.peerId,
+                                  event.pointerType,
+                                );
+                                longPress.onPointerDown(event);
+                              }}
+                              onPointerMove={longPress.onPointerMove}
+                              onPointerUp={longPress.onPointerUp}
+                              onPointerCancel={longPress.onPointerCancel}
+                              onContextMenu={(event) => {
+                                const pointerType =
+                                  chatPointerTypesRef.current.get(chat.peerId);
+                                if (
+                                  pointerType === "touch" ||
+                                  pointerType === "pen"
+                                )
+                                  event.preventDefault();
+                              }}
+                              onClick={(event) => {
+                                if (longPress.consumeSuppressedClick()) {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  return;
+                                }
+                                setRevealedPeerId("");
+                                controllerRef.current?.selectChat(chat.peerId);
+                              }}
+                            >
+                              <span className="chat-item-copy">
+                                <strong>
+                                  {chat.peerId === userId ? (
+                                    t.savedMessages
+                                  ) : (
+                                    <>
+                                      <span
+                                        className="chat-title"
+                                        data-testid="chat-title"
+                                      >
+                                        {chatTitle(chat.peerId)?.label}
+                                      </span>
+                                    </>
+                                  )}
+                                  {chat.peerId !== userId && (
+                                    <PresenceDot
+                                      connectionState={socketState}
+                                      presence={chatState.presence[chat.peerId]}
+                                      onlineLabel={t.presenceOnline}
+                                    />
+                                  )}
+                                </strong>
+                                <span>
+                                  {chatPreviewAfterDeletion(
+                                    chat,
+                                    t.messageDeleted,
+                                  ) ??
+                                    chatPreview(chat, {
+                                      ...t,
+                                      cleared: t.clearedChat,
+                                    })}
+                                </span>
+                              </span>
+                              {chat.unreadCount > 0 && (
+                                <b
+                                  className="unread-count"
+                                  data-testid="unread-count"
+                                >
+                                  {chat.unreadCount}
+                                </b>
+                              )}
+                              {(chat.messages.at(-1)?.createdAt ??
+                                chat.lastCreatedAt) && (
+                                <small
+                                  className="chat-item-time"
+                                  data-testid="chat-item-time"
+                                >
+                                  {new Date(
+                                    chat.messages.at(-1)?.createdAt ??
+                                      chat.lastCreatedAt!,
+                                  ).toLocaleTimeString(
+                                    getLanguageLocale(language),
+                                    {
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    },
+                                  )}
+                                </small>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="chat-row-delete"
+                              data-testid="chat-row-delete"
+                              aria-label={t.deleteChatMenu}
+                              title={t.deleteChatMenu}
+                              onClick={() => {
+                                setChatError("");
+                                clearHoverReveal();
+                                setChatConfirmation({
+                                  action: "erase",
+                                  peerId: chat.peerId,
+                                  origin: "list",
+                                });
+                              }}
+                            >
+                              <svg
+                                className="message-delete-icon"
+                                viewBox="0 0 16 16"
+                                aria-hidden="true"
+                                focusable="false"
+                              >
+                                <path
+                                  d="M6.2 1h3.6l.5 1H13v1.5H3V2h2.7l.5-1ZM4.1 4.5h7.8l-.6 9.3a1.2 1.2 0 0 1-1.2 1.1H5.9a1.2 1.2 0 0 1-1.2-1.1l-.6-9.3Zm2.4 1.8v6.4h1.1V6.3H6.5Zm2.2 0v6.4h1.1V6.3H8.7Z"
+                                  fill="currentColor"
+                                />
+                              </svg>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
                 </div>
                 <button
                   className={`primary new-chat-toggle ${newChatFabHidden ? "new-chat-toggle-hidden" : ""}`}

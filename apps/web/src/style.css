@@ -810,6 +810,52 @@ select {
   min-height: 0;
   overflow-y: auto;
 }
+.global-search-open,
+.global-search-panel form,
+.global-search-result {
+  width: 100%;
+}
+.global-search-open {
+  min-height: 42px;
+  margin-bottom: 8px;
+  text-align: left;
+  color: #626879;
+}
+.global-search-panel form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.global-search-panel input {
+  flex: 1;
+  min-width: 0;
+}
+.global-search-panel form button {
+  width: 42px;
+  padding: 0;
+}
+.global-search-panel > p {
+  margin: 8px 2px;
+  color: #626879;
+  font-size: 0.9rem;
+}
+.global-search-result {
+  display: grid;
+  gap: 4px;
+  padding: 10px 8px;
+  margin-top: 3px;
+  text-align: left;
+}
+.global-search-result > span:not(.sr-only) {
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}
+.global-search-result small {
+  color: #626879;
+}
+.global-search-result mark {
+  background: #ffe38a;
+}
 .new-chat-toggle {
   position: fixed;
   z-index: 5;
