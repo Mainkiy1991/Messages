@@ -74,6 +74,7 @@ import {
   type SocketState,
 } from "./websocket.js";
 import { CallMachine, type CallState } from "./call-machine.js";
+import { FileMachine } from "./file-machine.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import { CallRecorder } from "./call-recorder.js";
 
@@ -305,6 +306,7 @@ export type ChatControllerDependencies = {
 export class ChatController {
   private readonly connection: ChatConnection;
   readonly calls: CallMachine;
+  readonly files: FileMachine;
   readonly callMedia: CallMedia;
   private readonly pageWindow?: Pick<
     Window,
@@ -412,6 +414,7 @@ export class ChatController {
       {
         onState: (connectionState) => {
           this.calls?.socketState(connectionState === "connected");
+          this.files?.socketState(connectionState === "connected");
           if (connectionState === "connected") this.markServerResponded();
           if (connectionState === "connected")
             this.scheduleAccountDataWatchdog();
@@ -507,6 +510,18 @@ export class ChatController {
           }
         }
       },
+    });
+    this.files = new FileMachine({
+      selfId: userId,
+      encryptionPrivateKey: keys.encryption.privateKey,
+      getPeerKey: (id) => this.getVerifiedPeerKey(id),
+      sendFrame: (frame) => this.connection.sendFileSignal(frame),
+      isCallActive: () =>
+        this.calls.getState().phase !== "idle" &&
+        this.calls.getState().phase !== "ended",
+      now: deps.now,
+      setTimer: deps.setTimer,
+      clearTimer: deps.clearTimer,
     });
     this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
     this.pageWindow =
@@ -2126,6 +2141,7 @@ export class ChatController {
     if (typeof this.pageWindow?.removeEventListener === "function")
       this.pageWindow.removeEventListener("pagehide", this.onPageHide);
     this.calls.dispose();
+    this.files.dispose();
     this.callMedia.dispose();
     this.callListeners.clear();
     if (this.wakingTimer)
@@ -3102,6 +3118,10 @@ export class ChatController {
       ].includes(frame.type)
     ) {
       if (!this.stopped) await this.calls.handleFrame(frame);
+      return;
+    }
+    if (["file_signal", "file_closed", "file_failed"].includes(frame.type)) {
+      if (!this.stopped) await this.files.handleFrame(frame);
       return;
     }
     if (frame.type === "profile_updated") {
