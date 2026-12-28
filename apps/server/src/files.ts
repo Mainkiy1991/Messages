@@ -123,9 +123,8 @@ export function createFileRegistry(
         if (
           isSender
             ? input.endpoint !== transfer.senderEndpoint
-            : transfer.accepted
-              ? input.endpoint !== transfer.recipientEndpoint
-              : !transfer.recipientEndpoints.has(input.endpoint)
+            : !transfer.accepted ||
+              input.endpoint !== transfer.recipientEndpoint
         )
           return fail("not_found");
       } else if (

@@ -124,6 +124,22 @@ describe("file registry", () => {
     ).toBe("disconnected");
     expect(offer(r, "id2").ok).toBe(true);
   });
+  it("only lets the recipient cancel after accepting; reject remains available before accept", () => {
+    const r = make();
+    offer(r);
+    expect(send(r, "cancel", "bob", "b1")).toEqual({
+      ok: false,
+      code: "not_found",
+    });
+    const rejected = send(r, "reject", "bob", "b1");
+    expect(rejected.ok).toBe(true);
+    expect(rejected.ok && rejected.events[0]).toMatchObject({
+      type: "forward",
+      userId: "alice",
+      endpoint: "a1",
+      frame: { kind: "reject" },
+    });
+  });
   it("limits signals and closes other recipient connections after answering", () => {
     const r = make();
     offer(r);
