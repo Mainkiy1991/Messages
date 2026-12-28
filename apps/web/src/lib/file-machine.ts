@@ -94,7 +94,7 @@ export class FileMachine {
   ): Promise<boolean> {
     if (
       this.disposed ||
-      this.state.phase !== "idle" ||
+      (this.state.phase !== "idle" && this.state.phase !== "ended") ||
       this.deps.isCallActive() ||
       !userRe.test(peerId) ||
       peerId === this.deps.selfId ||
@@ -115,7 +115,7 @@ export class FileMachine {
     if (
       this.disposed ||
       generation !== this.generation ||
-      this.state.phase !== "idle" ||
+      (this.state.phase !== "idle" && this.state.phase !== "ended") ||
       this.deps.isCallActive() ||
       !(key instanceof Uint8Array) ||
       key.length !== 32
@@ -234,7 +234,7 @@ export class FileMachine {
     const kind = frame.kind as FileSignalKind;
     if (kind === "offer") {
       if (
-        this.state.phase !== "idle" ||
+        (this.state.phase !== "idle" && this.state.phase !== "ended") ||
         this.deps.isCallActive() ||
         this.seen.has(frame.transferId)
       )
@@ -249,7 +249,7 @@ export class FileMachine {
       if (
         this.disposed ||
         generation !== this.generation ||
-        this.state.phase !== "idle" ||
+        (this.state.phase !== "idle" && this.state.phase !== "ended") ||
         this.deps.isCallActive() ||
         this.seen.has(frame.transferId) ||
         !(key instanceof Uint8Array) ||

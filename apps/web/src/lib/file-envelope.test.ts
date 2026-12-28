@@ -31,6 +31,22 @@ describe("file envelope", () => {
     );
     expect(sanitizeFileName("...  ")).toBe("file");
   });
+  it("limits a 300 character name while preserving its short extension", () => {
+    const result = sanitizeFileName(`${"x".repeat(296)}.txt`);
+    expect(Array.from(result)).toHaveLength(200);
+    expect(result).toBe(`${"x".repeat(196)}.txt`);
+  });
+  it("truncates an overlong extension without exceeding 200 characters", () => {
+    const result = sanitizeFileName(`${"x".repeat(180)}.${"e".repeat(119)}`);
+    expect(Array.from(result)).toHaveLength(200);
+    expect(result).toBe(`${"x".repeat(180)}.${"e".repeat(19)}`);
+  });
+  it("keeps an emoji whole at the 200 character truncation boundary", () => {
+    const result = sanitizeFileName(`${"x".repeat(199)}🙂z`);
+    expect(Array.from(result)).toHaveLength(200);
+    expect(result).toBe(`${"x".repeat(199)}🙂`);
+    expect(result).not.toMatch(/[. ]$/u);
+  });
   it("rejects invalid sizes, extra fields and a mismatched type", () => {
     for (const size of [0, 1.5, FILE_MAX_BYTES + 1])
       expect(() =>

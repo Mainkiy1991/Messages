@@ -12,12 +12,22 @@ export function sanitizeFileName(input: string): string {
     .replace(bidiAndControl, "")
     .replace(invalidPathCharacters, "_")
     .replace(/^[. ]+|[. ]+$/gu, "");
-  if (name.length > 200) {
+  const characters = Array.from(name);
+  if (characters.length > 200) {
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 ? name.slice(dot) : "";
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    name = stem.slice(0, 200 - extension.length) + extension;
+    const extensionLength = Array.from(extension).length;
+    if (extensionLength > 20) {
+      name = characters.slice(0, 200).join("");
+    } else {
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      name =
+        Array.from(stem)
+          .slice(0, 200 - extensionLength)
+          .join("") + extension;
+    }
   }
+  name = name.replace(/^[. ]+|[. ]+$/gu, "");
   return name || "file";
 }
 

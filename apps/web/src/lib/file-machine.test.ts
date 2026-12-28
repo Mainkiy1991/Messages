@@ -16,7 +16,12 @@ const bob = deriveKeys(
 );
 const aid = bytesToHex(alice.identity.publicKey),
   bid = bytesToHex(bob.identity.publicKey);
-function machine(keys: typeof alice, id: string, peer: typeof alice) {
+function machine(
+  keys: typeof alice,
+  id: string,
+  peer: typeof alice,
+  options: { callActive?: boolean; send?: boolean } = {},
+) {
   const frames: FileSignalFrame[] = [];
   const instance = new FileMachine({
     selfId: id,
@@ -24,9 +29,9 @@ function machine(keys: typeof alice, id: string, peer: typeof alice) {
     getPeerKey: async () => peer.encryption.publicKey,
     sendFrame: (frame) => {
       frames.push(frame);
-      return true;
+      return options.send ?? true;
     },
-    isCallActive: () => false,
+    isCallActive: () => options.callActive ?? false,
     newCallId: () => "0123456789abcdef0123456789abcdef",
   });
   return { instance, frames };
@@ -126,6 +131,145 @@ describe("FileMachine", () => {
       phase: "ended",
       reason: "cancelled",
     });
+  });
+  it("offers another file after an ended transfer without dismissing", async () => {
+    const f = machine(alice, aid, bob);
+    expect(await f.instance.offer(bid, { name: "first.txt", size: 1 })).toBe(
+      true,
+    );
+    const state = f.instance.getState();
+    if (state.phase !== "offering") throw new Error();
+    await f.instance.handleFrame({
+      type: "file_failed",
+      transferId: state.transferId,
+      code: "offline",
+    });
+    expect(f.instance.getState().phase).toBe("ended");
+    expect(await f.instance.offer(bid, { name: "second.txt", size: 2 })).toBe(
+      true,
+    );
+    expect(f.instance.getState()).toMatchObject({
+      phase: "offering",
+      name: "second.txt",
+    });
+  });
+  it("accepts a new incoming offer after ended without dismissing", async () => {
+    const f = machine(alice, aid, bob);
+    await f.instance.handleFrame(incoming("offer"));
+    await f.instance.handleFrame({
+      type: "file_closed",
+      transferId: "0123456789abcdef0123456789abcdef",
+      reason: "disconnected",
+    });
+    expect(f.instance.getState().phase).toBe("ended");
+    await f.instance.handleFrame(
+      incoming("offer", 0, "11111111111111111111111111111111"),
+    );
+    expect(f.instance.getState()).toMatchObject({
+      phase: "incoming",
+      transferId: "11111111111111111111111111111111",
+    });
+  });
+  it("maps file_closed reasons and ignores a different transfer id", async () => {
+    for (const reason of ["answered_elsewhere", "disconnected"] as const) {
+      const f = machine(alice, aid, bob);
+      await f.instance.offer(bid, { name: "x", size: 1 });
+      const state = f.instance.getState();
+      if (state.phase !== "offering") throw new Error();
+      await f.instance.handleFrame({
+        type: "file_closed",
+        transferId: "11111111111111111111111111111111",
+        reason,
+      });
+      expect(f.instance.getState().phase).toBe("offering");
+      await f.instance.handleFrame({
+        type: "file_closed",
+        transferId: state.transferId,
+        reason,
+      });
+      expect(f.instance.getState()).toMatchObject({ phase: "ended", reason });
+    }
+    const offering = machine(alice, aid, bob);
+    await offering.instance.offer(bid, { name: "x", size: 1 });
+    let state = offering.instance.getState();
+    if (state.phase !== "offering") throw new Error();
+    await offering.instance.handleFrame({
+      type: "file_closed",
+      transferId: state.transferId,
+      reason: "timeout",
+    });
+    expect(offering.instance.getState()).toMatchObject({
+      phase: "ended",
+      reason: "no_answer",
+    });
+    const accepted = machine(alice, aid, bob);
+    await accepted.instance.offer(bid, { name: "x", size: 1 });
+    state = accepted.instance.getState();
+    if (state.phase !== "offering") throw new Error();
+    await accepted.instance.handleFrame(
+      incoming("accept", 0, state.transferId),
+    );
+    await accepted.instance.handleFrame({
+      type: "file_closed",
+      transferId: state.transferId,
+      reason: "timeout",
+    });
+    expect(accepted.instance.getState()).toMatchObject({
+      phase: "ended",
+      reason: "failed",
+    });
+  });
+  it("maps file_failed not_found to failed", async () => {
+    const f = machine(alice, aid, bob);
+    await f.instance.offer(bid, { name: "x", size: 1 });
+    const state = f.instance.getState();
+    if (state.phase !== "offering") throw new Error();
+    await f.instance.handleFrame({
+      type: "file_failed",
+      transferId: state.transferId,
+      code: "not_found",
+    });
+    expect(f.instance.getState()).toMatchObject({
+      phase: "ended",
+      reason: "failed",
+    });
+  });
+  it("cancels the sender transfer and ends the receiver as cancelled", async () => {
+    const a = machine(alice, aid, bob),
+      b = machine(bob, bid, alice);
+    await a.instance.offer(bid, { name: "x", size: 1 });
+    await forward(a.frames[0]!, aid, b);
+    b.instance.accept();
+    await forward(b.frames[0]!, bid, a);
+    expect(a.instance.cancel()).toBe(true);
+    await forward(a.frames[1]!, aid, b);
+    expect(b.instance.getState()).toMatchObject({
+      phase: "ended",
+      reason: "cancelled",
+    });
+  });
+  it("rejects another offer while transferring and ignores another incoming offer", async () => {
+    const f = machine(alice, aid, bob);
+    await f.instance.offer(bid, { name: "x", size: 1 });
+    const state = f.instance.getState();
+    if (state.phase !== "offering") throw new Error();
+    expect(await f.instance.offer(bid, { name: "second", size: 1 })).toBe(
+      false,
+    );
+    await f.instance.handleFrame(
+      incoming("offer", 0, "11111111111111111111111111111111"),
+    );
+    expect(f.instance.getState()).toEqual(state);
+  });
+  it("rejects an outgoing offer while a call is active", async () => {
+    const f = machine(alice, aid, bob, { callActive: true });
+    expect(await f.instance.offer(bid, { name: "x", size: 1 })).toBe(false);
+    expect(f.instance.getState()).toEqual({ phase: "idle" });
+  });
+  it("stays idle when the outgoing offer frame cannot be sent", async () => {
+    const f = machine(alice, aid, bob, { send: false });
+    expect(await f.instance.offer(bid, { name: "x", size: 1 })).toBe(false);
+    expect(f.instance.getState()).toEqual({ phase: "idle" });
   });
   it("ignores duplicate ids, stale counters, expired frames, calls and busy offers", async () => {
     const a = machine(alice, aid, bob),
