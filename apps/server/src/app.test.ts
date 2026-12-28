@@ -6978,6 +6978,31 @@ suite("server authentication (PostgreSQL)", () => {
       ...extra,
     };
   }
+  function fileFrame(
+    kind: string,
+    transferId: string,
+    to: string,
+    counter: number,
+    extra: Record<string, unknown> = {},
+  ) {
+    return {
+      type: "file_signal",
+      kind,
+      transferId,
+      to,
+      counter,
+      sentAt: Date.now(),
+      ciphertext: Buffer.from("signal").toString("base64"),
+      ...extra,
+    };
+  }
+  function fileFramesLeft(socket: WebSocket) {
+    return (frameBuffers.get(socket) ?? []).filter((frame) =>
+      ["file_signal", "file_closed", "file_failed"].includes(
+        String(frame.type),
+      ),
+    );
+  }
   async function barrier(socket: WebSocket) {
     socket.send(JSON.stringify({ type: "call_signal", kind: "nope" }));
     await nextFrame(
@@ -7468,6 +7493,96 @@ suite("server authentication (PostgreSQL)", () => {
     b.close();
     expect(await ended).toMatchObject({ callId: id, reason: "peer_offline" });
   });
+  describe("file_signal", () => {
+    it("offers to all recipient devices, pins the accepting device, and routes signals only there", async () => {
+      const p = await callPair(),
+        s = await sockets(p),
+        b2 = (await connectAuth(p.b.token, s.url)).socket,
+        transferId = randomId();
+      const offer1 = nextFrame(s.b, (f) => f.type === "file_signal");
+      const offer2 = nextFrame(b2, (f) => f.type === "file_signal");
+      sendFrame(s.a, fileFrame("offer", transferId, p.b.userId, 0));
+      expect(await offer1).toMatchObject({
+        kind: "offer",
+        transferId,
+        from: p.a.userId,
+      });
+      expect(await offer2).toMatchObject({
+        kind: "offer",
+        transferId,
+        from: p.a.userId,
+      });
+
+      const accepted = nextFrame(s.a, (f) => f.type === "file_signal");
+      const answeredElsewhere = nextFrame(b2, (f) => f.type === "file_closed");
+      sendFrame(s.b, fileFrame("accept", transferId, p.a.userId, 0));
+      expect(await accepted).toMatchObject({
+        kind: "accept",
+        transferId,
+        from: p.b.userId,
+      });
+      expect(await answeredElsewhere).toMatchObject({
+        reason: "answered_elsewhere",
+      });
+
+      const pinned = nextFrame(s.b, (f) => f.type === "file_signal");
+      sendFrame(s.a, fileFrame("signal", transferId, p.b.userId, 1));
+      expect(await pinned).toMatchObject({
+        kind: "signal",
+        transferId,
+        from: p.a.userId,
+      });
+      await barrier(b2);
+      expect(fileFramesLeft(b2)).toEqual([]);
+    });
+
+    it("refuses an offer without two-way correspondence", async () => {
+      const a = await createAccount(),
+        b = await createAccount();
+      await pool!.query(
+        "INSERT INTO messages(sender_id,recipient_id,client_msg_id,ciphertext,sender_copy) VALUES($1,$2,$3,'YQ==','YQ==')",
+        [a.userId, b.userId, randomId()],
+      );
+      const s = await sockets({ a, b }),
+        transferId = randomId();
+      const failed = nextFrame(s.a, (f) => f.type === "file_failed");
+      sendFrame(s.a, fileFrame("offer", transferId, b.userId, 0));
+      expect(await failed).toMatchObject({ transferId, code: "not_allowed" });
+      await barrier(s.b);
+      expect(fileFramesLeft(s.b)).toEqual([]);
+    });
+
+    it("closes the transfer for the recipient when the sender disconnects", async () => {
+      const p = await callPair(),
+        s = await sockets(p),
+        transferId = randomId();
+      const offered = nextFrame(s.b, (f) => f.type === "file_signal");
+      sendFrame(s.a, fileFrame("offer", transferId, p.b.userId, 0));
+      await offered;
+      const closed = nextFrame(s.b, (f) => f.type === "file_closed");
+      s.a.close();
+      expect(await closed).toMatchObject({
+        transferId,
+        reason: "disconnected",
+      });
+    });
+
+    it("rejects oversized ciphertext and extra frame fields", async () => {
+      const p = await callPair(),
+        s = await sockets(p);
+      for (const bad of [
+        fileFrame("offer", randomId(), p.b.userId, 0, {
+          ciphertext: "A".repeat(15104),
+        }),
+        { ...fileFrame("offer", randomId(), p.b.userId, 0), unexpected: true },
+      ]) {
+        const invalid = nextFrame(s.a, (f) => f.type === "error");
+        sendFrame(s.a, bad);
+        expect(await invalid).toMatchObject({ code: "invalid_frame" });
+      }
+    });
+  });
+
   describe("push subscriptions", () => {
     const vapid = {
       publicKey: Buffer.concat([Buffer.from([4]), randomBytes(64)]).toString(

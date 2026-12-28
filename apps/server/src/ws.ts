@@ -10,6 +10,7 @@ import {
   type CallFrame,
   type CallDelivery,
 } from "./calls.js";
+import { createFileRegistry, type FileFrame, type FileEvent } from "./files.js";
 import { MAX_CONVERSATIONS } from "@messages/shared";
 import type { PushNotifier } from "./push.js";
 
@@ -77,6 +78,21 @@ const callSignalSchema = z
     type: z.literal("call_signal"),
     kind: z.enum(["invite", "accept", "reject", "cancel", "end", "ice"]),
     callId: z.string().regex(/^[0-9a-f]{32}$/u),
+    to: userIdSchema,
+    counter: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sentAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    ciphertext: z
+      .string()
+      .regex(
+        /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u,
+      ),
+  })
+  .strict();
+const fileSignalSchema = z
+  .object({
+    type: z.literal("file_signal"),
+    kind: z.enum(["offer", "accept", "reject", "cancel", "signal", "done"]),
+    transferId: z.string().regex(/^[0-9a-f]{32}$/u),
     to: userIdSchema,
     counter: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     sentAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
@@ -251,6 +267,7 @@ export async function registerWebSocket(
         );
     },
   });
+  const files = createFileRegistry();
   const connections = new Set<Connection>();
   const perUser = new Map<string, Set<Connection>>();
   const perToken = new Map<string, Set<Connection>>();
@@ -293,6 +310,33 @@ export async function registerWebSocket(
           /* one broken socket must not block other deliveries */
         }
       }
+    }
+  }
+  function deliverFiles(events: FileEvent[]) {
+    for (const event of events) {
+      const frame =
+        event.type === "closed"
+          ? {
+              type: "file_closed",
+              transferId: event.transferId,
+              reason: event.reason,
+            }
+          : event.frame && {
+              type: "file_signal",
+              kind: event.frame.kind,
+              transferId: event.frame.transferId,
+              from: event.frame.from,
+              counter: event.frame.counter,
+              sentAt: event.frame.sentAt,
+              ciphertext: event.frame.ciphertext,
+            };
+      if (!frame) continue;
+      for (const target of perUser.get(event.userId) ?? [])
+        if (
+          (!event.endpoint || target.endpoint === event.endpoint) &&
+          target.socket.readyState === WebSocket.OPEN
+        )
+          target.socket.send(JSON.stringify(frame));
     }
   }
   const readWindows = new Map<string, number[]>();
@@ -456,6 +500,12 @@ export async function registerWebSocket(
         );
     }
     if (firstRemoval) {
+      deliverFiles(
+        files.endpointClosed({
+          userId: connection.userId,
+          endpoint: connection.endpoint,
+        }),
+      );
       try {
         deliverCalls(
           calls.endpointClosed({
@@ -1095,6 +1145,73 @@ export async function registerWebSocket(
             return;
           }
 
+          if (type === "file_signal") {
+            const parsed = fileSignalSchema.safeParse(frame);
+            if (
+              Buffer.byteLength(data.toString(), "utf8") > 16 * 1024 ||
+              !parsed.success ||
+              decodeBase64Size(parsed.data?.ciphertext ?? "") <= 0 ||
+              decodeBase64Size(parsed.data?.ciphertext ?? "") > 11_325
+            ) {
+              errorFrame(socket, "invalid_frame");
+              return;
+            }
+            const input = parsed.data;
+            if (input.kind === "offer") {
+              const visibility = await getPresenceVisibility([
+                { connection: connection!, peerId: input.to },
+              ]);
+              if (!visibility.get(`${connection!.userId}:${input.to}`)) {
+                socket.send(
+                  JSON.stringify({
+                    type: "file_failed",
+                    transferId: input.transferId,
+                    code: "not_allowed",
+                  }),
+                );
+                return;
+              }
+            }
+            if (closed || !connections.has(connection!)) return;
+            const frameOut: FileFrame = {
+              kind: input.kind,
+              transferId: input.transferId,
+              from: connection!.userId,
+              counter: input.counter,
+              sentAt: input.sentAt,
+              ciphertext: input.ciphertext,
+            };
+            const result =
+              input.kind === "offer"
+                ? files.offer({
+                    transferId: input.transferId,
+                    from: connection!.userId,
+                    to: input.to,
+                    endpoint: connection!.endpoint,
+                    recipientEndpoints: [...(perUser.get(input.to) ?? [])].map(
+                      (item) => item.endpoint,
+                    ),
+                    sentAt: input.sentAt,
+                    frame: frameOut,
+                  })
+                : files.signal({
+                    transferId: input.transferId,
+                    from: connection!.userId,
+                    endpoint: connection!.endpoint,
+                    frame: frameOut,
+                  });
+            if (!result.ok)
+              socket.send(
+                JSON.stringify({
+                  type: "file_failed",
+                  transferId: input.transferId,
+                  code: result.code,
+                }),
+              );
+            else deliverFiles(result.events);
+            return;
+          }
+
           if (type === "call_resume") {
             const parsed = callResumeSchema.safeParse(frame);
             if (!parsed.success) {
@@ -1203,6 +1320,9 @@ export async function registerWebSocket(
   const callSweep = setInterval(() => deliverCalls(calls.sweep()), 10_000);
   callSweep.unref();
   app.addHook("onClose", async () => clearInterval(callSweep));
+  const fileSweep = setInterval(() => deliverFiles(files.sweep()), 1_000);
+  fileSweep.unref();
+  app.addHook("onClose", async () => clearInterval(fileSweep));
   (
     app as FastifyInstance & { closeWsToken?: (hash: string) => void }
   ).closeWsToken = closeToken;
