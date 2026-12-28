@@ -32,6 +32,7 @@ export type IncomingFrame = Record<string, unknown> & {
 export const HEARTBEAT_IDLE_MS = 25_000;
 export const HEARTBEAT_TIMEOUT_MS = 10_000;
 export const HEARTBEAT_MIN_INTERVAL_MS = 5_000;
+export const VISIBLE_RETRY_CAP_MS = 5_000;
 type SocketLike = Pick<WebSocket, "send" | "close" | "addEventListener">;
 type SocketFactory = (url: string) => SocketLike;
 type PendingFrame = {
@@ -77,6 +78,10 @@ export class ChatConnection {
   private readonly onlineWindow:
     Pick<Window, "addEventListener" | "removeEventListener"> | undefined;
   private readonly onBrowserOnline = () => this.reconnectNow();
+  private readonly onReconnectVisibilityChange = () => {
+    if (this.heartbeatDocument?.visibilityState === "visible")
+      this.reconnectNow();
+  };
 
   constructor(
     private readonly keys: AccountKeys,
@@ -133,12 +138,22 @@ export class ChatConnection {
     if (this.active) return;
     this.active = true;
     this.onlineWindow?.addEventListener("online", this.onBrowserOnline);
+    if (typeof this.heartbeatDocument?.addEventListener === "function")
+      this.heartbeatDocument.addEventListener(
+        "visibilitychange",
+        this.onReconnectVisibilityChange,
+      );
     void this.connect();
   }
 
   stop(): void {
     this.active = false;
     this.onlineWindow?.removeEventListener("online", this.onBrowserOnline);
+    if (typeof this.heartbeatDocument?.removeEventListener === "function")
+      this.heartbeatDocument.removeEventListener(
+        "visibilitychange",
+        this.onReconnectVisibilityChange,
+      );
     if (this.timer) callClearTimer(this.clearTimer, this.timer);
     if (this.ackTimer) callClearTimer(this.clearTimer, this.ackTimer);
     this.clearAuthTimer();
@@ -551,7 +566,12 @@ export class ChatConnection {
     if (!this.active) return;
     this.setState("offline");
     this.protectedRetry = protectedRetry;
-    const base = delay ?? Math.min(30_000, 1_000 * 2 ** this.retry++);
+    let base = delay;
+    if (base === undefined) {
+      base = Math.min(30_000, 1_000 * 2 ** this.retry++);
+      if (!protectedRetry && this.isHeartbeatVisible())
+        base = Math.min(base, VISIBLE_RETRY_CAP_MS);
+    }
     const jittered =
       delay === undefined
         ? Math.floor(
