@@ -15,19 +15,24 @@ function chat(
 }
 
 describe("global search", () => {
-  it("sorts newest first and skips cleared chats and duplicate message matches", () => {
+  it("sorts newest first, skips cleared chats, and finds new messages after clearing", () => {
     const results = findGlobalMatches(
       [
         chat("a", [message("older", "word word", "2025-01-01")]),
         chat("b", [message("newer", "word", "2025-02-01")]),
-        chat("c", [message("cleared", "word", "2025-03-01")], {
+        chat("c", [], { cleared: true }),
+        chat("d", [message("fresh", "word", "2025-03-01")], {
           cleared: true,
         }),
       ],
       "word",
     );
-    expect(results.map((item) => item.message.id)).toEqual(["newer", "older"]);
-    expect(results[1]?.match.start).toBe(5);
+    expect(results.map((item) => item.message.id)).toEqual([
+      "fresh",
+      "newer",
+      "older",
+    ]);
+    expect(results[2]?.match.start).toBe(5);
   });
 
   it("loads one page at a time up to the per-run limit and ignores stale runs", async () => {
@@ -99,5 +104,42 @@ describe("global search", () => {
     release();
     await pending;
     expect(updates).toBe(1);
+  });
+
+  it("skips a failed chat and continues loading older pages in other chats", async () => {
+    const chats = [
+      chat("failed", [], { hasMore: true, historyLoaded: false }),
+      chat("working", [], { hasMore: true, historyLoaded: false }),
+    ];
+    const loaded: string[] = [];
+    const result = await runGlobalSearch({
+      query: "needle",
+      getChats: () => chats,
+      loadPage: async (peerId) => {
+        loaded.push(peerId);
+        if (peerId === "failed") {
+          const failed = chats[0]!;
+          failed.historyLoadFailed = true;
+          return false;
+        }
+        const working = chats[1]!;
+        working.historyLoaded = true;
+        working.messages = [
+          message(
+            `working-${loaded.length}`,
+            "needle",
+            `2025-03-0${loaded.length}`,
+          ),
+        ];
+        if (loaded.filter((id) => id === "working").length === 3)
+          working.hasMore = false;
+        return true;
+      },
+      isCurrent: () => true,
+      onResults: () => undefined,
+    });
+    expect(result.failed).toBe(true);
+    expect(loaded).toEqual(["failed", "working", "working", "working"]);
+    expect(result.pages).toBe(4);
   });
 });

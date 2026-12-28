@@ -383,6 +383,8 @@ test.describe("real browser chat", () => {
     const secondAccount = await createAccount(second.page);
     await openChat(first.page, centralAccount.id);
     await send(first.page, "Earlier needle target");
+    for (let index = 0; index < 30; index += 1)
+      await send(first.page, `Intermediate message ${index}`);
     await send(first.page, "Later needle result");
     await openChat(second.page, centralAccount.id);
     await send(second.page, "Other chat needle result");
@@ -401,16 +403,33 @@ test.describe("real browser chat", () => {
     await expect(central.page.locator(".conversation-head")).toContainText(
       firstAccount.id.slice(-10),
     );
+    const selectedMessage = central.page
+      .getByTestId("message-row")
+      .filter({ hasText: "Earlier needle target" });
+    await expect(selectedMessage).toBeInViewport();
     await expect(
-      central.page
-        .getByTestId("message-row")
-        .filter({ hasText: "Earlier needle target" }),
-    ).toBeVisible();
+      selectedMessage.locator('[data-testid="search-match"].search-current'),
+    ).toHaveText("needle");
+    await central.page.goBack();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await expect(central.page.locator(".conversation-head")).toBeVisible();
     await central.page.goBack();
     await expect(central.page.getByTestId("global-search-panel")).toBeVisible();
     await expect(central.page.getByTestId("global-search-result")).toHaveCount(
       3,
     );
+    await results.filter({ hasText: "Earlier needle target" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toBeVisible();
+    await central.page.getByRole("button", { name: "Close search" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
+    await central.page.setViewportSize({ width: 1280, height: 900 });
+    await expect(
+      chatWith(central.page, firstAccount.id).getByTestId("unread-count"),
+    ).toHaveCount(0);
+    await results.filter({ hasText: "Other chat needle result" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toBeVisible();
+    await central.page.getByRole("button", { name: "Close search" }).click();
+    await expect(central.page.getByTestId("chat-search-bar")).toHaveCount(0);
   });
 
   test("seed phrase numbers and words fit their cells at mobile widths", async ({

@@ -1,4 +1,8 @@
-import type { Chat, ChatMessage } from "./chat-controller.js";
+import {
+  isClearedChat,
+  type Chat,
+  type ChatMessage,
+} from "./chat-controller.js";
 import { findChatMatches, type SearchMatch } from "./chat-search.js";
 
 export type GlobalSearchResult = {
@@ -9,7 +13,7 @@ export type GlobalSearchResult = {
 
 export function findGlobalMatches(chats: readonly Chat[], query: string) {
   const results = chats
-    .filter((chat) => !chat.cleared)
+    .filter((chat) => !isClearedChat(chat))
     .flatMap((chat) => {
       const seen = new Set<string>();
       return findChatMatches(chat.messages, query).flatMap((match) => {
@@ -31,7 +35,7 @@ export function findGlobalMatches(chats: readonly Chat[], query: string) {
 export async function runGlobalSearch(input: {
   query: string;
   getChats: () => readonly Chat[];
-  loadPage: (peerId: string) => Promise<void>;
+  loadPage: (peerId: string) => Promise<boolean | void>;
   isCurrent: () => boolean;
   onResults: (results: GlobalSearchResult[]) => void;
   maxPages?: number;
@@ -42,12 +46,15 @@ export async function runGlobalSearch(input: {
   let failed = false;
   const cursor = input.cursor ?? { value: 0 };
   const seen = new Map<string, string | undefined>();
+  const failedPeers = new Set<string>();
   const publish = () =>
     input.onResults(findGlobalMatches(input.getChats(), input.query));
   publish();
   while (pages < limit && input.isCurrent()) {
-    const chats = input.getChats().filter((chat) => !chat.cleared);
-    const available = chats.filter((chat) => chat.hasMore !== false);
+    const chats = input.getChats().filter((chat) => !isClearedChat(chat));
+    const available = chats.filter(
+      (chat) => chat.hasMore !== false && !failedPeers.has(chat.peerId),
+    );
     const firstPages = available.filter((chat) => !chat.historyLoaded);
     const candidates = firstPages.length ? firstPages : available;
     if (!candidates.length) break;
@@ -66,11 +73,17 @@ export async function runGlobalSearch(input: {
       continue;
     }
     seen.set(chat.peerId, before);
+    pages += 1;
     try {
-      await input.loadPage(chat.peerId);
-      pages += 1;
+      const loaded = await input.loadPage(chat.peerId);
+      if (loaded === false) {
+        failed = true;
+        failedPeers.add(chat.peerId);
+        continue;
+      }
     } catch {
       failed = true;
+      failedPeers.add(chat.peerId);
       continue;
     }
     if (!input.isCurrent()) break;
@@ -80,7 +93,14 @@ export async function runGlobalSearch(input: {
     pages,
     canContinue:
       input.isCurrent() &&
-      input.getChats().some((chat) => !chat.cleared && chat.hasMore !== false),
+      input
+        .getChats()
+        .some(
+          (chat) =>
+            !isClearedChat(chat) &&
+            chat.hasMore !== false &&
+            !failedPeers.has(chat.peerId),
+        ),
     failed,
   };
 }
