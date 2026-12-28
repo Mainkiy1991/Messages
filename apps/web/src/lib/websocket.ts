@@ -13,6 +13,7 @@ import {
   type ServerSession,
 } from "../session.js";
 import type { CallSignalFrame } from "./call-machine.js";
+import type { FileSignalFrame } from "./file-machine.js";
 
 export type SocketState = "connected" | "connecting" | "offline";
 export function resolveWebSocketUrl(apiUrl = API_URL): string {
@@ -209,6 +210,16 @@ export class ChatConnection {
   }
 
   sendCallSignal(frame: CallSignalFrame): boolean {
+    if (!this.authenticated || !this.socket || !this.active) return false;
+    try {
+      this.socket.send(JSON.stringify(frame));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  sendFileSignal(frame: FileSignalFrame): boolean {
     if (!this.authenticated || !this.socket || !this.active) return false;
     try {
       this.socket.send(JSON.stringify(frame));
