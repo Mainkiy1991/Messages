@@ -10,6 +10,7 @@ import {
   encodeFileEnvelope,
   FILE_MAX_BYTES,
 } from "./file-envelope.js";
+import { FileTransfer, type FileTransferSignal } from "./file-transfer.js";
 
 export const FILE_TIME_WINDOW_MS = 60_000;
 export const FILE_SEEN_LIMIT = 500;
@@ -24,7 +25,9 @@ export type FileReason =
   | "busy"
   | "not_allowed"
   | "rate_limited"
-  | "failed";
+  | "failed"
+  | "completed"
+  | "no_connection";
 export type FileState =
   | { phase: "idle" }
   | {
@@ -41,6 +44,14 @@ export type FileState =
       name: string;
       size: number;
       reason: FileReason;
+    }
+  | {
+      phase: "transferring";
+      transferId: string;
+      peerId: string;
+      name: string;
+      size: number;
+      bytes: number;
     };
 export type FileSignalFrame = {
   type: "file_signal";
@@ -59,6 +70,7 @@ type Running = {
   size: number;
   nextOut: number;
   lastIn?: number;
+  source?: Blob;
 };
 export type FileMachineDeps = {
   selfId: string;
@@ -71,6 +83,7 @@ export type FileMachineDeps = {
   clearTimer?: typeof clearTimeout;
   newCallId?: () => string;
   onChange?(state: FileState): void;
+  createPeerConnection?: () => RTCPeerConnection;
 };
 const idRe = /^[0-9a-f]{32}$/u,
   userRe = /^[0-9a-f]{64}$/u;
@@ -83,6 +96,13 @@ export class FileMachine {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
   private generation = 0;
+  private connection: FileTransfer | null = null;
+  private readonly connections = new Set<FileTransfer>();
+  private readonly pendingCloseTimers = new Map<
+    ReturnType<typeof setTimeout>,
+    FileTransfer
+  >();
+  private receivedFile: Blob | null = null;
   private readonly seen = new Set<string>();
   constructor(private readonly deps: FileMachineDeps) {}
   getState(): FileState {
@@ -90,11 +110,12 @@ export class FileMachine {
   }
   async offer(
     peerId: string,
-    file: { name: string; size: number },
+    file: File | { name: string; size: number },
   ): Promise<boolean> {
     if (
       this.disposed ||
       (this.state.phase !== "idle" && this.state.phase !== "ended") ||
+      this.receivedFile !== null ||
       this.deps.isCallActive() ||
       !userRe.test(peerId) ||
       peerId === this.deps.selfId ||
@@ -116,6 +137,7 @@ export class FileMachine {
       this.disposed ||
       generation !== this.generation ||
       (this.state.phase !== "idle" && this.state.phase !== "ended") ||
+      this.receivedFile !== null ||
       this.deps.isCallActive() ||
       !(key instanceof Uint8Array) ||
       key.length !== 32
@@ -128,6 +150,7 @@ export class FileMachine {
       name: file.name,
       size: file.size,
       nextOut: 0,
+      source: file instanceof Blob ? file : undefined,
     };
     if (
       !this.send(transfer, "offer", {
@@ -159,6 +182,7 @@ export class FileMachine {
       return false;
     this.clearTimer();
     this.change({ ...this.state, phase: "accepted" });
+    this.startTransfer("receiver");
     this.armTimer();
     return true;
   }
@@ -172,14 +196,28 @@ export class FileMachine {
   }
   cancel(): boolean {
     if (
-      (this.state.phase !== "offering" && this.state.phase !== "accepted") ||
+      (this.state.phase !== "offering" &&
+        this.state.phase !== "accepted" &&
+        this.state.phase !== "transferring") ||
       !this.transfer
     )
       return false;
-    this.send(this.transfer, "cancel", { v: 1, type: "cancel" });
+    const connection = this.connection;
+    const sent = this.send(this.transfer, "cancel", { v: 1, type: "cancel" });
     this.clearTimer();
+    connection?.stop();
+    this.connection = null;
     this.transfer = null;
     this.change({ phase: "idle" });
+    if (connection) {
+      if (sent) {
+        const timer = (this.deps.setTimer ?? setTimeout)(() => {
+          this.pendingCloseTimers.delete(timer);
+          connection.close();
+        }, 2000);
+        this.pendingCloseTimers.set(timer, connection);
+      } else connection.close();
+    }
     return true;
   }
   async handleFrame(frame: unknown): Promise<void> {
@@ -188,7 +226,10 @@ export class FileMachine {
       frame.type === "file_closed" &&
       this.transfer &&
       frame.transferId === this.transfer.transferId &&
-      ["offering", "incoming", "accepted"].includes(this.state.phase)
+      this.state.phase !== "transferring" &&
+      ["offering", "incoming", "accepted", "transferring"].includes(
+        this.state.phase,
+      )
     ) {
       if (frame.reason === "timeout")
         this.end(this.state.phase === "accepted" ? "failed" : "no_answer");
@@ -203,7 +244,10 @@ export class FileMachine {
       frame.type === "file_failed" &&
       this.transfer &&
       frame.transferId === this.transfer.transferId &&
-      ["offering", "incoming", "accepted"].includes(this.state.phase)
+      this.state.phase !== "transferring" &&
+      ["offering", "incoming", "accepted", "transferring"].includes(
+        this.state.phase,
+      )
     ) {
       const reason = frame.code === "not_found" ? "failed" : frame.code;
       if (
@@ -216,7 +260,9 @@ export class FileMachine {
     }
     if (
       frame.type !== "file_signal" ||
-      !["offer", "accept", "reject", "cancel"].includes(String(frame.kind)) ||
+      !["offer", "accept", "reject", "cancel", "signal", "done"].includes(
+        String(frame.kind),
+      ) ||
       typeof frame.transferId !== "string" ||
       !idRe.test(frame.transferId) ||
       typeof frame.from !== "string" ||
@@ -235,6 +281,7 @@ export class FileMachine {
     if (kind === "offer") {
       if (
         (this.state.phase !== "idle" && this.state.phase !== "ended") ||
+        this.receivedFile !== null ||
         this.deps.isCallActive() ||
         this.seen.has(frame.transferId)
       )
@@ -250,6 +297,7 @@ export class FileMachine {
         this.disposed ||
         generation !== this.generation ||
         (this.state.phase !== "idle" && this.state.phase !== "ended") ||
+        this.receivedFile !== null ||
         this.deps.isCallActive() ||
         this.seen.has(frame.transferId) ||
         !(key instanceof Uint8Array) ||
@@ -305,8 +353,15 @@ export class FileMachine {
       frame.from !== current.peerId
     )
       return;
+    if (kind === "done") return;
     const allowed =
-      this.state.phase === "offering" ? ["accept", "reject"] : ["cancel"];
+      this.state.phase === "offering"
+        ? ["accept", "reject"]
+        : this.state.phase === "incoming"
+          ? ["cancel"]
+          : ["accepted", "transferring"].includes(this.state.phase)
+            ? ["cancel", "signal"]
+            : [];
     if (
       !allowed.includes(kind) ||
       (current.lastIn !== undefined &&
@@ -337,13 +392,20 @@ export class FileMachine {
       this.clearTimer();
       this.change({ ...this.state, phase: "accepted" });
       this.armTimer();
+      this.startTransfer("sender");
     } else if (value.type === "reject") this.end("rejected");
     else if (value.type === "cancel") this.end("cancelled");
+    else if (value.type === "signal") {
+      if (value.step === "failed")
+        this.end(this.state.phase === "accepted" ? "no_connection" : "failed");
+      else this.connection?.signal(value as FileTransferSignal);
+    }
   }
   socketState(connected: boolean): void {
     if (
       !connected &&
       this.transfer &&
+      this.state.phase !== "transferring" &&
       this.state.phase !== "idle" &&
       this.state.phase !== "ended"
     )
@@ -351,7 +413,9 @@ export class FileMachine {
   }
   dismiss(): void {
     if (this.state.phase === "ended") {
+      this.closeConnection();
       this.transfer = null;
+      this.receivedFile = null;
       this.change({ phase: "idle" });
     }
   }
@@ -359,7 +423,14 @@ export class FileMachine {
     this.disposed = true;
     this.generation++;
     this.clearTimer();
+    this.closeConnection();
+    for (const [timer, connection] of this.pendingCloseTimers) {
+      (this.deps.clearTimer ?? clearTimeout)(timer);
+      connection.close();
+    }
+    this.pendingCloseTimers.clear();
     this.transfer = null;
+    this.receivedFile = null;
     this.change({ phase: "idle" });
   }
   private send(
@@ -403,6 +474,7 @@ export class FileMachine {
   private end(reason: FileReason): void {
     if (!this.transfer) return;
     this.clearTimer();
+    if (reason !== "completed") this.closeConnection();
     this.change({
       phase: "ended",
       transferId: this.transfer.transferId,
@@ -411,6 +483,92 @@ export class FileMachine {
       size: this.transfer.size,
       reason,
     });
+  }
+  getReceivedFile(): Blob | null {
+    return this.receivedFile;
+  }
+  private startTransfer(role: "sender" | "receiver"): void {
+    if (!this.deps.createPeerConnection || !this.transfer || this.connection)
+      return;
+    const current = this.transfer;
+    try {
+      const holder: { connection?: FileTransfer } = {};
+      const connection = new FileTransfer({
+        role,
+        size: current.size,
+        source: current.source,
+        createPeerConnection: this.deps.createPeerConnection,
+        sendSignal: (signal) => this.send(current, "signal", signal),
+        setTimer: this.deps.setTimer,
+        clearTimer: this.deps.clearTimer,
+        onOpen: () => {
+          if (
+            this.transfer !== current ||
+            !["accepted", "transferring"].includes(this.state.phase)
+          )
+            return;
+          this.clearTimer();
+          this.change({
+            phase: "transferring",
+            transferId: current.transferId,
+            peerId: current.peerId,
+            name: current.name,
+            size: current.size,
+            bytes: 0,
+          });
+        },
+        onProgress: (bytes) => {
+          if (this.transfer !== current || this.state.phase !== "transferring")
+            return;
+          const before = Math.floor((this.state.bytes / current.size) * 100),
+            after = Math.floor((bytes / current.size) * 100);
+          if (before !== after || bytes === current.size)
+            this.change({ ...this.state, bytes });
+        },
+        onComplete: (blob) => {
+          if (
+            this.transfer !== current ||
+            !["accepted", "transferring"].includes(this.state.phase)
+          )
+            return;
+          if (this.connection === connection) this.connection = null;
+          if (blob) {
+            this.receivedFile = blob;
+            this.send(current, "done", { v: 1, type: "done" });
+          }
+          this.end("completed");
+        },
+        onFail: (reason) => {
+          if (
+            this.transfer !== current ||
+            !["accepted", "transferring"].includes(this.state.phase)
+          )
+            return;
+          this.send(current, "signal", {
+            v: 1,
+            type: "signal",
+            step: "failed",
+          });
+          this.send(current, "cancel", { v: 1, type: "cancel" });
+          this.end(reason);
+        },
+        onClose: () => {
+          if (holder.connection) this.connections.delete(holder.connection);
+        },
+      });
+      holder.connection = connection;
+      this.connection = connection;
+      this.connections.add(connection);
+    } catch {
+      this.send(current, "signal", { v: 1, type: "signal", step: "failed" });
+      this.send(current, "cancel", { v: 1, type: "cancel" });
+      this.end("no_connection");
+    }
+  }
+  private closeConnection(): void {
+    for (const connection of this.connections) connection.close();
+    this.connection = null;
+    this.connections.clear();
   }
   private remember(id: string): void {
     this.seen.add(id);

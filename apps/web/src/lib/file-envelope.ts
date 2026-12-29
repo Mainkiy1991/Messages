@@ -2,7 +2,18 @@ export const FILE_MAX_BYTES = 100 * 1024 * 1024;
 
 export type FileEnvelope =
   | { v: 1; type: "offer"; name: string; size: number }
-  | { v: 1; type: "accept" | "reject" | "cancel" };
+  | { v: 1; type: "accept" | "reject" | "cancel" }
+  | { v: 1; type: "done" }
+  | { v: 1; type: "signal"; step: "description"; sdp: string }
+  | {
+      v: 1;
+      type: "signal";
+      step: "candidate";
+      candidate: string;
+      sdpMid: string | null;
+      sdpMLineIndex: number | null;
+    }
+  | { v: 1; type: "signal"; step: "failed" };
 
 const bidiAndControl = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
 const invalidPathCharacters = /[/\\:*?"<>|]/gu;
@@ -75,5 +86,42 @@ export function decodeFileEnvelope(
     Object.keys(item).sort().join(",") === "type,v"
   )
     return { v: 1, type: item.type as "accept" | "reject" | "cancel" };
+  if (item.type === "done" && Object.keys(item).sort().join(",") === "type,v")
+    return { v: 1, type: "done" };
+  if (item.type === "signal") {
+    if (
+      item.step === "description" &&
+      Object.keys(item).sort().join(",") === "sdp,step,type,v" &&
+      typeof item.sdp === "string" &&
+      item.sdp.length > 0 &&
+      item.sdp.length <= 8000
+    )
+      return { v: 1, type: "signal", step: "description", sdp: item.sdp };
+    if (
+      item.step === "candidate" &&
+      Object.keys(item).sort().join(",") ===
+        "candidate,sdpMLineIndex,sdpMid,step,type,v" &&
+      typeof item.candidate === "string" &&
+      item.candidate.length >= 1 &&
+      item.candidate.length <= 1000 &&
+      (typeof item.sdpMid === "string" || item.sdpMid === null) &&
+      (item.sdpMLineIndex === null ||
+        (Number.isInteger(item.sdpMLineIndex) &&
+          (item.sdpMLineIndex as number) >= 0))
+    )
+      return {
+        v: 1,
+        type: "signal",
+        step: "candidate",
+        candidate: item.candidate,
+        sdpMid: item.sdpMid,
+        sdpMLineIndex: item.sdpMLineIndex as number | null,
+      };
+    if (
+      item.step === "failed" &&
+      Object.keys(item).sort().join(",") === "step,type,v"
+    )
+      return { v: 1, type: "signal", step: "failed" };
+  }
   throw new TypeError("Invalid file envelope");
 }
