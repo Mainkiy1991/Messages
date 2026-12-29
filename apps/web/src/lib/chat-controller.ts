@@ -75,6 +75,7 @@ import {
 } from "./websocket.js";
 import { CallMachine, type CallState } from "./call-machine.js";
 import { FileMachine } from "./file-machine.js";
+import { CALL_RTC_CONFIG } from "./call-config.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import { CallRecorder } from "./call-recorder.js";
 
@@ -522,6 +523,10 @@ export class ChatController {
       now: deps.now,
       setTimer: deps.setTimer,
       clearTimer: deps.clearTimer,
+      createPeerConnection:
+        typeof RTCPeerConnection === "undefined"
+          ? undefined
+          : () => new RTCPeerConnection(CALL_RTC_CONFIG),
     });
     this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
     this.pageWindow =
