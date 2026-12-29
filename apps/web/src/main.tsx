@@ -33,6 +33,7 @@ import { nextFabState } from "./lib/fab-visibility.js";
 import { closeNewChatIntoChat as closeNewChatEntryIntoChat } from "./lib/new-chat-history.js";
 import { useHistoryWindow } from "./lib/window-history.js";
 import { copyText } from "./lib/clipboard.js";
+import { LoadLog } from "./components/load-log.js";
 import { canForward, canReplyTo, makeReplyPreview } from "./lib/reply.js";
 import {
   FORWARD_MAX_MESSAGES,
@@ -3433,6 +3434,7 @@ function App({ onLock }: { onLock: () => void }) {
                         >
                           {t.logout}
                         </button>
+                        <LoadLog t={t} />
                       </>
                     )}
                     {profileView === "language" && (
