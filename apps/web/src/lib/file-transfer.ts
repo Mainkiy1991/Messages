@@ -51,6 +51,7 @@ export type FileTransferDeps = {
   onProgress(bytes: number): void;
   onComplete(blob?: Blob): void;
   onFail(reason: "no_connection" | "failed"): void;
+  onClose?(): void;
   setTimer?: typeof setTimeout;
   clearTimer?: typeof clearTimeout;
 };
@@ -76,10 +77,17 @@ export class FileTransfer {
   private inactivityTimer: ReturnType<typeof setTimeout> | null = null;
   private closeTimer: ReturnType<typeof setTimeout> | null = null;
   private queue = Promise.resolve();
+  private pumping = false;
   constructor(private readonly deps: FileTransferDeps) {
     this.pc = deps.createPeerConnection();
     this.pc.onicecandidate = (event) => {
-      if (!event.candidate || this.closed) return;
+      if (
+        !event.candidate ||
+        !event.candidate.candidate ||
+        this.closed ||
+        this.finished
+      )
+        return;
       const c = event.candidate.toJSON();
       const signal: FileTransferSignal = {
         v: 1,
@@ -121,7 +129,7 @@ export class FileTransfer {
     }, 30_000);
   }
   signal(value: FileTransferSignal): void {
-    if (this.closed) return;
+    if (this.closed || this.finished) return;
     const run = this.queue.then(() => this.signalNow(value));
     this.queue = run.catch(() =>
       this.fail(this.opened ? "failed" : "no_connection"),
@@ -153,6 +161,7 @@ export class FileTransfer {
       /* ignored */
     }
     this.chunks = [];
+    this.deps.onClose?.();
   }
   stop(): void {
     if (this.closed) return;
@@ -168,7 +177,7 @@ export class FileTransfer {
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = LOW;
     channel.onopen = () => {
-      if (this.closed || this.opened) return;
+      if (this.closed || this.finished || this.opened) return;
       this.opened = true;
       this.activity();
       this.clearConnectionTimer();
@@ -192,7 +201,7 @@ export class FileTransfer {
     try {
       const offer = await this.pc.createOffer();
       await this.pc.setLocalDescription(offer);
-      if (this.closed) return;
+      if (this.closed || this.finished) return;
       this.localDescriptionReady = true;
       if (
         !this.deps.sendSignal({
@@ -209,6 +218,7 @@ export class FileTransfer {
     }
   }
   private async signalNow(value: FileTransferSignal): Promise<void> {
+    if (this.closed || this.finished) return;
     if (value.step === "failed") {
       this.fail(this.opened ? "failed" : "no_connection");
       return;
@@ -228,13 +238,14 @@ export class FileTransfer {
       type: this.deps.role === "receiver" ? "offer" : "answer",
       sdp: value.sdp,
     });
+    if (this.closed || this.finished) return;
     this.remoteDescriptionReady = true;
     for (const c of this.pendingRemote.splice(0))
       await this.pc.addIceCandidate(c);
     if (this.deps.role === "receiver") {
       const answer = await this.pc.createAnswer();
       await this.pc.setLocalDescription(answer);
-      if (this.closed) return;
+      if (this.closed || this.finished) return;
       this.localDescriptionReady = true;
       if (
         !this.deps.sendSignal({
@@ -262,11 +273,14 @@ export class FileTransfer {
   private emitCandidate(signal: FileTransferSignal): void {
     if (
       signal.step !== "candidate" ||
+      !signal.candidate ||
+      this.closed ||
+      this.finished ||
       this.localCandidates >= CALL_MAX_LOCAL_CANDIDATES
     )
       return;
     this.localCandidates++;
-    if (!this.deps.sendSignal(signal))
+    if (!this.deps.sendSignal(signal) && !this.opened)
       this.fail(this.opened ? "failed" : "no_connection");
   }
   private async pump(): Promise<void> {
@@ -277,9 +291,11 @@ export class FileTransfer {
       this.finished ||
       !source ||
       !ch ||
-      ch.readyState !== "open"
+      ch.readyState !== "open" ||
+      this.pumping
     )
       return;
+    this.pumping = true;
     try {
       let offset = this.sent;
       while (!this.closed && !this.finished && offset < this.deps.size) {
@@ -295,10 +311,13 @@ export class FileTransfer {
       }
     } catch {
       this.fail("failed");
+    } finally {
+      this.pumping = false;
     }
   }
   private sent = 0;
   private async message(data: unknown): Promise<void> {
+    if (this.closed || this.finished) return;
     if (this.deps.role === "sender") {
       if (data === "ok" && this.sent === this.deps.size) {
         this.finished = true;
