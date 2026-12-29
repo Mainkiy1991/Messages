@@ -78,6 +78,8 @@ import { FileMachine } from "./file-machine.js";
 import { CALL_RTC_CONFIG } from "./call-config.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import { CallRecorder } from "./call-recorder.js";
+import { recordLoadFailure } from "./load-log.js";
+import type { LoadFailureWhat } from "./load-log.js";
 
 export type SendStatus = "sending" | "sent" | "delivered" | "read" | "error";
 export type ChatMessage = {
@@ -217,6 +219,7 @@ export type ChatControllerDependencies = {
   isVisible?: () => boolean;
   deferOutgoingUntilConversations?: boolean;
   now?: () => number;
+  recordLoadFailure?: typeof recordLoadFailure;
   callMedia?: Partial<Omit<CallMediaDeps, "calls">>;
   pageWindow?: Pick<Window, "addEventListener" | "removeEventListener">;
   makeClientMsgId?: () => string;
@@ -568,9 +571,12 @@ export class ChatController {
       if (this.conversationsLoaded && this.contactsLoaded && this.outboxLoaded)
         return;
       let session: ServerSession;
+      const sessionStartedAt = (this.deps.now ?? Date.now)();
       try {
         session = await this.connection.ensureSession();
       } catch (error) {
+        if (!(error instanceof DeviceRevokedError) && !this.stopped)
+          this.recordLoadFailure("session", error, sessionStartedAt);
         if (
           !(error instanceof DeviceRevokedError) &&
           !this.isRetryableAccountError(error)
@@ -602,6 +608,29 @@ export class ChatController {
     });
     this.accountDataLoading = loading;
     return loading;
+  }
+
+  private recordLoadFailure(
+    what: LoadFailureWhat,
+    error: unknown,
+    startedAt: number,
+  ): void {
+    const navigatorOnline =
+      typeof navigator === "undefined" || navigator.onLine !== false;
+    const visible =
+      typeof document === "undefined" || document.visibilityState === "visible";
+    try {
+      (this.deps.recordLoadFailure ?? recordLoadFailure)({
+        what,
+        error,
+        durationMs: Math.max(0, (this.deps.now ?? Date.now)() - startedAt),
+        online: navigatorOnline,
+        visible,
+        ws: this.state.connectionState,
+      });
+    } catch {
+      // An injected logger must not interfere with loading either.
+    }
   }
 
   private async loadOutbox(): Promise<boolean> {
@@ -735,6 +764,7 @@ export class ChatController {
     const get =
       this.deps.getConversations ??
       ((value: string) => getConversations(value, this.deps.fetcher));
+    const startedAt = (this.deps.now ?? Date.now)();
     try {
       const result = await this.withFreshSession(token, get);
       if (this.stopped) return;
@@ -790,6 +820,8 @@ export class ChatController {
     } catch (error) {
       this.recordAccountFailure("conversations");
       if (error instanceof DeviceRevokedError) return;
+      if (!this.stopped)
+        this.recordLoadFailure("conversations", error, startedAt);
       if (this.isRetryableAccountError(error))
         this.scheduleAccountRetry("conversations");
       else this.update({ error: "server_unavailable" });
@@ -826,6 +858,7 @@ export class ChatController {
     const get =
       this.deps.getContacts ??
       ((value: string) => getContacts(value, this.deps.fetcher));
+    const startedAt = (this.deps.now ?? Date.now)();
     try {
       const book = await this.withFreshSession(token, get);
       if (this.stopped) return;
@@ -851,6 +884,7 @@ export class ChatController {
       if (this.stopped) return;
       this.recordAccountFailure("contacts");
       if (error instanceof DeviceRevokedError) return;
+      this.recordLoadFailure("contacts", error, startedAt);
       if (this.isRetryableAccountError(error))
         this.scheduleAccountRetry("contacts");
       else this.contactsLoaded = true;

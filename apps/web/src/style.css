@@ -200,6 +200,21 @@ header {
   margin: 4px 0;
   min-height: 38px;
 }
+.load-log {
+  margin-top: 12px;
+  color: var(--muted, #777);
+  font-size: 12px;
+}
+.load-log h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.load-log-entries p {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .profile-id {
   padding: 6px 8px;
 }
