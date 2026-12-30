@@ -92,6 +92,23 @@ function incoming() {
 }
 
 describe("ChatController files", () => {
+  it("notifies file listeners and stops notifying after unsubscribe", async () => {
+    const f = create();
+    const states: string[] = [];
+    const unsubscribe = f.controller.subscribeFiles((state) =>
+      states.push(state.phase),
+    );
+    f.controller.start();
+    await authenticate(f.socket);
+    f.socket.frame(incoming());
+    await vi.waitFor(() => expect(states).toContain("incoming"));
+    expect(f.controller.files.accept()).toBe(true);
+    expect(states).toContain("accepted");
+    unsubscribe();
+    f.controller.stop();
+    expect(states.at(-1)).toBe("accepted");
+  });
+
   it("routes incoming offers to files and resets a transfer on stop", async () => {
     const f = create();
     f.controller.start();

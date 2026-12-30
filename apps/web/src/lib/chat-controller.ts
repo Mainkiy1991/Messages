@@ -74,7 +74,7 @@ import {
   type SocketState,
 } from "./websocket.js";
 import { CallMachine, type CallState } from "./call-machine.js";
-import { FileMachine } from "./file-machine.js";
+import { FileMachine, type FileState } from "./file-machine.js";
 import { CALL_RTC_CONFIG } from "./call-config.js";
 import { CallMedia, type CallMediaDeps } from "./call-media.js";
 import { CallRecorder } from "./call-recorder.js";
@@ -318,6 +318,7 @@ export class ChatController {
   >;
   private readonly onPageHide = (): void => this.calls.pageHide();
   private readonly callListeners = new Set<(state: CallState) => void>();
+  private readonly fileListeners = new Set<(state: FileState) => void>();
   private readonly callRecorder = new CallRecorder();
   private readonly peerKeys = new Map<string, Uint8Array>();
   private readonly peerKeyRequests = new Map<string, Promise<Uint8Array>>();
@@ -530,6 +531,15 @@ export class ChatController {
         typeof RTCPeerConnection === "undefined"
           ? undefined
           : () => new RTCPeerConnection(CALL_RTC_CONFIG),
+      onChange: (state) => {
+        for (const listener of this.fileListeners) {
+          try {
+            listener(state);
+          } catch {
+            // A UI listener must not interrupt file state processing.
+          }
+        }
+      },
     });
     this.callMedia = new CallMedia({ calls: this.calls, ...deps.callMedia });
     this.pageWindow =
@@ -545,6 +555,10 @@ export class ChatController {
   subscribeCalls(listener: (state: CallState) => void): () => void {
     this.callListeners.add(listener);
     return () => this.callListeners.delete(listener);
+  }
+  subscribeFiles(listener: (state: FileState) => void): () => void {
+    this.fileListeners.add(listener);
+    return () => this.fileListeners.delete(listener);
   }
   currentToken(): string | null {
     return this.connection.currentToken();
@@ -2183,6 +2197,7 @@ export class ChatController {
     this.files.dispose();
     this.callMedia.dispose();
     this.callListeners.clear();
+    this.fileListeners.clear();
     if (this.wakingTimer)
       (this.deps.clearTimer ?? globalThis.clearTimeout)(this.wakingTimer);
     this.wakingTimer = null;

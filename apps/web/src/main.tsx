@@ -68,8 +68,16 @@ import {
 } from "./lib/call-view.js";
 import { CallRecordView } from "./components/call-record.js";
 import { CallLayer } from "./components/call-layer.js";
+import { FilePanel, type WaitingFile } from "./components/file-panel.js";
 import { ChatCallMenuItem } from "./components/chat-call-menu-item.js";
 import type { CallState } from "./lib/call-machine.js";
+import type { FileState } from "./lib/file-machine.js";
+import {
+  canAttachFile,
+  canShowFilePanel,
+  fileSelectionError,
+  FILE_CONNECTION_WAIT_MS,
+} from "./lib/file-compose.js";
 import { ringback } from "./lib/ringback.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
@@ -214,6 +222,11 @@ function App({ onLock }: { onLock: () => void }) {
     null,
   );
   const [callPhase, setCallPhase] = useState<CallState["phase"]>("idle");
+  const [fileState, setFileState] = useState<FileState>({ phase: "idle" });
+  const [waitingFile, setWaitingFile] = useState<WaitingFile | null>(null);
+  const [fileError, setFileError] = useState("");
+  const waitingFileRef = useRef<{ peerId: string; file: File } | null>(null);
+  const waitingFileTimerRef = useRef<number | null>(null);
   const [callStartError, setCallStartError] = useState<string | null>(null);
   const [count, setCount] = useState<12 | 24>(12);
   const [phrase, setPhrase] = useState("");
@@ -414,6 +427,8 @@ function App({ onLock }: { onLock: () => void }) {
   const messageHighlightTimerRef = useRef<number | null>(null);
   const suppressMessageMenuOpenUntilRef = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const filePickerRef = useRef<HTMLInputElement | null>(null);
+  const filePickerPeerRef = useRef("");
   const wasNearBottomRef = useRef(true);
   const distanceFromBottomRef = useRef(0);
   const observedClientHeightRef = useRef(0);
@@ -2598,6 +2613,94 @@ function App({ onLock }: { onLock: () => void }) {
     setCallPhase(callController.calls.getState().phase);
     return callController.subscribeCalls((state) => setCallPhase(state.phase));
   }, [callController]);
+
+  useEffect(() => {
+    if (!callController) {
+      setFileState({ phase: "idle" });
+      return;
+    }
+    setFileState(callController.files.getState());
+    return callController.subscribeFiles(setFileState);
+  }, [callController]);
+
+  useEffect(() => {
+    if (!waitingFileRef.current || chatState.connectionState !== "connected")
+      return;
+    const pending = waitingFileRef.current;
+    waitingFileRef.current = null;
+    if (waitingFileTimerRef.current !== null)
+      window.clearTimeout(waitingFileTimerRef.current);
+    waitingFileTimerRef.current = null;
+    setWaitingFile(null);
+    void offerSelectedFile(pending.peerId, pending.file);
+  }, [chatState.connectionState]);
+
+  useEffect(
+    () => () => {
+      if (waitingFileTimerRef.current !== null)
+        window.clearTimeout(waitingFileTimerRef.current);
+    },
+    [],
+  );
+
+  async function offerSelectedFile(peerId: string, file: File) {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const offered = await controller.files.offer(peerId, file);
+    if (controllerRef.current !== controller) return;
+    if (!offered) {
+      setFileError(t.fileOfferFailed);
+      setFileState(controller.files.getState());
+    } else setFileError("");
+  }
+
+  function selectFile(file: File | undefined, selectedPeerId: string) {
+    if (!file) return;
+    const peerId = selectedPeerId;
+    setFileError("");
+    const controller = controllerRef.current;
+    const selectionError = fileSelectionError({
+      size: file.size,
+      callActive: isCallBusy(callPhase),
+      transferBusy:
+        Boolean(waitingFileRef.current) ||
+        (fileState.phase !== "idle" && fileState.phase !== "ended") ||
+        Boolean(controller?.files.getReceivedFile()),
+    });
+    if (selectionError)
+      return setFileError(
+        selectionError === "empty"
+          ? t.fileEmpty
+          : selectionError === "too_large"
+            ? t.fileTooLarge
+            : selectionError === "call_busy"
+              ? t.fileCallBusy
+              : t.fileBusy,
+      );
+    if (!controller) return setFileError(t.fileOfferFailed);
+    if (chatState.connectionState === "connected") {
+      void offerSelectedFile(peerId, file);
+      return;
+    }
+    const pending = { peerId, file };
+    waitingFileRef.current = pending;
+    setWaitingFile({ name: file.name, size: file.size });
+    waitingFileTimerRef.current = window.setTimeout(() => {
+      if (waitingFileRef.current !== pending) return;
+      waitingFileRef.current = null;
+      waitingFileTimerRef.current = null;
+      setWaitingFile(null);
+      void offerSelectedFile(pending.peerId, pending.file);
+    }, FILE_CONNECTION_WAIT_MS);
+  }
+
+  function cancelWaitingFile() {
+    waitingFileRef.current = null;
+    if (waitingFileTimerRef.current !== null)
+      window.clearTimeout(waitingFileTimerRef.current);
+    waitingFileTimerRef.current = null;
+    setWaitingFile(null);
+  }
 
   async function startCallTo(peerId: string, video = false) {
     ringback.prime();
@@ -5000,6 +5103,54 @@ function App({ onLock }: { onLock: () => void }) {
                         }}
                         placeholder={t.messagePlaceholder}
                       />
+                      {canAttachFile({
+                        screen,
+                        activePeer,
+                        selfId: userId,
+                        editing: Boolean(editState),
+                      }) && (
+                        <>
+                          <input
+                            ref={filePickerRef}
+                            className="file-picker"
+                            data-testid="file-picker"
+                            type="file"
+                            onChange={(event) => {
+                              selectFile(
+                                event.currentTarget.files?.[0],
+                                filePickerPeerRef.current,
+                              );
+                              event.currentTarget.value = "";
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="secondary composer-attach"
+                            data-testid="attach-file"
+                            aria-label={t.fileAttach}
+                            title={t.fileAttach}
+                            onClick={() => {
+                              filePickerPeerRef.current = activePeer;
+                              filePickerRef.current?.click();
+                            }}
+                          >
+                            <svg
+                              aria-hidden="true"
+                              focusable="false"
+                              viewBox="0 0 24 24"
+                              width="20"
+                              height="20"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="m20.5 11.5-8.9 8.9a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5" />
+                            </svg>
+                          </button>
+                        </>
+                      )}
                       <button
                         data-testid="send-message"
                         className="primary composer-send"
@@ -5039,6 +5190,11 @@ function App({ onLock }: { onLock: () => void }) {
                         )}
                       </button>
                     </form>
+                    {fileError && (
+                      <p className="error file-error" role="alert">
+                        {fileError}
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="muted empty-chat">{t.selectChat}</p>
@@ -5301,6 +5457,38 @@ function App({ onLock }: { onLock: () => void }) {
             />
           </>
         )}
+        {canShowFilePanel(screen, Boolean(callController)) &&
+          callController && (
+            <FilePanel
+              state={fileState}
+              waiting={waitingFile}
+              label={
+                waitingFile && waitingFileRef.current
+                  ? peerDisplay(
+                      waitingFileRef.current.peerId,
+                      chatState.contacts,
+                      chatState.peerProfiles,
+                    ).label
+                  : fileState.phase === "idle"
+                    ? ""
+                    : peerDisplay(
+                        fileState.peerId,
+                        chatState.contacts,
+                        chatState.peerProfiles,
+                      ).label
+              }
+              receivedFile={callController.files.getReceivedFile()}
+              t={t}
+              onCancelWaiting={cancelWaitingFile}
+              onCancel={() => callController.files.cancel()}
+              onAccept={() => callController.files.accept()}
+              onReject={() => callController.files.reject()}
+              onDismiss={() => {
+                setFileError("");
+                callController.files.dismiss();
+              }}
+            />
+          )}
         {(screen === "login" || screen === "create" || screen === "verify") && (
           <button
             className="text-button"

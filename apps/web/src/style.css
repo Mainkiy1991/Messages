@@ -1966,6 +1966,88 @@ small[data-testid="message-status"],
   min-width: 0;
   background: white;
 }
+.composer:has(.composer-attach) {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+.file-picker {
+  display: none;
+}
+.composer .composer-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  align-self: end;
+}
+.file-error {
+  margin: 4px 12px 8px;
+}
+.file-panel {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
+  z-index: 55;
+  display: grid;
+  gap: 8px;
+  width: min(340px, calc(100vw - 24px));
+  max-height: min(40dvh, 320px);
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid #d9dce8;
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 6px 24px #17192a24;
+}
+.file-panel-peer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-panel-meta,
+.file-panel-actions,
+.file-progress-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.file-panel-meta {
+  color: #687083;
+  font-size: 0.84rem;
+}
+.file-panel-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-panel-actions > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.file-panel-actions button {
+  flex: 0 0 auto;
+  min-height: 38px;
+  margin: 0;
+}
+.file-ip-hint {
+  margin: 0;
+  color: #687083;
+  font-size: 0.82rem;
+}
+.file-progress-wrap {
+  display: grid;
+  gap: 6px;
+}
+.file-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: #5145cd;
+}
 .reply-banner {
   display: flex;
   grid-column: 1 / -1;
