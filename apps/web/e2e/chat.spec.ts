@@ -690,7 +690,7 @@ test.describe("real browser chat", () => {
     browser,
   }) => {
     const a = await openUser(browser);
-    const b = await openUser(browser);
+    const b = await openUser(browser, { acceptDownloads: true });
     const alice = await createAccount(a.page);
     const bob = await createAccount(b.page);
     const bytes = Buffer.from([0, 1, 2, 127, 128, 254, 255]);
