@@ -686,6 +686,54 @@ test.describe("real browser chat", () => {
     ).toHaveAttribute("data-status", "read");
   });
 
+  test("sends, accepts, and saves a file with identical bytes", async ({
+    browser,
+  }) => {
+    const a = await openUser(browser);
+    const b = await openUser(browser);
+    const alice = await createAccount(a.page);
+    const bob = await createAccount(b.page);
+    const bytes = Buffer.from([0, 1, 2, 127, 128, 254, 255]);
+    await mutualChat(a, b, alice, bob);
+    await a.page.getByTestId("attach-file").click();
+    await a.page.getByTestId("file-picker").setInputFiles({
+      name: "sample.bin",
+      mimeType: "application/octet-stream",
+      buffer: bytes,
+    });
+    await expect(a.page.getByTestId("file-panel")).toContainText("sample.bin");
+    await expect(b.page.getByTestId("file-panel")).toContainText("sample.bin");
+    const filePanel = b.page.getByTestId("file-panel");
+    await filePanel
+      .getByRole("button", { name: strings.en.fileAccept, exact: true })
+      .click();
+    await expect(
+      filePanel.getByRole("button", {
+        name: strings.en.fileSave,
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 20_000 });
+    const downloadPromise = b.page.waitForEvent("download", {
+      timeout: 20_000,
+    });
+    await filePanel
+      .getByRole("button", { name: strings.en.fileSave, exact: true })
+      .click();
+    await expect(
+      filePanel.getByRole("button", {
+        name: strings.en.fileClose,
+        exact: true,
+      }),
+    ).toBeVisible();
+    const download = await downloadPromise;
+    expect(await download.failure()).toBeNull();
+    const stream = await download.createReadStream();
+    if (!stream) throw new Error("The file download did not produce a stream");
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks)).toEqual(bytes);
+  });
+
   test("syncs own messages instantly across devices and keeps reply order", async ({
     browser,
   }) => {
