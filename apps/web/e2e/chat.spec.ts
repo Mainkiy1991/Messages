@@ -695,6 +695,7 @@ test.describe("real browser chat", () => {
     const bob = await createAccount(b.page);
     const bytes = Buffer.from([0, 1, 2, 127, 128, 254, 255]);
     await mutualChat(a, b, alice, bob);
+    await a.page.getByTestId("attach-file").click();
     await a.page.getByTestId("file-picker").setInputFiles({
       name: "sample.bin",
       mimeType: "application/octet-stream",
