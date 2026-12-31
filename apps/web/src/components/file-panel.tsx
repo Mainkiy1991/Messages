@@ -33,9 +33,6 @@ export function downloadReceivedFile(
   const anchor = deps.createAnchor();
   anchor.href = url;
   anchor.download = name;
-  anchor.style.position = "fixed";
-  anchor.style.left = "-10000px";
-  anchor.style.top = "0";
   deps.appendAnchor(anchor);
   anchor.click();
   deps.schedule(() => {

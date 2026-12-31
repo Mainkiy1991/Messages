@@ -138,7 +138,6 @@ describe("FilePanel", () => {
       href: "",
       download: "",
       hidden: false,
-      style: { position: "", left: "", top: "" },
       click: vi.fn(),
       remove: vi.fn(),
     } as unknown as HTMLAnchorElement;

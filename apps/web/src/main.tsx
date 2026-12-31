@@ -78,6 +78,7 @@ import {
   fileSelectionError,
   FILE_CONNECTION_WAIT_MS,
 } from "./lib/file-compose.js";
+import { FileWaiter } from "./lib/file-waiter.js";
 import { ringback } from "./lib/ringback.js";
 import type { ChatMessage } from "./lib/chat-controller.js";
 import {
@@ -225,8 +226,8 @@ function App({ onLock }: { onLock: () => void }) {
   const [fileState, setFileState] = useState<FileState>({ phase: "idle" });
   const [waitingFile, setWaitingFile] = useState<WaitingFile | null>(null);
   const [fileError, setFileError] = useState("");
-  const waitingFileRef = useRef<{ peerId: string; file: File } | null>(null);
-  const waitingFileTimerRef = useRef<number | null>(null);
+  const [fileWaiter] = useState(() => new FileWaiter<ChatController>());
+  const pendingFile = fileWaiter.getPending();
   const [callStartError, setCallStartError] = useState<string | null>(null);
   const [count, setCount] = useState<12 | 24>(12);
   const [phrase, setPhrase] = useState("");
@@ -1453,6 +1454,9 @@ function App({ onLock }: { onLock: () => void }) {
   }
 
   async function confirmLogout() {
+    fileWaiter.cancelForController(null);
+    setWaitingFile(null);
+    setFileError("");
     window.localStorage.removeItem(lastLogoutReasonKey);
     await clearPushSubscriptionLocal();
     await controllerRef.current?.logout();
@@ -2615,6 +2619,13 @@ function App({ onLock }: { onLock: () => void }) {
   }, [callController]);
 
   useEffect(() => {
+    if (fileWaiter.cancelForController(callController)) {
+      setWaitingFile(null);
+      setFileError("");
+    }
+  }, [callController, fileWaiter]);
+
+  useEffect(() => {
     if (!callController) {
       setFileState({ phase: "idle" });
       return;
@@ -2624,27 +2635,25 @@ function App({ onLock }: { onLock: () => void }) {
   }, [callController]);
 
   useEffect(() => {
-    if (!waitingFileRef.current || chatState.connectionState !== "connected")
-      return;
-    const pending = waitingFileRef.current;
-    waitingFileRef.current = null;
-    if (waitingFileTimerRef.current !== null)
-      window.clearTimeout(waitingFileTimerRef.current);
-    waitingFileTimerRef.current = null;
+    if (chatState.connectionState !== "connected" || !callController) return;
+    const pending = fileWaiter.take(callController);
+    if (!pending) return;
     setWaitingFile(null);
-    void offerSelectedFile(pending.peerId, pending.file);
-  }, [chatState.connectionState]);
+    void offerSelectedFile(pending.peerId, pending.file, pending.controller);
+  }, [callController, chatState.connectionState, fileWaiter]);
 
   useEffect(
     () => () => {
-      if (waitingFileTimerRef.current !== null)
-        window.clearTimeout(waitingFileTimerRef.current);
+      fileWaiter.cancel();
     },
-    [],
+    [fileWaiter],
   );
 
-  async function offerSelectedFile(peerId: string, file: File) {
-    const controller = controllerRef.current;
+  async function offerSelectedFile(
+    peerId: string,
+    file: File,
+    controller = controllerRef.current,
+  ) {
     if (!controller) return;
     const offered = await controller.files.offer(peerId, file);
     if (controllerRef.current !== controller) return;
@@ -2663,7 +2672,7 @@ function App({ onLock }: { onLock: () => void }) {
       size: file.size,
       callActive: isCallBusy(callPhase),
       transferBusy:
-        Boolean(waitingFileRef.current) ||
+        fileWaiter.isWaiting() ||
         (fileState.phase !== "idle" && fileState.phase !== "ended") ||
         Boolean(controller?.files.getReceivedFile()),
     });
@@ -2682,23 +2691,21 @@ function App({ onLock }: { onLock: () => void }) {
       void offerSelectedFile(peerId, file);
       return;
     }
-    const pending = { peerId, file };
-    waitingFileRef.current = pending;
+    const pending = { controller, peerId, file };
     setWaitingFile({ name: file.name, size: file.size });
-    waitingFileTimerRef.current = window.setTimeout(() => {
-      if (waitingFileRef.current !== pending) return;
-      waitingFileRef.current = null;
-      waitingFileTimerRef.current = null;
+    fileWaiter.start(pending, FILE_CONNECTION_WAIT_MS, (timedOut) => {
       setWaitingFile(null);
-      void offerSelectedFile(pending.peerId, pending.file);
-    }, FILE_CONNECTION_WAIT_MS);
+      if (controllerRef.current !== timedOut.controller) return;
+      void offerSelectedFile(
+        timedOut.peerId,
+        timedOut.file,
+        timedOut.controller,
+      );
+    });
   }
 
   function cancelWaitingFile() {
-    waitingFileRef.current = null;
-    if (waitingFileTimerRef.current !== null)
-      window.clearTimeout(waitingFileTimerRef.current);
-    waitingFileTimerRef.current = null;
+    fileWaiter.cancel();
     setWaitingFile(null);
   }
 
@@ -5463,9 +5470,9 @@ function App({ onLock }: { onLock: () => void }) {
               state={fileState}
               waiting={waitingFile}
               label={
-                waitingFile && waitingFileRef.current
+                waitingFile && pendingFile
                   ? peerDisplay(
-                      waitingFileRef.current.peerId,
+                      pendingFile.peerId,
                       chatState.contacts,
                       chatState.peerProfiles,
                     ).label

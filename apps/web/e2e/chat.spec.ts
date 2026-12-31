@@ -690,7 +690,7 @@ test.describe("real browser chat", () => {
     browser,
   }) => {
     const a = await openUser(browser);
-    const b = await openUser(browser, { acceptDownloads: true });
+    const b = await openUser(browser);
     const alice = await createAccount(a.page);
     const bob = await createAccount(b.page);
     const bytes = Buffer.from([0, 1, 2, 127, 128, 254, 255]);
@@ -703,16 +703,27 @@ test.describe("real browser chat", () => {
     });
     await expect(a.page.getByTestId("file-panel")).toContainText("sample.bin");
     await expect(b.page.getByTestId("file-panel")).toContainText("sample.bin");
-    await b.page.getByRole("button", { name: strings.en.fileAccept }).click();
+    const filePanel = b.page.getByTestId("file-panel");
+    await filePanel
+      .getByRole("button", { name: strings.en.fileAccept, exact: true })
+      .click();
     await expect(
-      b.page.getByRole("button", { name: strings.en.fileSave }),
+      filePanel.getByRole("button", {
+        name: strings.en.fileSave,
+        exact: true,
+      }),
     ).toBeVisible({ timeout: 20_000 });
     const downloadPromise = b.page.waitForEvent("download", {
       timeout: 20_000,
     });
-    await b.page.getByRole("button", { name: strings.en.fileSave }).click();
+    await filePanel
+      .getByRole("button", { name: strings.en.fileSave, exact: true })
+      .click();
     await expect(
-      b.page.getByRole("button", { name: strings.en.fileClose }),
+      filePanel.getByRole("button", {
+        name: strings.en.fileClose,
+        exact: true,
+      }),
     ).toBeVisible();
     const download = await downloadPromise;
     expect(await download.failure()).toBeNull();
