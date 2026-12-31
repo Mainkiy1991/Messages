@@ -24,7 +24,7 @@ export function downloadReceivedFile(
     revokeObjectURL: (url) => URL.revokeObjectURL(url),
     createAnchor: () => document.createElement("a"),
     appendAnchor: (anchor) => document.body.append(anchor),
-    schedule: (callback) => window.setTimeout(callback, 0),
+    schedule: (callback) => window.setTimeout(callback, 1_000),
   },
 ) {
   const url = deps.createObjectURL(
