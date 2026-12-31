@@ -33,11 +33,15 @@ export function downloadReceivedFile(
   const anchor = deps.createAnchor();
   anchor.href = url;
   anchor.download = name;
-  anchor.hidden = true;
+  anchor.style.position = "fixed";
+  anchor.style.left = "-10000px";
+  anchor.style.top = "0";
   deps.appendAnchor(anchor);
   anchor.click();
-  anchor.remove();
-  deps.schedule(() => deps.revokeObjectURL(url));
+  deps.schedule(() => {
+    anchor.remove();
+    deps.revokeObjectURL(url);
+  });
 }
 
 export function FilePanel(props: {

@@ -138,6 +138,7 @@ describe("FilePanel", () => {
       href: "",
       download: "",
       hidden: false,
+      style: { position: "", left: "", top: "" },
       click: vi.fn(),
       remove: vi.fn(),
     } as unknown as HTMLAnchorElement;
@@ -159,8 +160,9 @@ describe("FilePanel", () => {
     expect(downloaded?.type).toBe("application/octet-stream");
     expect(anchor.download).toBe("a.txt");
     expect(anchor.click).toHaveBeenCalledOnce();
-    expect(anchor.remove).toHaveBeenCalledOnce();
+    expect(anchor.remove).not.toHaveBeenCalled();
     cleanup?.();
     expect(revoke).toHaveBeenCalledWith("blob:test");
+    expect(anchor.remove).toHaveBeenCalledOnce();
   });
 });

@@ -707,19 +707,20 @@ test.describe("real browser chat", () => {
     await expect(
       b.page.getByRole("button", { name: strings.en.fileSave }),
     ).toBeVisible({ timeout: 20_000 });
-    const [download] = await Promise.all([
-      b.page.waitForEvent("download"),
-      b.page.getByRole("button", { name: strings.en.fileSave }).click(),
-    ]);
+    const downloadPromise = b.page.waitForEvent("download", {
+      timeout: 20_000,
+    });
+    await b.page.getByRole("button", { name: strings.en.fileSave }).click();
+    await expect(
+      b.page.getByRole("button", { name: strings.en.fileClose }),
+    ).toBeVisible();
+    const download = await downloadPromise;
     expect(await download.failure()).toBeNull();
     const stream = await download.createReadStream();
     if (!stream) throw new Error("The file download did not produce a stream");
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(Buffer.from(chunk));
     expect(Buffer.concat(chunks)).toEqual(bytes);
-    await expect(
-      b.page.getByRole("button", { name: strings.en.fileClose }),
-    ).toBeVisible();
   });
 
   test("syncs own messages instantly across devices and keeps reply order", async ({
